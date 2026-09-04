@@ -1,0 +1,286 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+#  One file, three devices.
+#
+#    docker compose run --rm dev        laptop / workstation, x86_64, Humble
+#    docker compose run --rm jetson     Jetson Xavier NX, JetPack 5.1.x, Humble
+#    docker compose run --rm dgx        DGX Spark, Ubuntu 24.04, Jazzy
+#
+#  Or let the machine work out which one it is:
+#
+#    ../scripts/ugv.sh                  detects the platform and runs the right one
+#
+#  Every service shares the same mounts, the same environment and the same
+#  entrypoint through the YAML anchors below. Three services that each spell out
+#  their own volume list is how the Jetson ends up missing a bind mount that the
+#  laptop has — found at the point where the vehicle is in a field.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+name: ugv
+
+x-common-env: &common-env
+  # Remaps the container user to whoever ran the command, so files created
+  # inside the container are owned by you on the host. Without this, `colcon
+  # build` in the container leaves root-owned build/ and install/ directories
+  # that the next build on the host cannot write to.
+  # Set by scripts/ugv.sh. NOT ${UID}: that is a readonly shell variable which
+  # bash never exports, so it always fell through to 1000 and the container
+  # wrote root-owned files into the checkout.
+  HOST_UID: "${HOST_UID:-1000}"
+  HOST_GID: "${HOST_GID:-1000}"
+
+  # ROS 2 discovery. All three of these are forced by the board — see the long
+  # note in scripts/lib/common.sh, which must agree with this block exactly.
+  #
+  # DOMAIN 0, not 42: a micro-ROS client's participant takes its domain from the
+  # FIRMWARE, which uses 0, and no env var on the agent moves it. The 42 that
+  # used to be here made micro-ROS dead on arrival — the agent reported every
+  # entity created and `ros2 topic list` showed nothing. Measured: 42 → 0
+  # topics, 0 → 9 topics.
+  ROS_DOMAIN_ID: "${ROS_DOMAIN_ID:-0}"
+  # Everything on one machine talks over loopback, and MUST match
+  # scripts/lib/common.sh.
+  #
+  # This defaulted to 0, and a duplicate YAML key meant the 0 quietly won. With
+  # it unset, CycloneDDS picks one interface out of the nine this machine has
+  # "arbitrarily" — it chose eno1, the LiDAR's private link, while the host
+  # tools were on lo. Same machine, same domain, same RMW, and neither side
+  # could see the other or said a word about it.
+  #
+  # Machine-to-machine is the Zenoh bridge's job (docs/network.md), not raw DDS.
+  # Deliberately 0 — see the note in scripts/lib/common.sh. Confining ROS to
+  # loopback hides the micro-ROS agent, which is raw Fast DDS, ignores this
+  # variable, and never listens on lo.
+  ROS_LOCALHOST_ONLY: "${ROS_LOCALHOST_ONLY:-0}"
+  # FastDDS: micro_ros_agent is built on Fast DDS directly and ignores this
+  # variable entirely. A host exporting rmw_cyclonedds_cpp sees none of the
+  # board's topics, so the scripts force this one on both sides.
+  RMW_IMPLEMENTATION: "${UGV_RMW:-rmw_fastrtps_cpp}"
+
+  # rviz2 and rqt on the host's display.
+  DISPLAY: "${DISPLAY:-:0}"
+  QT_X11_NO_MITSHM: "1"
+
+x-common-volumes: &common-volumes
+  # The repository, live. Edit on the host with your own editor; build and run
+  # inside. Nothing is copied into the image, so there is no rebuild between
+  # changing a line and running it.
+  - ..:/workspace:rw
+
+  # Build outputs live in named volumes rather than in the bind mount. Three
+  # reasons, in order of how much time each one saves: a Jetson's arm64 objects
+  # and a laptop's x86_64 objects cannot share a directory; ccache and colcon
+  # caches survive `docker compose down`; and the host's own `colcon build`
+  # (for anyone who does have ROS installed) does not fight the container's.
+  - ugv-build:/workspace/ugv/build
+  - ugv-install:/workspace/ugv/install
+  - ugv-log:/workspace/ugv/log
+  - ugv-ccache:/home/ugv/.ccache
+  - ugv-pio:/opt/platformio
+
+  # X11.
+  - /tmp/.X11-unix:/tmp/.X11-unix:rw
+
+  # udev, so the container can resolve /dev/ugv_mcu to its real device and read
+  # the group that owns it.
+  - /run/udev:/run/udev:ro
+
+  # /dev itself, because a cgroup rule grants PERMISSION to use a device node —
+  # it does not create one. Docker gives a container its own minimal /dev, so
+  # without this bind a camera plugged in later simply is not there, and
+  # `cv2.VideoCapture(0)` fails with the same "cannot open" it gives for a
+  # camera that does not exist. Bound whole rather than device-by-device so that
+  # hot-plugging works: `devices:` entries are resolved once, at container
+  # start, and a webcam plugged in afterwards never appears.
+  #
+  # This is visibility, not authority. `privileged: false` still holds, and
+  # device_cgroup_rules below is what actually decides which of these nodes may
+  # be opened.
+  - /dev:/dev
+
+x-common: &common
+  init: true                # reap zombies; a ROS node that spawns children needs this
+  stdin_open: true
+  tty: true
+  # Host networking is not laziness here. ROS 2 discovery is multicast, and a
+  # bridged Docker network silently drops it — the symptom is `ros2 topic list`
+  # showing nothing from a node you can see running, which costs everyone an
+  # afternoon exactly once.
+  network_mode: host
+  ipc: host
+
+  # Tailscale runs IN THE CONTAINER, in kernel mode rather than userspace.
+  #
+  # It needs a tun device and the capability to configure interfaces and
+  # routes. Because the container shares the host's network namespace, the
+  # tailscale0 it creates IS the host's — the tunnel works for everything on
+  # this machine, and nothing is installed on the machine itself.
+  #
+  # Userspace mode (TS_USERSPACE) needs none of this, but only carries the
+  # container's own traffic through a SOCKS proxy, which a ROS graph cannot use.
+  cap_add:
+    - NET_ADMIN
+    - NET_RAW
+  devices:
+    - /dev/net/tun:/dev/net/tun                 # required for ROS 2 shared-memory transport
+  privileged: false
+  # Hot-plugging the board must not require restarting the container: cgroup
+  # rules let it see character devices that appear later. 166 is USB ACM
+  # (the ST-LINK VCP), 188 is USB serial (CH340 and friends).
+  device_cgroup_rules:
+    - 'c 166:* rmw'
+    - 'c 188:* rmw'
+    - 'c 81:* rmw'          # video4linux — /dev/video*, USB webcams and CSI
+  volumes: *common-volumes
+  environment: *common-env
+  working_dir: /workspace/ugv
+
+services:
+  # ── 1. Development: laptop / workstation ───────────────────────────────────
+  dev:
+    <<: *common
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        ROS_DISTRO: humble
+        PROFILE: full        # rviz2, rqt, Nav2 — this is the one with a screen
+        # CUDA must match what the host driver supports. `nvidia-smi` prints the
+        # maximum CUDA version the installed driver can run.
+        CUDA_TAG: "${CUDA_TAG:-12.6.3-devel-ubuntu22.04}"
+        # Swap the base when the network makes the big pip/apt downloads
+        # unreliable — NGC's image has CUDA, cuDNN, PyTorch and TensorRT already
+        # in it, delivered as cached layers instead of a 3 GB wheel:
+        #
+        #   BASE_IMAGE=nvcr.io/nvidia/pytorch:24.12-py3 \
+        #   WITH_TENSORRT=0 WITH_TORCH=0 docker compose build dev
+        #
+        # See the header of Dockerfile.dev.
+        BASE_IMAGE: "${BASE_IMAGE:-nvidia/cuda:${CUDA_TAG:-12.6.3-devel-ubuntu22.04}}"
+        WITH_TENSORRT: "${WITH_TENSORRT:-1}"   # 0 if the base already has it
+        # ON. ~3 GB of CUDA wheels, and it has stalled this build twice on a
+        # flaky link — install_torch.sh keeps pip's cache so a dropped download
+        # RESUMES instead of restarting, and retries five times with backoff.
+        # If it still fails, the rest of the image is fine: rebuild with
+        # --build-arg WITH_TORCH=0 and add torch later with
+        #     ./scripts/ugv.sh pip install torch \
+        #         --index-url https://download.pytorch.org/whl/cu126
+        WITH_TORCH: "${WITH_TORCH:-1}"
+        TORCH_VARIANT: cu126 # MUST match CUDA_TAG — a mismatched wheel imports
+                             # fine and fails at the first kernel launch
+        WITH_MICROROS: "1"   # the agent — the firmware speaks micro-ROS, so this
+                             # does not use it by default
+        WITH_LIVOX: "1"      # Livox-SDK2, for the MID-360
+    image: ugv:dev
+    container_name: ugv-dev
+    # Optional NVIDIA GPU. Comment the whole block out on a machine without one;
+    # everything except CUDA inference works regardless.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # ── 2. Deployment: Jetson Xavier NX ────────────────────────────────────────
+  jetson:
+    <<: *common
+    build:
+      context: .
+      dockerfile: Dockerfile.jetson
+      args:
+        # MUST match the JetPack on the device. Check with:
+        #   cat /etc/nv_tegra_release
+        L4T_TAG: "${L4T_TAG:-r35.4.1}"
+        PROFILE: base        # headless vehicle — see the note in Dockerfile.jetson
+        WITH_MICROROS: "1"
+        WITH_LIVOX: "1"      # the vehicle that actually carries the MID-360
+        # No PyTorch here on purpose: Jetson wheels come from NVIDIA's own index
+        # and must match the JetPack, and inference on this machine goes through
+        # TensorRT on the DLA regardless. See docker/README.md.
+        WITH_TORCH: "0"
+    image: ugv:jetson
+    container_name: ugv-jetson
+    runtime: nvidia          # JetPack's container runtime mounts the host CUDA
+    environment:
+      <<: *common-env
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    # A vehicle should come back on its own after a power cut. `unless-stopped`
+    # rather than `always` so that a deliberate `docker compose stop` during
+    # maintenance stays stopped.
+    restart: unless-stopped
+
+  # ── 3. Deployment: DGX Spark ───────────────────────────────────────────────
+  dgx:
+    <<: *common
+    build:
+      context: .
+      dockerfile: Dockerfile.dgx
+      args:
+        ROS_DISTRO: jazzy
+        # GB10 is Blackwell (sm_12x) and REQUIRES CUDA 13. A CUDA 12 image builds
+        # cleanly and fails at the first kernel launch.
+        CUDA_TAG: "${CUDA_TAG:-13.0.1-devel-ubuntu24.04}"
+        PROFILE: full
+        WITH_TENSORRT: "1"
+        WITH_TORCH: "1"
+        TORCH_VARIANT: cu130
+        WITH_MICROROS: "1"
+        WITH_LIVOX: "1"
+    image: ugv:dgx
+    container_name: ugv-dgx
+    environment:
+      <<: *common-env
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # ── 4. The mesh: tailscaled ────────────────────────────────────────────────
+  #
+  # Its own service, for one reason: every other container here is started with
+  # `docker compose run --rm` and dies when its command returns. A VPN daemon
+  # cannot live in one of those — the tunnel would drop the moment a script
+  # exited, which is exactly the failure we hit.
+  #
+  # This one is detached and restarts on its own. Because it shares the host's
+  # network namespace, the tailscale0 it brings up serves the host and every
+  # other container too, and nothing is installed on the machine itself.
+  #
+  # It runs as root: creating a tun device and writing routes is not something
+  # uid 1000 may do. Nothing else about the image changes.
+  tailscale:
+    image: ugv:dev
+    container_name: ugv-tailscale
+    init: true
+    network_mode: host
+    user: root
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      # The node's identity. On a named volume so a `down` does not log the
+      # vehicle out of the mesh and make someone re-authenticate it in the field.
+      - ugv-tailscale:/var/lib/tailscale
+    command: >
+      tailscaled
+        --state=/var/lib/tailscale/tailscaled.state
+        --socket=/var/run/tailscale/tailscaled.sock
+    restart: unless-stopped
+
+volumes:
+  ugv-build:
+  ugv-install:
+  ugv-log:
+  ugv-ccache:
+  ugv-pio:
+  ugv-tailscale:
