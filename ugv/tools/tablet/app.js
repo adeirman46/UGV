@@ -1,0 +1,356 @@
+/* The operator's screen: camera behind everything, map top-left, joystick right.
+ *
+ * React through htm, so there is no build step — no node_modules, no bundler,
+ * no `npm run` before you can see a change on the tablet. Edit, pull down to
+ * reload. Every library is vendored next to this file, so the only thing the
+ * tablet fetches from the internet is map tiles.
+ *
+ * It talks to rosbridge over the Tailscale mesh. That is the whole transport:
+ * the tablet is on 4G, the vehicle is on Starlink behind CGNAT, and neither can
+ * accept an inbound connection — the mesh is what makes them adjacent.
+ */
+const html = htm.bind(React.createElement);
+const { useState, useEffect, useRef, useCallback } = React;
+
+/* ── Contract with the vehicle ──────────────────────────────────────────────
+ *
+ * CMD_HZ is not a preference. The firmware brakes and latches its e-stop if a
+ * command has not arrived in UGV_CMD_TIMEOUT_MS (300 ms), so anything below
+ * ~4 Hz stops the vehicle by accident. 10 Hz leaves room for two lost packets,
+ * which over a satellite link is a normal afternoon.
+ *
+ * The zeros matter as much as the motion: this publishes CONTINUOUSLY, even
+ * with nobody touching the stick. Silence is not "hold still" to the firmware,
+ * it is "the operator is gone" — and it is right about that.
+ */
+const CMD_HZ    = 10;
+const MAX_V     = 1.2;   // m/s at full deflection — deliberately not the 5.0 the firmware allows
+const MAX_W     = 0.9;   // rad/s
+
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+/* ── Connection ─────────────────────────────────────────────────────────────*/
+function useRos(url, wanted) {
+  const [state, setState] = useState('idle');   // idle | connecting | live | lost
+  const [error, setError] = useState('');
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!wanted || !url) return;
+    let dead = false, retry = null;
+
+    const open = () => {
+      if (dead) return;
+      setState('connecting');
+      const ros = new ROSLIB.Ros({ url });
+      ref.current = ros;
+      ros.on('connection', () => { if (!dead) { setError(''); setState('live'); } });
+      ros.on('error',      () => { /* 'close' always follows; report there */ });
+      ros.on('close',      () => {
+        if (dead) return;
+        setState('lost');
+        // Reconnect on our own. A satellite handover drops the socket for a few
+        // hundred ms and the operator should never have to think about it.
+        retry = setTimeout(open, 1500);
+      });
+    };
+    open();
+    return () => { dead = true; clearTimeout(retry); try { ref.current?.close(); } catch {} };
+  }, [url, wanted]);
+
+  return { ros: ref, state, error, setError };
+}
+
+/* ── Camera ─────────────────────────────────────────────────────────────────*/
+function useCamera(rosRef, live, topic) {
+  const [src, setSrc]   = useState(null);
+  const [fps, setFps]   = useState(0);
+  const seen = useRef([]);
+
+  useEffect(() => {
+    if (!live || !rosRef.current || !topic) return;
+    const sub = new ROSLIB.Topic({
+      ros: rosRef.current, name: topic,
+      messageType: 'sensor_msgs/CompressedImage',
+      // Drop rather than queue. A stale frame is worse than no frame when you
+      // are steering by it — the operator would be reacting to where the
+      // vehicle was, not where it is.
+      throttle_rate: 0, queue_length: 1, compression: 'none',
+    });
+    sub.subscribe((m) => {
+      setSrc('data:image/jpeg;base64,' + m.data);
+      const t = performance.now();
+      seen.current = seen.current.filter((x) => t - x < 1000);
+      seen.current.push(t);
+      setFps(seen.current.length);
+    });
+    return () => { try { sub.unsubscribe(); } catch {} };
+  }, [live, topic, rosRef.current]);
+
+  return { src, fps };
+}
+
+/* ── Position ───────────────────────────────────────────────────────────────*/
+function useFix(rosRef, live) {
+  const [fix, setFix] = useState(null);
+  useEffect(() => {
+    if (!live || !rosRef.current) return;
+    const sub = new ROSLIB.Topic({
+      ros: rosRef.current, name: '/gps/filtered',
+      messageType: 'sensor_msgs/NavSatFix', throttle_rate: 500, queue_length: 1,
+    });
+    sub.subscribe((m) => {
+      if (Number.isFinite(m.latitude) && Number.isFinite(m.longitude) &&
+          !(m.latitude === 0 && m.longitude === 0)) {
+        setFix({ lat: m.latitude, lon: m.longitude,
+                 acc: Math.sqrt(Math.max(0, m.position_covariance?.[0] ?? 0)) });
+      }
+    });
+    return () => { try { sub.unsubscribe(); } catch {} };
+  }, [live, rosRef.current]);
+  return fix;
+}
+
+/* ── Vehicle health, straight from the MCU ──────────────────────────────────*/
+function useMcu(rosRef, live) {
+  const [mcu, setMcu] = useState({ estop: null, src: '', seen: false });
+  useEffect(() => {
+    if (!live || !rosRef.current) return;
+    const sub = new ROSLIB.Topic({
+      ros: rosRef.current, name: '/diagnostics',
+      messageType: 'diagnostic_msgs/DiagnosticArray', throttle_rate: 500,
+    });
+    sub.subscribe((m) => {
+      // hardware_id is how the board identifies itself; everything else on
+      // /diagnostics belongs to some ROS node and is not the vehicle's state.
+      const st = (m.status || []).find((s) => s.hardware_id === 'ugv_mcu');
+      if (!st) return;
+      const kv = Object.fromEntries((st.values || []).map((v) => [v.key, v.value]));
+      setMcu({ estop: kv.estop === 'true' || kv.estop === '1',
+               src: kv.estop_src || '', seen: true });
+    });
+    return () => { try { sub.unsubscribe(); } catch {} };
+  }, [live, rosRef.current]);
+  return mcu;
+}
+
+/* ── The command stream ─────────────────────────────────────────────────────*/
+function useDriver(rosRef, live) {
+  const axes = useRef({ v: 0, w: 0 });
+  const pubRef = useRef(null);
+
+  useEffect(() => {
+    if (!live || !rosRef.current) return;
+    const cmd = new ROSLIB.Topic({
+      ros: rosRef.current, name: '/cmd_vel',
+      messageType: 'geometry_msgs/Twist',
+    });
+    pubRef.current = cmd;
+    const id = setInterval(() => {
+      const { v, w } = axes.current;
+      cmd.publish(new ROSLIB.Message({
+        linear:  { x: v, y: 0, z: 0 },
+        angular: { x: 0, y: 0, z: w },
+      }));
+    }, 1000 / CMD_HZ);
+    return () => {
+      clearInterval(id);
+      // Leave it stopped, explicitly. Relying on the watchdog to notice would
+      // work, but it would also latch the e-stop on every disconnect.
+      try { cmd.publish(new ROSLIB.Message({ linear:{x:0,y:0,z:0}, angular:{x:0,y:0,z:0} })); } catch {}
+    };
+  }, [live, rosRef.current]);
+
+  const drive = useCallback((v, w) => { axes.current = { v, w }; }, []);
+  return drive;
+}
+
+/* ── Joystick ───────────────────────────────────────────────────────────────*/
+function Stick({ onDrive, disabled }) {
+  const box = useRef(null);
+  const [held, setHeld] = useState(false);
+  const [xy, setXy] = useState({ x: 0, y: 0 });
+  const touchId = useRef(null);
+
+  // Its own touch identifier, so a second finger elsewhere on the screen — the
+  // e-stop, the map — does not drag the stick with it.
+  const at = (e) => {
+    const t = [...(e.touches || [])].find((t) => t.identifier === touchId.current)
+           || (e.touches ? null : e);
+    if (!t) return null;
+    const r = box.current.getBoundingClientRect();
+    const R = r.width / 2;
+    let dx = (t.clientX - (r.left + R)) / R;
+    let dy = (t.clientY - (r.top  + R)) / R;
+    const m = Math.hypot(dx, dy);
+    if (m > 1) { dx /= m; dy /= m; }
+    return { x: dx, y: dy };
+  };
+
+  const move = (e) => {
+    if (disabled) return;
+    const p = at(e); if (!p) return;
+    e.preventDefault();
+    setXy(p);
+    // Up on the screen is forward, so the sign flips. Deadzone is 12%: a thumb
+    // resting on a moving vehicle is not a command.
+    const dz = (n) => (Math.abs(n) < 0.12 ? 0 : n);
+    onDrive(dz(-p.y) * MAX_V, dz(-p.x) * MAX_W);
+  };
+
+  const release = () => {
+    touchId.current = null; setHeld(false); setXy({ x: 0, y: 0 }); onDrive(0, 0);
+  };
+
+  const start = (e) => {
+    if (disabled) return;
+    const t = e.touches?.[0];
+    touchId.current = t ? t.identifier : null;
+    setHeld(true); move(e);
+  };
+
+  const R = 58;
+  return html`
+    <div className=${'stick' + (held ? ' held' : '')} ref=${box}
+         onTouchStart=${start} onTouchMove=${move}
+         onTouchEnd=${release} onTouchCancel=${release}
+         onMouseDown=${start}
+         onMouseMove=${(e) => held && move(e)}
+         onMouseUp=${release} onMouseLeave=${() => held && release()}>
+      <svg className="cross" viewBox="0 0 100 100">
+        <line x1="50" y1="8" x2="50" y2="92" stroke="#fff" strokeWidth="1"/>
+        <line x1="8" y1="50" x2="92" y2="50" stroke="#fff" strokeWidth="1"/>
+      </svg>
+      <div className="knob" style=${{ transform: `translate(${xy.x * R}px, ${xy.y * R}px)` }}></div>
+    </div>`;
+}
+
+/* ── Map panel ──────────────────────────────────────────────────────────────────*/
+function MapPanel({ fix, big, onToggle }) {
+  const el = useRef(null), map = useRef(null), me = useRef(null);
+  const followed = useRef(false);
+
+  useEffect(() => {
+    if (map.current) return;
+    map.current = L.map(el.current, {
+      zoomControl: false, attributionControl: false, dragging: true,
+    }).setView([-6.9350, 107.6505], 17);
+    // Tiles come from the tablet's own 4G, NOT through the vehicle. Routing them
+    // over Starlink would spend the uplink the video needs on map squares.
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 })
+      .addTo(map.current);
+    me.current = L.marker([-6.9350, 107.6505], {
+      icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16] }),
+    }).addTo(map.current);
+  }, []);
+
+  useEffect(() => { map.current?.invalidateSize(); }, [big]);
+
+  useEffect(() => {
+    if (!fix || !map.current) return;
+    me.current.setLatLng([fix.lat, fix.lon]);
+    // Recentre only on the first fix, then follow. Fighting the operator's pan
+    // every half second makes the map unusable.
+    if (!followed.current) { map.current.setView([fix.lat, fix.lon], 18); followed.current = true; }
+    else map.current.panTo([fix.lat, fix.lon], { animate: true, duration: .4 });
+  }, [fix]);
+
+  return html`
+    <div className=${'map-wrap' + (big ? ' big' : '')}>
+      <div id="map" ref=${el}></div>
+      <button className="map-toggle" onClick=${onToggle}>${big ? '⤡' : '⤢'}</button>
+    </div>`;
+}
+
+/* ── Screen ─────────────────────────────────────────────────────────────────*/
+function App() {
+  // ?host=100.x&cam=2 skips the sheet entirely, so the tablet's home-screen
+  // icon opens straight onto the vehicle. Typing an IP address on a touch
+  // keyboard while standing next to a running machine is not a good moment.
+  const q = new URLSearchParams(location.search);
+  const [host,  setHost]  = useState(q.get('host') || store.get('ugv.host', ''));
+  const [cam,   setCam]   = useState(q.get('cam')  || store.get('ugv.cam', '2'));
+  const [go,    setGo]    = useState(Boolean(q.get('host')));
+  const [big,   setBig]   = useState(false);
+
+  const url = host ? `ws://${host}:9090` : '';
+  const { ros, state } = useRos(url, go);
+  const live = state === 'live';
+
+  const topic = `/ugv/cam/index_${cam}/image_raw/compressed`;
+  const { src, fps } = useCamera(ros, live, topic);
+  const fix   = useFix(ros, live);
+  const mcu   = useMcu(ros, live);
+  const drive = useDriver(ros, live);
+
+  const estop = (asserted) => {
+    if (!ros.current) return;
+    new ROSLIB.Topic({ ros: ros.current, name: '/ugv/estop', messageType: 'std_msgs/Bool' })
+      .publish(new ROSLIB.Message({ data: asserted }));
+  };
+
+  const connect = (e) => {
+    e.preventDefault();
+    store.set('ugv.host', host); store.set('ugv.cam', cam);
+    setGo(true);
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  };
+
+  if (!go) return html`
+    <form className="sheet" onSubmit=${connect}>
+      <h1>UGV</h1>
+      <p>The vehicle's Tailscale address. Both devices must be signed in to the
+         same Tailscale account, and the app on this tablet must be running.</p>
+      <input value=${host} onInput=${(e) => setHost(e.target.value.trim())}
+             placeholder="100.109.62.4" inputmode="decimal" autofocus />
+      <input value=${cam} onInput=${(e) => setCam(e.target.value.replace(/\D/g, ''))}
+             placeholder="camera index — 2" inputmode="numeric" />
+      <button type="submit">Connect</button>
+    </form>`;
+
+  const latched = mcu.seen && mcu.estop;
+  const dot = live ? 'var(--live)' : state === 'connecting' ? 'var(--warn)' : 'var(--stop)';
+
+  return html`
+    <div>
+      ${src
+        ? html`<img className="feed" src=${src} alt="" />`
+        : html`<div className="feed-none">
+                 <div>no video on ${topic}</div>
+                 <div style=${{ fontSize: 12 }}>start it on the vehicle:
+                   camera_segmentation.sh --devices ${cam}</div>
+               </div>`}
+
+      <${MapPanel} fix=${fix} big=${big} onToggle=${() => setBig(!big)} />
+
+      <div className="hud">
+        <div className="row"><span className="k">
+          <span className="dot" style=${{ background: dot }}></span>link</span>
+          <b>${live ? 'up' : state}</b></div>
+        <div className="row"><span className="k">video</span><b>${fps} fps</b></div>
+        <div className="row"><span className="k">fix</span>
+          <b>${fix ? `±${fix.acc.toFixed(1)} m` : '—'}</b></div>
+        ${fix && html`<div className="row"><span className="k">lat</span>
+          <b>${fix.lat.toFixed(6)}</b></div>
+        <div className="row"><span className="k">lon</span>
+          <b>${fix.lon.toFixed(6)}</b></div>`}
+        <div className="row"><span className="k">mcu</span>
+          <b style=${{ color: latched ? 'var(--warn)' : 'var(--ink)' }}>
+            ${!mcu.seen ? '—' : latched ? 'stopped' : 'armed'}</b></div>
+      </div>
+
+      <button className=${'estop' + (latched ? ' latched' : '')}
+              onClick=${() => estop(!latched)}>
+        ${latched ? 'RE-ARM' : 'STOP'}
+      </button>
+      ${latched && mcu.src &&
+        html`<div className="estop-why">latched: ${mcu.src}</div>`}
+
+      <${Stick} onDrive=${drive} disabled=${!live || latched} />
+    </div>`;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App} />`);

@@ -1,0 +1,54 @@
+# ── Build output ─────────────────────────────────────────────────────────────
+# colcon
+build/
+install/
+log/
+# PlatformIO — per project, since each is its own project now
+.pio/
+# host tests
+.test-build/
+# CMake
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+
+# ── Recordings ───────────────────────────────────────────────────────────────
+# Bags are large, binary, and specific to one drive. Keep them out of git and
+# share them the way large binaries should be shared.
+bags/
+*.mcap
+*.db3
+
+# ── Editors and OS ───────────────────────────────────────────────────────────
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+.DS_Store
+
+# ── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ── Local overrides ──────────────────────────────────────────────────────────
+# The pattern for anything machine-specific: commit `foo.yaml`, gitignore
+# `foo.local.yaml`, and let people override without a dirty tree.
+*.local.yaml
+*.local.sh
+.env
+.build-logs/
+.cadenv/
+
+# Model export venv and the weights it produces — both large, both rebuildable.
+ugv/models/*.onnx
+ugv/models/*.engine
+ugv/models/*.pt
+
+# CAD source. 68 MB, and git is the wrong place for it — but do not delete it:
+# it is the only record of where the sensors actually sit, and the URDF's
+# extrinsics are only as good as what was measured off this.
+*.STEP
+*.step

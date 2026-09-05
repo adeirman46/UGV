@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>UGV</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+  /* Landscape tablet, one screen, no scrolling. Everything is an overlay on
+     the camera, because the camera is what the operator is actually watching. */
+  :root {
+    --ink:   #e8eaed;
+    --dim:   #9aa0a6;
+    --panel: rgba(18,20,24,.82);
+    --edge:  rgba(255,255,255,.14);
+    --live:  #34d399;
+    --warn:  #fbbf24;
+    --stop:  #ef4444;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #000; color: var(--ink);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    /* A joystick that scrolls the page is not a joystick. */
+    touch-action: none; user-select: none; -webkit-user-select: none;
+    overscroll-behavior: none;
+  }
+  #root { position: fixed; inset: 0; }
+
+  /* ── The camera, full bleed ─────────────────────────────────────────────── */
+  .feed { position: absolute; inset: 0; width: 100%; height: 100%;
+          object-fit: contain; background: #000; }
+  .feed-none { position: absolute; inset: 0; display: grid; place-content: center;
+               text-align: center; color: var(--dim); gap: 6px; }
+
+  /* ── Map, top left ──────────────────────────────────────────────────────── */
+  .map-wrap {
+    position: absolute; top: 12px; left: 12px;
+    width: 300px; height: 210px; border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--edge); box-shadow: 0 6px 24px rgba(0,0,0,.55);
+    background: #111;
+  }
+  .map-wrap.big { width: min(62vw, 780px); height: min(64vh, 560px); }
+  #map { width: 100%; height: 100%; background: #111; }
+  .map-toggle {
+    position: absolute; right: 6px; top: 6px; z-index: 500;
+    background: var(--panel); border: 1px solid var(--edge); color: var(--ink);
+    border-radius: 8px; padding: 5px 9px; font-size: 12px;
+  }
+  .leaflet-container { background: #111; }
+  /* Leaflet's default marker images are not vendored; the marker is a div. */
+  .me { width: 16px; height: 16px; border-radius: 50%;
+        background: var(--live); border: 2px solid #06281c;
+        box-shadow: 0 0 0 4px rgba(52,211,153,.25); }
+
+  /* ── Telemetry, top right ───────────────────────────────────────────────── */
+  .hud {
+    position: absolute; top: 12px; right: 12px; min-width: 210px;
+    background: var(--panel); border: 1px solid var(--edge);
+    border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(8px);
+  }
+  .row { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0; }
+  .row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .k { color: var(--dim); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+         margin-right: 6px; vertical-align: 1px; }
+
+  /* ── Joystick, bottom right ─────────────────────────────────────────────── */
+  .stick {
+    position: absolute; right: 40px; bottom: 40px;
+    width: 190px; height: 190px; border-radius: 50%;
+    background: rgba(18,20,24,.55); border: 1px solid var(--edge);
+    backdrop-filter: blur(6px); touch-action: none;
+  }
+  .stick .cross { position: absolute; inset: 0; opacity: .18; }
+  .knob {
+    position: absolute; width: 74px; height: 74px; border-radius: 50%;
+    left: 50%; top: 50%; margin: -37px 0 0 -37px;
+    background: rgba(232,234,237,.9); box-shadow: 0 4px 16px rgba(0,0,0,.5);
+    transition: transform .08s ease-out;
+  }
+  .stick.held .knob { transition: none; }
+
+  /* ── E-stop, bottom left ────────────────────────────────────────────────── */
+  .estop {
+    position: absolute; left: 40px; bottom: 40px;
+    width: 118px; height: 118px; border-radius: 50%;
+    background: var(--stop); color: #fff; border: 5px solid #7f1d1d;
+    font-size: 17px; font-weight: 700; letter-spacing: .5px;
+    box-shadow: 0 8px 26px rgba(0,0,0,.55);
+  }
+  .estop.latched { background: #1f2937; border-color: var(--warn); color: var(--warn); }
+  .estop-why { position: absolute; left: 40px; bottom: 12px; width: 118px;
+               text-align: center; font-size: 11px; color: var(--warn); }
+
+  /* ── Connect sheet ──────────────────────────────────────────────────────── */
+  .sheet { position: absolute; inset: 0; display: grid; place-content: center;
+           background: rgba(0,0,0,.86); gap: 12px; padding: 24px; }
+  .sheet h1 { margin: 0 0 4px; font-size: 20px; font-weight: 650; }
+  .sheet p  { margin: 0; color: var(--dim); max-width: 380px; }
+  .sheet input, .sheet button {
+    font: inherit; padding: 11px 13px; border-radius: 10px;
+    border: 1px solid var(--edge); background: #16181d; color: var(--ink);
+  }
+  .sheet button { background: #2563eb; border-color: #2563eb; font-weight: 600; }
+  .err { color: var(--stop); }
+</style>
+<div id="root"></div>
+<script src="vendor/react.js"></script>
+<script src="vendor/react-dom.js"></script>
+<script src="vendor/htm.js"></script>
+<script src="vendor/roslib.js"></script>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
