@@ -1,0 +1,24 @@
+{
+  "_comment": [
+    "Per-package build arguments that colcon cannot infer.",
+    "",
+    "livox_ros_driver2 is vendored upstream source and its CMakeLists switches",
+    "between ROS 1 and ROS 2 on a variable that only its own build.sh sets.",
+    "Without them the build fails at the generate step with",
+    "",
+    "    LIVOX_INTERFACES_INCLUDE_DIRECTORIES ... set to NOTFOUND",
+    "",
+    "which names a variable nobody has heard of and says nothing about the",
+    "cause. Setting them here means `./scripts/ugv.sh build` just works, and the",
+    "reason lives next to the fix instead of in someone's shell history."
+  ],
+  "names": {
+    "livox_ros_driver2": {
+      "cmake-args": [
+        "-DROS_EDITION=ROS2",
+        "-DDISTRO_ROS=humble",
+        "-DCMAKE_BUILD_TYPE=Release"
+      ]
+    }
+  }
+}

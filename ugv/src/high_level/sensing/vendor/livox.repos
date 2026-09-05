@@ -1,0 +1,17 @@
+# Vendored, not committed. `./scripts/setup/vendor_livox.sh` clones these.
+#
+# Two repositories, and the order matters: livox_ros_driver2 links against the
+# SDK, so Livox-SDK2 must be built and installed first.
+#
+# PINNED to a commit, not to `master`. A LiDAR driver that changes under you
+# between two builds of the same vehicle is a variable nobody wants; when you do
+# want a newer one, move the pin deliberately and say so in the commit.
+repositories:
+  Livox-SDK2:
+    type: git
+    url: https://github.com/Livox-SDK/Livox-SDK2.git
+    version: 08f523c930b2f0ba1e98a6afaa8d7476bf479908
+  livox_ros_driver2:
+    type: git
+    url: https://github.com/Livox-SDK/livox_ros_driver2.git
+    version: 4a1def929e5b59c7a8122d19fce6efba581ce9f7

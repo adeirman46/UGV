@@ -1,0 +1,65 @@
+# Four Arducam IMX900 — global shutter, 2.3 MP (1920x1200).
+#
+# GLOBAL SHUTTER IS THE REASON FOR THIS SENSOR. A rolling-shutter camera on a
+# moving vehicle skews every vertical edge, and a detector trained on undistorted
+# stills reads that skew as shape. It matters most on the front camera, which is
+# the one whose boxes reach the costmap.
+#
+# ── Device paths ─────────────────────────────────────────────────────────────
+#
+# /dev/video0 is stable until a camera is unplugged or the machine boots in a
+# different order — and then the front camera's node opens the rear camera. Use
+# the by-id paths, which are tied to the physical device:
+#
+#     ls -l /dev/v4l/by-id/
+#     ./scripts/run/camera.sh --list
+#
+# On a Jetson with MIPI cameras there is no by-id path; the index IS the port, so
+# it is stable, and /dev/videoN is correct there.
+
+/**/cam_front:
+  ros__parameters:
+    video_device: /dev/video0
+    image_size: [1920, 1200]
+    pixel_format: YUYV                # what the sensor delivers without re-encoding
+    camera_frame_id: cam_front_link
+    # Auto exposure on an outdoor vehicle is right most of the time and badly
+    # wrong at the moment it matters — driving out of a shadow into sun. Cap the
+    # exposure time instead of fixing it: motion blur costs a detector more than
+    # a dark frame does.
+    camera_info_url: package://ugv_camera/config/calibration/front.yaml
+
+/**/cam_left:
+  ros__parameters:
+    video_device: /dev/video2
+    image_size: [1920, 1200]
+    pixel_format: YUYV
+    camera_frame_id: cam_left_link
+    camera_info_url: package://ugv_camera/config/calibration/left.yaml
+
+/**/cam_right:
+  ros__parameters:
+    video_device: /dev/video4
+    image_size: [1920, 1200]
+    pixel_format: YUYV
+    camera_frame_id: cam_right_link
+    camera_info_url: package://ugv_camera/config/calibration/right.yaml
+
+/**/cam_rear:
+  ros__parameters:
+    video_device: /dev/video6
+    image_size: [1920, 1200]
+    pixel_format: YUYV
+    camera_frame_id: cam_rear_link
+    camera_info_url: package://ugv_camera/config/calibration/rear.yaml
+
+/**/ugv_camera_health:
+  ros__parameters:
+    cameras: [front, left, right, rear]
+    min_hz: 10.0
+    # Ten byte-identical frames is under a second at 15 Hz — long enough that a
+    # genuinely static scene does not trip it, short enough to catch a frozen
+    # sensor before anything acts on it.
+    frozen_threshold: 10
+    dark_below: 5.0
+    bright_above: 250.0

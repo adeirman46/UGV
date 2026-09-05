@@ -1,0 +1,11 @@
+# Vendored, not committed. PINNED to a commit: an odometry that changes under you
+# between two builds of the same vehicle is a variable nobody wants.
+repositories:
+  FAST_LIO:
+    type: git
+    url: https://github.com/hku-mars/FAST_LIO.git
+    version: master
+  livox_ros_driver2_msgs:
+    type: git
+    url: https://github.com/Livox-SDK/livox_ros_driver2.git
+    version: master

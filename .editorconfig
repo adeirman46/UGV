@@ -1,0 +1,34 @@
+# Applies to every editor that reads this, which is most of them. It is the
+# cheapest way to stop a repository accumulating mixed tabs and trailing
+# whitespace, and it needs nothing installed.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+
+[*.{c,cpp,h,hpp}]
+indent_size = 4
+
+[*.{py,sh,bash}]
+indent_size = 4
+
+# ROS convention, and what colcon's own linters expect.
+[*.{yaml,yml,xml,launch.py}]
+indent_size = 2
+
+[CMakeLists.txt]
+indent_size = 2
+[*.cmake]
+indent_size = 2
+
+[*.md]
+# Two trailing spaces is a markdown line break. Trimming them silently changes
+# the rendered document.
+trim_trailing_whitespace = false
+
+[Makefile]
+indent_style = tab

@@ -1,0 +1,99 @@
+# rviz2 for FAST-LIO2.
+#
+# Fixed Frame is camera_init — FAST-LIO2's world frame, the pose the sensor
+# started at. It exists only while FAST-LIO2 is running, which is why the sensor
+# on its own uses a different file (ugv_lidar/config/lidar.rviz): point rviz at
+# a frame nothing publishes and it drops every cloud and shows an empty grid.
+#
+# The map here is /cloud_registered — each scan deskewed with the IMU and placed
+# in the world frame. Decay Time holds a minute of them, because the MID-360's
+# non-repetitive pattern builds its coverage across frames rather than within
+# one. A single frame always looks stippled; a minute of them has walls in it.
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /FAST-LIO2 map
+      Splitter Ratio: 0.5
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 60
+      Color: 80; 80; 80
+      Alpha: 0.25
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/PointCloud2
+      Name: FAST-LIO2 map
+      Enabled: true
+      Topic:
+        Value: /cloud_registered
+        Depth: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Style: Points
+      Size (Pixels): 2
+      Alpha: 1
+      Decay Time: 60
+      Position Transformer: XYZ
+      Color Transformer: Intensity
+      Channel Name: intensity
+      Use rainbow: true
+      Autocompute Intensity Bounds: true
+    - Class: rviz_default_plugins/Odometry
+      Name: odometry
+      Enabled: true
+      Topic:
+        Value: /Odometry
+        Depth: 20
+        Reliability Policy: Reliable
+      Keep: 200
+      Position Tolerance: 0.1
+      Angle Tolerance: 0.1
+      Shape:
+        Value: Arrow
+        Shaft Length: 0.3
+        Shaft Radius: 0.03
+        Head Length: 0.12
+        Head Radius: 0.07
+        Color: 80; 200; 255
+        Alpha: 0.8
+      Covariance:
+        Value: false
+    - Class: rviz_default_plugins/Path
+      Name: path
+      Enabled: true
+      Topic:
+        Value: /path
+        Reliability Policy: Reliable
+      Color: 255; 200; 60
+      Line Style: Lines
+      Alpha: 1
+  Global Options:
+    Background Color: 30; 32; 38
+    Fixed Frame: camera_init
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Current View
+      Distance: 30
+      Pitch: 0.55
+      Yaw: 0.9
+      Focal Point: {X: 0, Y: 0, Z: 0}
+      Near Clip Distance: 0.01
+Window Geometry:
+  Height: 900
+  Width: 1400
+  Displays: {collapsed: false}

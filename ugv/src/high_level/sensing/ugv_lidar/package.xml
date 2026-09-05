@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_lidar</name>
+  <version>0.1.0</version>
+  <description>
+    Livox MID-360: the vendor driver, configured for this vehicle, plus a health
+    node that answers "is the LiDAR actually working?" without anyone having to
+    open rviz. The driver itself is vendored rather than reimplemented — see the
+    README for why, and for the two commands that fetch it.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">UGV maintainers</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>sensor_msgs</depend>
+  <depend>diagnostic_updater</depend>
+  <depend>diagnostic_msgs</depend>
+
+  <!-- livox_ros_driver2 is deliberately NOT declared here.
+       It is vendored into the workspace (see README) rather than resolved by
+       rosdep, and declaring it would make `rosdep install` fail on every machine
+       that has not vendored it yet — including CI, which never will. This
+       package builds and its health node runs without the driver; the launch
+       file explains what is missing if it is absent, which is more useful than
+       a build error. -->
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,40 @@
+# Intrinsics for the left camera. THESE ARE PLACEHOLDERS.
+#
+# They are a plausible pinhole model for a 1920x1200 sensor, and they are wrong
+# for your lens. Nothing that only draws boxes on an image will notice; anything
+# that projects a detection into the world — which is the whole point of having
+# cameras on this vehicle — will be wrong by metres at range.
+#
+# Calibrate before stage 8:
+#
+#   ros2 run camera_calibration cameracalibrator \
+#     --size 8x6 --square 0.025 \
+#     image:=/ugv/cam/left/image_raw camera:=/ugv/cam/front
+#
+# then save the result over this file. Do it once per lens, not once per vehicle
+# — two cameras with the same lens still differ, but two builds of the same
+# camera do not.
+image_width: 1920
+image_height: 1200
+camera_name: cam_left
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [1200.0,    0.0,  960.0,
+            0.0, 1200.0,  600.0,
+            0.0,    0.0,    1.0]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.0, 0.0, 0.0, 0.0, 0.0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [1200.0,    0.0,  960.0, 0.0,
+            0.0, 1200.0,  600.0, 0.0,
+            0.0,    0.0,    1.0, 0.0]

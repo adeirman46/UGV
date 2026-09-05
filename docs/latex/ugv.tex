@@ -1,0 +1,1280 @@
+% UGV — Reference card. Architecture and commands.
+%   make    (twice-run pdflatex; see the Makefile)
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage[margin=1.8cm,headheight=13pt]{geometry}
+\usepackage[protrusion=true,expansion=false]{microtype}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\usepackage{multicol}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{positioning,arrows.meta,calc,fit,backgrounds}
+\tcbuselibrary{skins}
+
+\definecolor{ink}{HTML}{1A1A1A}
+\definecolor{accent}{HTML}{0B6E99}
+\definecolor{warn}{HTML}{B54708}
+\definecolor{soft}{HTML}{F4F6F8}
+\definecolor{rule}{HTML}{D5DBE1}
+\definecolor{low}{HTML}{2E6F40}
+\color{ink}
+
+\titleformat{\section}{\large\bfseries\color{accent}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.8ex plus .6ex}{0.9ex}
+\titlespacing*{\subsection}{0pt}{1.4ex plus .4ex}{0.6ex}
+
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\footnotesize\color{gray}UGV reference}
+\fancyhead[R]{\footnotesize\color{gray}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\lstdefinestyle{sh}{
+  basicstyle=\ttfamily\footnotesize,
+  % fullflexible + keepspaces, and this is not cosmetic. The default fixed-column
+  % mode pads every token, so a command renders as "./ scripts / setup / pc . sh"
+  % — which cannot be copied out of the PDF, and copying commands out is the
+  % entire purpose of a command reference.
+  columns=fullflexible,
+  keepspaces=true,
+  backgroundcolor=\color{soft},
+  frame=leftline, framerule=1.4pt, rulecolor=\color{rule},
+  xleftmargin=8pt, framexleftmargin=6pt,
+  aboveskip=6pt, belowskip=6pt,
+  breaklines=true, showstringspaces=false,
+  commentstyle=\color{gray},
+}
+\lstset{style=sh}
+
+\newtcolorbox{warnbox}{enhanced, colback=soft, colframe=warn, boxrule=0pt,
+  leftrule=2.5pt, arc=0pt, left=6pt, right=6pt, top=4pt, bottom=4pt}
+
+\newcommand{\code}[1]{\texttt{\footnotesize #1}}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.15}
+
+\begin{document}
+\pagestyle{empty}
+
+\begin{center}
+\vspace*{0.5cm}
+{\Huge\bfseries UGV}\\[2mm]
+{\large\color{accent} Architecture and commands}\\[1mm]
+{\footnotesize STM32G474RE $\cdot$ ROS 2 $\cdot$ Laptop / Jetson Xavier NX / DGX Spark}
+\end{center}
+\vspace{2mm}
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\section*{Architecture}
+\addcontentsline{toc}{section}{Architecture}
+
+\begin{center}
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm,
+  dev/.style={draw=rule, line width=0.7pt, rounded corners=2pt, inner sep=4pt,
+              minimum height=7mm, align=center, fill=white},
+  brain/.style={draw, line width=0.9pt, rounded corners=3pt, inner sep=6pt,
+                align=center, minimum width=52mm},
+  lbl/.style={font=\scriptsize\ttfamily, color=accent, inner sep=1.5pt},
+]
+% low level
+\node[brain, draw=low, fill=low!7] (mcu)
+  {\textbf{\color{low}LOW LEVEL}\\ STM32G474RE\\[1pt]
+   {\scriptsize EKF 23\,Hz $\cdot$ e-stop $\cdot$ 300\,ms timeout}};
+
+% sensors on the MCU
+\node[dev, left=22mm of mcu, yshift=9mm]  (imu)  {Yahboom MRA02\\{\scriptsize IMU 25\,Hz}};
+\node[dev, left=22mm of mcu, yshift=-9mm] (gps)  {DFRobot GNSS-RTK\\{\scriptsize 1\,Hz}};
+\node[dev, right=22mm of mcu] (radio) {RF 2.4\,GHz\\{\scriptsize radio}};
+
+\draw[-{Stealth[length=2mm]}] (imu.east)  -- (mcu.west|-imu.east) node[lbl,midway,above]{USART3};
+\draw[-{Stealth[length=2mm]}] (gps.east)  -- (mcu.west|-gps.east)  node[lbl,midway,above]{USART1};
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}] (mcu.east) -- (radio.west);
+
+% high level
+\node[brain, draw=accent, fill=accent!7, below=16mm of mcu] (host)
+  {\textbf{\color{accent}HIGH LEVEL} — ROS 2\\ Laptop / Jetson NX / DGX Spark};
+
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, line width=0.9pt, color=accent]
+  (mcu.south) -- (host.north)
+  node[lbl, midway, right=1mm, align=left]
+  {USART2 $\to$ ST-LINK USB\\ micro-ROS · XRCE-DDS\\ one cable: power, flash, ROS 2};
+
+% high level sensors
+\node[dev, left=22mm of host, yshift=8mm]  (lidar) {Livox MID-360\\{\scriptsize ethernet}};
+\node[dev, left=22mm of host, yshift=-8mm] (cam)   {4$\times$ IMX900\\{\scriptsize USB}};
+\node[dev, right=22mm of host, yshift=8mm]  (sat)  {Starlink Mini};
+\node[dev, right=22mm of host, yshift=-8mm] (lte)  {4G modem};
+
+\draw[-{Stealth[length=2mm]}] (lidar.east) -- (host.west|-lidar.east);
+\draw[-{Stealth[length=2mm]}] (cam.east)   -- (host.west|-cam.east);
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}] (host.east) -- (sat.west|-sat.west);
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}] (host.east) -- (lte.west|-lte.west);
+\end{tikzpicture}
+\end{center}
+
+\begin{multicols}{2}
+\noindent
+\textbf{The line is where ``must not fail'' ends.} Everything above it may crash:
+the firmware brakes to zero after 300\,ms of silence on the command channel.
+
+\textbf{Sensors are below the line} because $\Delta t$ between IMU samples is
+measured by the MCU that received the bytes, not inferred after a USB round trip.
+
+\columnbreak
+
+\noindent
+\textbf{One decoder, both sides.} \code{ugv\_link.cpp} is compiled into the
+firmware \emph{and} into the ROS 2 bridge — not copied.
+
+\textbf{Two brains, never both.} Jetson or Spark. They fill the same ROS 2
+contract, so swapping is a launch file.
+\end{multicols}
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\section*{Harness}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lllll@{}}
+\toprule
+\textbf{Device} & \textbf{Bus} & \textbf{MCU} & \textbf{Header} & \textbf{Rate} \\
+\midrule
+DFRobot GNSS-RTK rover & USART1 & PA9 TX \quad \textbf{PA10 RX} & D8 / D2 & 1\,Hz \\
+Yahboom MRA02 IMU      & USART3 & PB10 TX \quad \textbf{PB11 RX} & D6 / CN10 & 25\,Hz \\
+Host computer          & USART2 & PA2 / PA3 & ST-LINK VCP & 115200 \\
+Livox MID-360          & Ethernet & --- & --- & 10\,Hz + IMU 200\,Hz \\
+4 $\times$ Arducam IMX900 & USB / MIPI & --- & --- & 15\,Hz \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{warnbox}
+\footnotesize
+\textbf{Both sensor pairs CROSS OVER} — module TX $\to$ MCU RX. Only the RX pin is
+required; neither module is ever commanded.\\
+\textbf{The GNSS mode switch must be on UART}, set \emph{before} power is applied.\\
+\textbf{\code{UGV\_YAW\_RATE\_SIGN}}: parked, rotate the vehicle clockwise —
+heading must count \textbf{up} ($350 \to 0 \to 10$). If it counts down, build with
+\code{-DUGV\_YAW\_RATE\_SIGN=1}.
+\end{warnbox}
+
+\textbf{RTK is off by default.} Standalone reads quality 1 at $\sim$2\,m, which is
+enough to drive waypoints and come home. Enable with \code{-DUGV\_GNSS\_USE\_RTK=1}
+only when a base station is standing.
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
+\pagestyle{fancy}
+\section{Architecture}
+
+\subsection{Why the split is where it is}
+
+One line runs through this vehicle, and everything else follows from where it
+was drawn: \textbf{a microcontroller owns the things that must not fail, and a
+computer owns the things that must be clever}.
+
+The STM32 owns the IMU, the GNSS receiver, the command timeout and the e-stop.
+It runs a fixed loop with no allocator, no scheduler surprises and no operating
+system to be scheduled by. The computer owns perception, mapping, planning and
+the link to the operator --- all of which can crash, and none of which the
+vehicle's safety depends on.
+
+The test of that boundary is simple: \emph{if the computer stops, does the
+vehicle stop?} Here it does, in 300\,ms, because the firmware brakes on silence
+rather than waiting to be told. A host that crashed and an operator who closed a
+window look identical from the board's side, and both must stop it.
+
+\subsection{Why the sensors are below the line}
+
+The IMU and GNSS hang off the microcontroller rather than off USB, and that is
+about \emph{time}, not convenience.
+
+An EKF integrates over $\Delta t$. Measure that interval on the MCU that received
+the bytes and it is the interval that actually elapsed. Measure it after a USB
+round trip, through a driver, a scheduler and a Python callback, and it is the
+interval plus whatever the host was doing --- jitter that the filter cannot
+distinguish from motion. At 25\,Hz a 10\,ms scheduling delay is a 25\% error in
+$\Delta t$.
+
+The LiDAR and cameras sit above the line for the opposite reason: their
+consumers are perception nodes, they are far too fast for a serial link, and
+nothing about the vehicle's safety depends on them.
+
+\subsection{One decoder, compiled twice}
+
+\code{ugv\_link} is a single translation unit compiled into the firmware
+\emph{and} into the ROS 2 bridge. Not copied, not regenerated --- the same file.
+
+A wire format described in two places drifts. It drifts silently, and the symptom
+is a field that reads plausibly wrong: a byte order, a scale factor, a struct
+that gained a member on one side. Sharing the source makes the two ends unable to
+disagree, and the checksum makes a corrupted frame fail loudly instead of
+arriving as a wrong number.
+
+\subsection{Three networks, none of them optional}
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Link} & \textbf{Carries} & \textbf{Fails as} \\
+\midrule
+USB (ST-LINK) & micro-ROS, flashing, power & no board topics at all \\
+Ethernet 192.168.1.x & the MID-360, only & a driver that starts and \\
+                     &                   & receives nothing \\
+Tailscale mesh & the operator, over CGNAT & no console, vehicle safe \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The LiDAR's segment is dedicated and static. It is an Ethernet device, and with
+no host address on its subnet the driver starts, reports success and receives
+nothing --- which reads exactly like a dead sensor. NetworkManager wiping that
+address on a reconnect produced the same symptom twice, which is why the profile
+is now static and named.
+
+\subsection{Where the frames come from}
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Transform} & \textbf{Published by} \\
+\midrule
+\code{map $\to$ odom} & \code{navsat\_transform} \\
+\code{odom $\to$ base\_link} & the EKF (or FAST-LIO2, never both) \\
+\code{base\_link $\to$ sensors} & \code{robot\_state\_publisher}, from the URDF \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+That last row is the one people delete, believing the URDF is a simulation
+artifact. It is not: it carries the sensor extrinsics, and nothing else
+publishes them. The GNSS antenna sits 0.80\,m behind centre, and a tracked
+vehicle turning in place traces that as a 0.80\,m circle while \code{base\_link}
+does not move at all. The EKF subtracts the lever arm only because the URDF says
+where the antenna is --- get it wrong by 10\,cm and every turn injects 10\,cm of
+position error, systematically, in a direction that looks entirely plausible.
+
+The CAD in \code{cad/} is kept for exactly this reason. The mesh it generates is
+cosmetic; the file's real job is being the only record of where the sensors
+physically sit.
+
+\subsection{Two localisers, deliberately separate}
+
+FAST-LIO2 and the GNSS/IMU EKF both produce \code{odom $\to$ base\_link}, and
+only one may own it at a time.
+
+They fail in opposite conditions, which is the point. FAST-LIO2 needs geometric
+structure and fails in an open field; GNSS fails under canopy and between
+buildings. Fusing them into one filter would make a failure of either look like
+noise in the output. Keeping them separate means the answer to ``why is the
+position wrong'' is always a question about \emph{one} estimator.
+
+\subsection{Everything in containers, and why that is not dogma}
+
+Nothing but Docker is installed on the host --- not ROS, not PlatformIO, not the
+Android SDK. The machine that wrote this had ROS Humble installed \emph{and} a
+conda Python earlier on \code{PATH}, and \code{colcon build} failed with
+\code{ModuleNotFoundError: No module named 'em'}: conda's Python shadowing the
+system one. That is an ordinary developer's machine, and it is precisely the
+class of problem the container deletes.
+
+The dividend is the move to the vehicle. The Jetson runs the same commands
+because it runs the same image contents, and \code{ugv:android} means an APK can
+be built on a machine with no Java on it.
+
+\section{Commands}
+
+\subsection{Once per machine}
+
+\begin{lstlisting}
+./scripts/setup/pc.sh          # laptop / workstation
+./scripts/setup/jetson.sh      # Jetson Xavier NX
+./scripts/setup/dgx.sh         # DGX Spark
+sudo ./scripts/setup/udev.sh   # /dev/ugv_mcu, a name that survives a reboot
+\end{lstlisting}
+
+\subsection{Once per vehicle}
+
+\begin{lstlisting}
+./scripts/setup/vendor_livox.sh    # the MID-360 driver, pinned
+./scripts/setup/vendor_fastlio.sh  # FAST-LIO2 -- the ROS2 branch, not master
+./scripts/setup/convert_cad.sh     # STEP -> a mesh in the URDF's frame
+./scripts/setup/fetch_models.sh    # SegFormer-B0 and YOLO11n -> ONNX
+./scripts/setup/map_download.sh "Bandung"   # tiles for offline use
+\end{lstlisting}
+
+\begin{warnbox}
+\footnotesize
+\textbf{\code{fetch\_models.sh} runs INSIDE the container.} torch, transformers,
+onnx, ultralytics and \code{trtexec} are all in the image, so it behaves the same
+on the laptop, the Jetson and the DGX --- which is the point of the image.\\[3pt]
+\textbf{A \code{.engine} is not portable.} It is compiled for ONE GPU
+architecture, ONE TensorRT version and ONE precision. What is kept is the
+\textbf{ONNX}; each machine builds its own engine on first use.
+\end{warnbox}
+
+\subsection{The three container bases}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}llp{6.4cm}@{}}
+\toprule
+\textbf{Device} & \textbf{Base} & \textbf{Already contains} \\
+\midrule
+Laptop & \code{nvidia/cuda:12.6.3-devel} & CUDA only \\
+Jetson & \code{dustynv/ros:humble-...-l4t} & ROS 2 + CUDA + PyTorch, \textbf{L4T-matched} \\
+DGX    & \code{nvcr.io/nvidia/cuda:13.0.1} & CUDA only \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The Jetson's is different because building PyTorch for L4T from source is a day
+nobody should spend --- and the wheels on \code{pytorch.org} DO NOT WORK on it.
+
+\begin{warnbox}
+\footnotesize
+\textbf{When the x86 build stalls}, it is the two downloads that are not Docker
+layers: TensorRT ($\sim$2\,GB of apt) and PyTorch ($\sim$3\,GB of wheels). A
+dropped connection restarts the whole step. Swap the base for one that already
+has them, and everything big arrives as cached, resumable layers:
+\begin{lstlisting}
+BASE_IMAGE=nvcr.io/nvidia/pytorch:24.12-py3 \
+WITH_TENSORRT=0 WITH_TORCH=0 docker compose build dev
+\end{lstlisting}
+See \code{docs/images.md}.
+\end{warnbox}
+
+
+\subsection{Every day — \texorpdfstring{\code{ugv.sh}}{ugv.sh}}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+\code{./scripts/ugv.sh} & shell in the right container for this machine \\
+\code{./scripts/ugv.sh build} & \code{colcon build} the workspace \\
+\code{./scripts/ugv.sh build firmware} & build all four firmware projects \\
+\code{./scripts/ugv.sh flash \textit{project}} & \code{sensor\_hub} $\cdot$ \code{gnss\_rtk} $\cdot$ \code{imu} $\cdot$ \code{diag} \\
+\code{./scripts/ugv.sh test} & host tests + package tests \\
+\code{./scripts/ugv.sh lint} & clang-format + shellcheck (\code{-{}-fix} to apply) \\
+\code{./scripts/ugv.sh docs} & rebuild this PDF \\
+\code{./scripts/ugv.sh image} & rebuild the container image \\
+\code{./scripts/ugv.sh up} / \code{down} & run as a service (deployed vehicle) \\
+\code{./scripts/ugv.sh clean} & drop build state (\code{-{}-all} for images too) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Anything else runs inside the container: \code{./scripts/ugv.sh ros2 topic list}.
+
+\subsection{Running it — \texorpdfstring{\code{run/}}{run/}}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lp{9.4cm}@{}}
+\toprule
+\code{run/dashboard.sh} & \textbf{Live view of the board in a terminal.} No ROS, no
+  workspace, no X11. \code{-{}-once} prints a plain-text snapshot. \\
+\code{run/vehicle.sh} & \textbf{The one to run.} Flashes \code{sensor\_hub} if
+  needed, then the ROS 2 bridge. \code{-{}-raw} skips ROS. \\
+\code{run/imu.sh} & The IMU alone. Turn the module in your hand. \code{-{}-ros}
+  \code{-{}-hz} \code{-{}-no-flash} \\
+\code{run/gps.sh} & The receiver alone. \code{-{}-ros} \code{-{}-no-flash} \\
+\code{run/lidar.sh} & Livox MID-360. \code{-{}-check} tests the network first. \\
+\code{run/camera\_segmentation.sh} & Any camera. \code{-{}-devices} \code{-{}-no-gui} \code{-{}-list} \\
+\code{run/rviz.sh} & rviz2. \textbf{On the laptop, not the vehicle.} \\
+\code{run/teleop.sh} & Drive by hand. \code{-{}-joy} for a gamepad. \\
+\code{run/diagnose.sh} & \textbf{Something is wrong and you do not know what.}
+  \code{-{}-wiring} sweeps every pin and baud. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Typical sessions}
+
+\begin{lstlisting}
+# First bring-up of a new board
+./scripts/run/diagnose.sh          # 7 checks, bottom of the stack up
+./scripts/run/imu.sh               # flashes `imu`, then turn the module
+./scripts/run/gps.sh               # flashes `gnss_rtk`, wait for sats
+./scripts/run/vehicle.sh           # flashes `sensor_hub`, ROS topics flow
+
+# Day to day
+./scripts/run/dashboard.sh         # is it alive and sane?
+./scripts/ugv.sh build && ./scripts/run/vehicle.sh
+./scripts/run/rviz.sh              # on the laptop
+
+# When a sensor is silent
+./scripts/run/diagnose.sh --wiring # repeats every 5 s; move a wire, watch it change
+\end{lstlisting}
+
+\subsection{E-stop}
+
+\begin{lstlisting}
+ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: true}"
+ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: false}"   # release
+\end{lstlisting}
+
+\begin{warnbox}
+\footnotesize
+The firmware stops the vehicle if \code{/cmd\_vel} goes quiet for 300\,ms —
+\textbf{closing the teleop window stops it.} Releasing an e-stop clears the latch
+but does \textbf{not} re-arm: motion resumes only when a fresh command arrives.
+\end{warnbox}
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
+\section{The viewers}
+
+Four windows and a terminal. All of them read the same ROS 2 topics, so all of
+them need the agent (\code{./scripts/run/uros.sh}) and none of them talks to a
+serial port.
+
+\subsection{\texorpdfstring{\code{run/imu.sh}}{run/imu.sh} --- attitude}
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/imu_gui.png}
+\end{center}
+
+\noindent The aircraft turns with the sensor's own quaternion. Drag to orbit,
+wheel to zoom, \code{V} resets the view.
+
+\textbf{The ten-second check}: start it and TURN THE MODULE IN YOUR HAND. The
+body must follow, immediately and in the right direction --- that one test
+covers the wiring, the baud rate, the framing, the scale factors and the module's
+internal fusion. Watch \code{gravity |a|}: it must read \textbf{9.81} at rest, and
+anything else is a scale-factor error that is invisible everywhere else.
+
+A model rather than an instrument on purpose: a horizon gives roll and pitch, but
+a body you can orbit tells you which way the sensor thinks is \emph{forward} ---
+which is what is actually wrong when an IMU is mounted the other way round.
+
+\subsection{\texorpdfstring{\code{run/gps.sh}}{run/gps.sh} --- position}
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/gps_gui.png}
+\end{center}
+
+\noindent OpenStreetMap or Esri imagery, a search box, and the vehicle drawn with
+its \textbf{accuracy circle to scale} --- so the dot and how much to believe it
+arrive together.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Search} & a place name, or paste \code{lat, lon} --- coordinates are
+  handled with no network round trip \\
+\textbf{Satellite} & switches layer (\code{M}); tiles cache per layer \\
+\textbf{Recentre} & follow the vehicle again (\code{F}) \\
+\textbf{Clear} & drop the pin and the track (\code{Esc} / \code{T}) \\
+mouse & drag to pan, wheel to zoom about the cursor \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Tiles are fetched once and cached in \code{\textasciitilde/.cache/ugv/tiles}, so a
+route driven before works with no network at all. To prepare an area in advance:
+
+\begin{lstlisting}
+./scripts/setup/map_download.sh "Bandung" --zoom 10-16
+./scripts/run/gps.sh --offline
+\end{lstlisting}
+
+\begin{warnbox}
+\footnotesize
+\textbf{Tile count quadruples with every zoom level.} A city at z10--16 is about
+25\,000 tiles and a few minutes; the same city to z19 is most of a million and
+takes hours. The downloader counts first and asks, and refuses outright above
+200\,000 --- OSM's tile servers are donated and their policy forbids bulk
+downloading.
+\end{warnbox}
+
+\newpage
+\subsection{\texorpdfstring{\code{run/camera\_segmentation.sh}}{run/camera_segmentation.sh} --- what it sees, and what it makes of it}
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/camera_gui.png}
+\end{center}
+
+\noindent A dropdown picks the camera index; checkboxes add \emph{raw},
+\emph{segmentation} and \emph{drivable} for that camera, and the grid re-lays
+itself out. Unticking a camera closes the device rather than hiding the window
+--- an idle webcam still draws power, and this vehicle runs on a battery.
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/segmentation_gui.png}
+\end{center}
+
+\noindent The same frame through SegFormer-B0: the stock 150-class ADE20K
+output, not a re-trained head, with the class palette in the legend. On CUDA
+through onnxruntime it costs \textbf{6.5\,ms}.
+
+\begin{lstlisting}
+./scripts/run/camera_segmentation.sh --list        # which nodes can capture
+./scripts/run/camera_segmentation.sh --devices 2
+./scripts/run/camera_segmentation.sh --no-gui      # publish only, over ssh
+\end{lstlisting}
+
+\begin{warnbox}
+\footnotesize
+\textbf{The argmax used to cost 185\,ms.} It ran on the CPU, over a
+$150\times512\times512$ tensor, and it was 28$\times$ the model itself. It now
+runs \emph{inside} the exported graph and \emph{before} the upsample, which is
+the difference between 5\,fps and the number above.
+\end{warnbox}
+
+\begin{warnbox}
+\footnotesize
+\textbf{\code{-{}-list} first when nothing appears.} A UVC webcam registers TWO
+\code{/dev/video} nodes and only one produces frames; the other is metadata and
+fails to open with exactly the message a missing camera gives. Two cameras on
+one USB controller is a separate limit --- the second returns
+\code{requestBuffers failed}, and no amount of driver configuration adds
+bandwidth that the controller does not have.
+\end{warnbox}
+
+\subsection{\texorpdfstring{\code{run/dashboard.sh}}{run/dashboard.sh} --- everything, in a terminal}
+
+\begin{lstlisting}
+ UGV  micro-ROS  fw a1b2c3d
++- FUSED SOLUTION -----------------+ +- GNSS ---------------------------+
+| latitude     -6.9351544          | | fix          GPS  (quality 1)    |
+| longitude    107.6503494    N    | | satellites   23   ################|
+| speed         0.05 m/s    W ^ E  | | accuracy     2.42 m              |
+| heading      356.8 deg      S    | | altitude     699.3 m             |
+| accuracy sigma  1.64 m           | | rate          1.0 Hz             |
++----------------------------------+ +----------------------------------+
++- IMU ----------------------------+ +- HEALTH -------------------------+
+| rate         25.0 Hz             | | filter       running             |
+| gravity |a|   9.79 m/s^2         | | e-stop       clear               |
+| accel xyz      0.01  0.09  9.79  | | worst loop   123 ms (of 300)     |
+| bad frames   0                   | | link         1284 msgs           |
++----------------------------------+ +----------------------------------+
+\end{lstlisting}
+
+\noindent No X11, so it works over ssh on a vehicle in a field --- which is the
+case that matters. \code{-{}-once} prints one plain-text summary for a log or a
+bug report.
+
+\subsection{\texorpdfstring{\code{run/lidar.sh}}{run/lidar.sh} --- the point cloud}
+
+rviz2 with the vehicle's config, after checking the network --- because that is
+where the MID-360 fails. It is an Ethernet device, and with no host address on
+its subnet the driver starts, reports success and receives nothing, which looks
+exactly like a dead sensor.
+
+\begin{lstlisting}
+! NO interface holds a 192.168.1.x address - this is the problem
+* 'eno1' is a wired interface that is UP with no IPv4 -
+* on a machine with a LiDAR plugged in, that is almost always it.
+      sudo ip addr add 192.168.1.5/24 dev eno1
+\end{lstlisting}
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/lidar_rviz.png}
+\end{center}
+
+\noindent
+Two things had to be true before this window showed anything, and neither was.
+
+The Livox SDK2 is \emph{dlopened} when the node starts, not linked at build
+time. In the container \code{ldconfig} finds it; on a host it lands in the
+vendor tree and nothing points the loader at it, so the driver dies the instant
+it launches --- while rviz still opens, onto an empty grid:
+
+\begin{lstlisting}
+Could not load library dlopen error: liblivox_lidar_sdk_shared.so:
+  cannot open shared object file
+[ERROR] process has died [exit code -6]
+\end{lstlisting}
+
+\noindent
+And \code{lidar.rviz} did not exist. The launch file passed \code{-d} a path to
+a file nobody had written, so rviz fell back to its default: a grid, no
+\code{PointCloud2} display at all, and \code{Fixed Frame} set to \code{map},
+which nothing publishes when the LiDAR runs alone. Both are fixed;
+\code{source\_ros} now puts the SDK on the loader path.
+
+\subsection{\texorpdfstring{\code{run/fastlio2.sh}}{run/fastlio2.sh} --- odometry from the LiDAR}
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/fastlio2_rviz.png}
+\end{center}
+
+\noindent
+Tightly-coupled LiDAR-inertial odometry: the MID-360's own 200\,Hz IMU against
+its 10\,Hz scans, producing pose at 10\,Hz and the map above.
+
+Two traps, both silent. FAST-LIO2 wants
+\code{livox\_ros\_driver2/CustomMsg} rather than \code{PointCloud2} when
+\code{lidar\_type: 1} --- give it the wrong one and it runs, subscribes, and
+never publishes. And its frames, \code{camera\_init} and \code{body}, are
+hardcoded in \code{laserMapping.cpp}: they are not the URDF's names and no
+parameter renames them, so \code{fastlio2.rviz} is a separate config with
+\code{camera\_init} as the fixed frame.
+
+\subsection{\texorpdfstring{\code{run/ekf\_gps\_imu.sh}}{run/ekf_gps_imu.sh} --- where the vehicle actually is}
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/ekf_gps_imu.png}
+\end{center}
+
+\noindent
+GNSS and the Yahboom IMU through \code{robot\_localization}, on a map, with the
+coordinates. Deliberately \emph{without} FAST-LIO2: this is the fallback that
+still works when the LiDAR is unplugged or the scene has no structure to match
+against, and mixing the two would hide which one had failed.
+
+\code{navsat\_transform} owns \code{map\,\textrightarrow\,odom} and publishes
+\code{/gps/filtered}; the EKF owns \code{odom\,\textrightarrow\,base\_link}. The
+fused position tracked the raw fix to about 2\,cm on the reference vehicle.
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
+\section{Driving it over Starlink}
+
+The vehicle is on a dish. The operator is on another. Neither has a public
+address --- Starlink puts every dish behind carrier-grade NAT --- and DDS was
+never meant to cross that.
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Tailscale} & gets through the CGNAT; a stable \code{100.x} per machine \\
+\textbf{rosbridge} & carries the topics to a phone or tablet over WebSocket \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lstlisting}
+  VEHICLE (Jetson)                           OPERATOR (tablet, on 4G)
+  +--------------------------+              +--------------------------+
+  | camera . LiDAR . MCU     |              | the console (APK or web) |
+  |     v local DDS (lo)     |              |     ^ WebSocket          |
+  | [ rosbridge_server:9090 ]|              | [ roslibjs ]             |
+  +------------+-------------+              +------------+-------------+
+               +----------- Tailscale (WireGuard) -------+
+                        ( dish to cell tower )
+\end{lstlisting}
+
+\begin{warnbox}
+\footnotesize
+\textbf{Zenoh is not part of this, and cannot be.} The architecture called for
+\code{zenoh-bridge-ros2dds}, and every binary Eclipse publish requires glibc
+2.38: the \code{.deb} demands \code{libc6 >= 2.38}, the standalone gnu build
+fails on \code{GLIBC\_2.38}, and the musl build wants a loader that is not
+there. ROS 2 Humble is pinned to Ubuntu 22.04, which has 2.35.
+
+It costs nothing on this path. A tablet has no DDS stack in the first place, so
+Zenoh would still need rosbridge or Foxglove on top of it. Zenoh becomes
+necessary only when a second ROS 2 \emph{machine} --- the DGX, at base --- joins
+the same graph, and the answer then is ROS 2 Jazzy on 24.04, or building Zenoh
+from source.
+\end{warnbox}
+
+\subsection{Commands}
+
+Once per machine. Tailscale runs \emph{in a container}, so nothing is installed
+on the host, and moving to the Jetson is one \code{compose up}:
+
+\begin{lstlisting}
+./scripts/setup/starlink.sh          # joins the mesh, prints a login URL
+./scripts/setup/starlink.sh --status # who is on it, and this machine's 100.x
+\end{lstlisting}
+
+\noindent
+Log in with the \textbf{same account} on the vehicle and on the tablet --- that
+is what puts them in one mesh. Then, every time:
+
+\begin{lstlisting}
+./scripts/run/camera_segmentation.sh --devices 2 --no-gui   # the video
+./scripts/run/tablet.sh --camera 2                          # the console
+\end{lstlisting}
+
+\begin{warnbox}
+\footnotesize
+\textbf{The tailscaled daemon has its own compose service.} Every other
+container here is started with \code{docker compose run -{}-rm} and dies when its
+command returns; a VPN daemon in one of those drops the tunnel the moment a
+script exits. It is detached, \code{restart: unless-stopped}, runs as root
+because a tun device is not uid 1000's to create, and keeps its node identity on
+a named volume so \code{down} does not log the vehicle out of the mesh in the
+field.
+
+Because it shares the host's network namespace, the \code{tailscale0} it brings
+up \emph{is} the host's --- every other container and the host itself reach the
+mesh through it.
+\end{warnbox}
+
+\subsection{Why only some topics cross}
+
+\code{image\_raw} is $640\times480\times3$ at 30\,fps --- \textbf{220\,Mbit/s}.
+A Starlink uplink is 1.5--2.5\,Mbit/s. Sending everything does not degrade
+gracefully: it saturates the uplink, and then \code{/ugv/estop} does not get
+through either.
+
+So the camera publishes a compressed copy and that is what crosses. Measured
+across the mesh, from a client behaving exactly as the tablet does:
+
+\begin{lstlisting}
+135 frames / 12.0 s = 11.2 fps, mean 21 KiB  ->  1.89 Mbit/s
+\end{lstlisting}
+
+\noindent
+That figure includes rosbridge's base64 --- its protocol is JSON, so a binary
+payload costs a third more on the wire than it does on disk. It still fits, and
+the alternative to paying that third is a second protocol for one topic.
+
+\noindent
+Inside the budget, with room for telemetry and control. The point cloud never
+crosses at all --- it is consumed on the vehicle by FAST-LIO2, and the operator
+sees the \emph{result}, a pose and a plan, not the raw scan.
+
+\subsection{Why DDS stays on loopback}
+
+Left to itself CycloneDDS picks \emph{one} interface out of whatever the machine
+has, and says which only under tracing:
+
+\begin{lstlisting}
+using network interface eno1 (udp/192.168.1.5) selected arbitrarily
+  from: eno1, wlp4s0, br-1b59..., docker0, ...
+\end{lstlisting}
+
+\noindent
+This machine has nine, including the LiDAR's private link and a docker bridge
+per project. The host picked \code{lo}, the container picked \code{eno1}, and
+neither saw the other --- no error on either side, and ROS discovery multicast
+was landing on the LiDAR's dedicated link. \code{common.sh} pins every process
+to \code{ROS\_LOCALHOST\_ONLY=1}; crossing machines is the bridge's job.
+
+\subsection{When the vehicle is out of range}
+
+None of this is required to drive. Autonomy runs entirely on the vehicle ---
+\code{./scripts/run/autonomy.sh} needs no operator and no link. The satellite
+path is for watching, re-tasking and stopping it; the vehicle does not stop
+working when the sky does.
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
+\section{The operator's console}
+
+\begin{center}
+\includegraphics[width=\textwidth]{../img/tablet_console.png}
+\end{center}
+
+\noindent
+Camera full-bleed, because the camera is what the operator is actually watching.
+The map sits top-left and expands on a tap; the joystick is bottom-right, the
+e-stop bottom-left, and telemetry top-right.
+
+It is a React application --- \code{ugv/tools/tablet/} --- with \textbf{no build
+step}. React arrives through \code{htm}, so there is no bundler, no
+\code{node\_modules} and no \code{npm run} between editing a file and seeing it
+on the device. Every library is vendored beside it, so the only thing fetched
+from the internet is map tiles.
+
+\subsection{Which link carries what}
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Direction} & \textbf{Carries} & \textbf{Cost} \\
+\midrule
+vehicle $\rightarrow$ tablet & video, GNSS, odometry, health & 1.89\,Mbit/s \\
+tablet $\rightarrow$ vehicle & \code{/cmd\_vel}, \code{/ugv/estop} & $\approx$2\,kbit/s \\
+OSM $\rightarrow$ tablet     & map tiles, over its \emph{own} 4G & --- \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The tiles deliberately do not come through the vehicle. Routing them over
+Starlink would spend the uplink the video needs on pictures of roads.
+
+\subsection{The joystick publishes constantly}
+
+At 10\,Hz, zeros included, whether or not anyone is touching it. That is the
+contract with the firmware rather than a preference: \code{UGV\_CMD\_TIMEOUT\_MS}
+is 300\,ms, and to the board silence does not mean \emph{hold still} --- it means
+the operator is gone, which is the correct reading. 10\,Hz leaves room for two
+lost packets, which over a satellite link is an ordinary afternoon.
+
+Full deflection is 1.2\,m/s against the 5.0\,m/s the firmware would allow. The
+limit that matters is the one the operator can feel, not the one the hardware
+permits.
+
+\begin{warnbox}
+\footnotesize
+\textbf{The e-stop had no release, and over Starlink that is not an edge case.}
+The 300\,ms watchdog latched and nothing ever unlatched it: \code{release\_estop()}
+was written, documented, and called from nowhere. A satellite handover drops the
+link for a few hundred milliseconds --- longer than the timeout --- so the latch
+fires in ordinary operation and the vehicle is dead until somebody walks out to
+it and power-cycles the board.
+
+The release is edge-triggered on the \emph{message}, mirroring the velocity path
+beside it. A level test would read \code{estop == false} on every pass where the
+host had never published, clearing the latch on the loop straight after the
+watchdog set it --- a watchdog asserting and releasing itself forever, which is
+worse than none because it looks like it is working.
+
+Not every cause is the operator's to clear. \code{kHost} and \code{kLinkTimeout}
+are; \code{kMcu} is a fault the board found in itself and \code{kRc} a switch
+somebody physically pressed, and clearing either from a tablet kilometres away
+is silencing an alarm without seeing what set it off.
+\end{warnbox}
+
+\subsection{The APK}
+
+\begin{lstlisting}
+./scripts/setup/android.sh             # builds in Docker -> dist/
+./scripts/setup/android.sh --install   # ...and pushes it over USB
+\end{lstlisting}
+
+\noindent
+Capacitor bundles the same web app into a WebView APK: 3.8\,MB,
+\code{id.pindad.ugv.console}, \code{minSdk} 22 --- Android 5.1 and up, so phones
+and tablets alike. One codebase for browser, tablet and phone; a fix lands in
+all three.
+
+The APK earns its place by carrying the assets inside it, so the vehicle runs
+\code{rosbridge} alone --- no HTTP server, and nothing to load before the
+operator can see the camera.
+
+Three settings decide whether it works in a field:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\code{usesCleartextTraffic} & rosbridge speaks \code{ws://}, and no certificate \\
+                            & exists for a \code{100.x} address --- the mesh is \\
+                            & the encryption, WireGuard end to end \\
+\addlinespace
+\code{FLAG\_KEEP\_SCREEN\_ON} & Android's display timeout does not care that \\
+                              & a vehicle is moving \\
+\addlinespace
+\code{sensorLandscape}      & rotating mid-manoeuvre moves the joystick out \\
+                            & from under the operator's thumb \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+Android Studio is not required and is not used. An APK is produced by Gradle
+against the Android SDK; the IDE is an editor around exactly that, running the
+same Gradle wrapper. The build lives in \code{ugv:android} --- a JDK, Node and
+the SDK command-line tools --- so no toolchain is installed on the machine.
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
+\section{The link}
+
+The STM32 \emph{is} a ROS 2 node. It builds \code{sensor\_msgs/Imu},
+\code{sensor\_msgs/NavSatFix} and \code{nav\_msgs/Odometry} itself; micro-ROS
+carries them over the ST-LINK's virtual COM port and the agent puts them on DDS.
+
+\begin{center}
+\begin{tikzpicture}[font=\footnotesize, node distance=16mm,
+  b/.style={draw=rule, line width=0.8pt, rounded corners=2pt, inner sep=5pt,
+            align=center},
+  lbl/.style={font=\scriptsize\ttfamily, color=accent, inner sep=2pt}]
+\node[b, draw=low, fill=low!7] (mcu) {STM32G474RE\\{\scriptsize micro-ROS client}};
+\node[b, right=of mcu, fill=soft] (agent) {agent\\{\scriptsize \code{run/uros.sh}}};
+\node[b, right=of agent, draw=accent, fill=accent!7] (graph)
+  {the ROS 2 graph\\{\scriptsize Nav2, rviz, bag, rqt}};
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}] (mcu) -- (agent)
+  node[lbl, midway, above, align=center]{XRCE-DDS\\ one USB cable};
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}] (agent) -- (graph)
+  node[lbl, midway, above]{DDS};
+\end{tikzpicture}
+\end{center}
+
+\textbf{One cable does everything.} The ST-LINK carries SWD flashing and USART2
+at the same time, so the Nucleo needs no second adapter and no second wire.
+
+\textbf{There is no wire format.} A \code{sensor\_msgs/Imu} leaves the firmware
+as a \code{sensor\_msgs/Imu} and arrives as one --- nothing to keep in step
+between two codebases, and every ROS 2 tool works with no adapter.
+
+\begin{warnbox}
+\footnotesize
+\textbf{The cost, stated plainly.} The board's data needs the agent running.
+\code{cat /dev/ttyACM0} shows binary frames, not something a human reads. The
+bring-up firmwares --- \code{imu}, \code{gnss\_rtk}, \code{diag\_uart\_probe} ---
+exist for that gap: they print plain lines and need nothing at all.
+\end{warnbox}
+
+\subsection{Reading the board's health}
+
+\begin{lstlisting}
+ros2 topic echo /diagnostics --once
+ros2 topic echo /ugv/imu/data --qos-reliability best_effort
+\end{lstlisting}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+\code{gravity |a|} & must read \textbf{9.81} at rest --- else the scale factor is wrong \\
+\code{imu\_bad} & should stay \textbf{0}; rising means a cable, or a blocked loop \\
+\code{filter} & \code{running} $\cdot$ \code{degraded} (no IMU) $\cdot$ \code{waiting-gnss} $\cdot$ \code{boot} \\
+\code{loop\_max\_ms} & \textbf{e-stop latency floor}, against the 300\,ms budget \\
+covariance & the filter's own accuracy estimate; grows during a dropout \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{GNSS quality}
+
+\begin{minipage}[t]{0.42\textwidth}
+\footnotesize
+\begin{tabular}{@{}cll@{}}
+\toprule
+\textbf{q} & \textbf{Meaning} & \textbf{Accuracy} \\
+\midrule
+0 & no fix & --- \\
+1 & standalone GPS & HDOP $\times$ 2.5\,m \\
+2 & DGPS & 1\,m \\
+\textbf{4} & \textbf{RTK Fixed} & \textbf{2\,cm} \\
+5 & RTK Float & 50\,cm \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.54\textwidth}
+\footnotesize
+\vspace{2mm}
+Reported in \code{/diagnostics} as \code{gnss\_quality}, and as the
+\code{NavSatFix} status.\\[3pt]
+\textbf{Indoors} expect \code{q=0}. Not a fault --- no sky view.\\[3pt]
+\textbf{RTK is off by default}; standalone at $\sim$2\,m is enough to drive
+waypoints and come home.
+\end{minipage}
+
+\vspace{3mm}
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\section{ROS 2}
+
+The STM32 publishes directly. There is no bridge node between the board and the
+graph --- micro-ROS carries standard message types over the ST-LINK's virtual
+COM port, and the agent puts them on DDS.
+
+\begin{lstlisting}
+./scripts/ugv.sh flash sensor_hub     # once
+./scripts/run/uros.sh                 # the agent
+ros2 topic list
+\end{lstlisting}
+
+\begin{warnbox}
+\footnotesize
+\textbf{No agent, no topics.} That is the first thing to check when nothing
+appears, and every tool here says so rather than showing an empty screen.
+\end{warnbox}
+
+\subsection{Every topic}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}llllp{4.3cm}@{}}
+\toprule
+\textbf{Topic} & \textbf{Type} & \textbf{Rate} & \textbf{QoS} & \textbf{Meaning} \\
+\midrule
+\multicolumn{5}{@{}l}{\itshape from the STM32, over micro-ROS} \\
+\code{/ugv/imu/data}    & \code{sensor\_msgs/Imu}       & 25\,Hz & best-effort & accel, gyro, orientation \\
+\code{/ugv/gnss/fix}    & \code{sensor\_msgs/NavSatFix} & 1\,Hz  & best-effort & the receiver's own fix, with its covariance \\
+\code{/ugv/odom/fused}  & \code{nav\_msgs/Odometry}     & 25\,Hz & best-effort & the on-board EKF, with $\sigma$ as covariance \\
+\midrule
+\code{/ugv/events}      & \code{std\_msgs/String}       & ---    & reliable & boot banners, faults, discoveries \\
+\code{/diagnostics}     & \code{diagnostic\_msgs/…}     & 1\,Hz  & reliable & filter state, e-stop source, worst loop \\
+\midrule
+\multicolumn{5}{@{}l}{\itshape to the vehicle} \\
+\code{/cmd\_vel}        & \code{geometry\_msgs/Twist}   & $\geq$10\,Hz & reliable & velocity setpoint. \textbf{Required} \\
+\code{/ugv/estop}       & \code{std\_msgs/Bool}         & ---   & transient-local & latch and release \\
+\code{/ugv/reset\_odometry} & \code{std\_srvs/Trigger}  & service & --- & re-initialise the filter at the fix \\
+\midrule
+\multicolumn{5}{@{}l}{\itshape sensors on the high level} \\
+\code{/livox/lidar}     & \code{sensor\_msgs/PointCloud2} & 10\,Hz & best-effort & MID-360 \\
+\code{/livox/imu}       & \code{sensor\_msgs/Imu}       & 200\,Hz & best-effort & \textbf{use this for LIO}, not the MRA02 \\
+\code{/ugv/cam/*/image\_raw} & \code{sensor\_msgs/Image} & 15--30\,Hz & best-effort & \code{front left right rear} \\
+\code{/ugv/perception/detections} & \code{vision\_msgs/…} & 15\,Hz & best-effort & what the detector found \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{QoS is not a detail}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lp{11.4cm}@{}}
+\toprule
+\textbf{best-effort} & Sensor data is a SAMPLED SIGNAL. If a sample cannot get
+  through, drop it and send the next one --- retransmitting a stale reading over
+  a serial link delays the fresh one behind it. \\
+\textbf{reliable} & Commands and the e-stop are EVENTS. A dropped velocity
+  command is a vehicle that keeps its last one; a dropped e-stop is worse. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\code{/cmd\_vel} goes through \code{CommandHandler}: speed and yaw-rate limits,
+the e-stop latch, and a 300\,ms brake-on-silence. \textbf{One} entry point, so
+there is one place to review and no second path that could behave differently.
+
+\begin{warnbox}
+\footnotesize
+\textbf{A QoS mismatch is silent.} A reliable subscriber and a best-effort
+publisher NEVER CONNECT in ROS 2, and nothing reports an error. A topic that
+\code{ros2 topic list} shows and \code{ros2 topic echo} never prints is almost
+always this:\\
+\code{ros2 topic echo /ugv/imu/data -{}-qos-reliability best\_effort}
+\end{warnbox}
+
+\subsection{micro-ROS in practice}
+
+\textbf{Nothing to wire.} USART2 (PA2/PA3) is soldered on the Nucleo to the
+ST-LINK's virtual COM port, and the ST-LINK carries that and SWD over the one USB
+connector. The cable that flashes the board is the cable that carries ROS 2.
+
+\textbf{The agent is not always there}, and that is normal --- a vehicle powers
+up before its computer does. So the link is a state machine:
+\code{waiting-agent} $\rightarrow$ \code{available} $\rightarrow$
+\code{connected} $\rightarrow$ \code{disconnected}, and back. It tears entities
+down on every disconnect: micro-ROS entities hold slots in a pool sized at
+compile time, and leaking them means the fourth agent restart silently comes back
+with only \emph{some} topics.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\code{sensor\_hub} & \textbf{flash} 26.9\% (141\,KB) & \textbf{RAM} 25\% (33\,KB) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Adding a type} is a rebuild, not a setting: micro-ROS has no runtime type
+discovery. Standard types need a publisher and a field; a custom \code{ugv\_msgs}
+type also needs the package symlinked into \code{extra\_packages/}. See
+\code{docs/microros.md}.
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
+\section{The autonomy stack}
+
+Eight nodes. Each runs on its own --- and that is not a convenience: a fault in
+an eight-node launch has eight suspects.
+
+\begin{center}
+% scale=0.86: the section is one page's worth of content and the diagram was
+% two millimetres too tall, which spilled the closing warning onto a page of its
+% own. Shrinking the picture is the change that costs the reader least.
+\begin{tikzpicture}[scale=0.86, transform shape, font=\scriptsize, node distance=3.2mm,
+  n/.style={draw=rule, line width=0.7pt, rounded corners=2pt, inner sep=3.5pt,
+            align=center, minimum width=36mm, fill=white},
+  s/.style={draw=low, line width=0.7pt, rounded corners=2pt, inner sep=3.5pt,
+            align=center, minimum width=36mm, fill=low!7},
+  lbl/.style={font=\tiny\ttfamily, color=accent, inner sep=1pt}]
+
+\node[s] (lidar) {Livox MID-360 + its IMU};
+\node[s, right=26mm of lidar] (cam) {USB webcam 640$\times$360};
+
+\node[n, below=of lidar] (n1) {\textbf{1} FAST-LIO2\\{\tiny 100\,Hz}};
+\node[n, below=of cam]   (n4) {\textbf{4} SegFormer-B0\\{\tiny TensorRT, $>$110 FPS}};
+
+\node[n, below=of n1] (n2) {\textbf{2} robot\_localization\\{\tiny + GNSS + MRA02 yaw}};
+\node[n, below=of n4] (n5) {\textbf{5} ground projection};
+
+\node[n, below=of n2] (n3) {\textbf{3} STVL voxel layer};
+
+\node[n, below left=9mm and -18mm of n5, draw=accent, fill=accent!7]
+  (n6) {\textbf{6} Nav2 costmap 2-D\\{\tiny logical MAX}};
+\node[n, below=of n6, draw=accent, fill=accent!7] (n7) {\textbf{7} Smac Hybrid-A*};
+\node[n, below=of n7, draw=accent, fill=accent!7]
+  (n8) {\textbf{8} MPPI --- GPU, 50\,Hz};
+\node[n, below=of n8, draw=low, fill=low!7] (mcu) {\code{/cmd\_vel} $\to$ STM32};
+
+\draw[-{Stealth[length=1.6mm]}] (lidar) -- (n1);
+\draw[-{Stealth[length=1.6mm]}] (cam)   -- (n4);
+\draw[-{Stealth[length=1.6mm]}] (n1) -- (n2) node[lbl,midway,right]{odom$\to$base};
+\draw[-{Stealth[length=1.6mm]}] (n4) -- (n5);
+\draw[-{Stealth[length=1.6mm]}] (n2) -- (n3) node[lbl,midway,right]{map$\to$odom};
+\draw[-{Stealth[length=1.6mm]}] (n3.south) -- ++(0,-4mm) -| (n6.north);
+\draw[-{Stealth[length=1.6mm]}] (n5.south) -- ++(0,-4mm) -| (n6.north);
+\draw[-{Stealth[length=1.6mm]}] (n6) -- (n7);
+\draw[-{Stealth[length=1.6mm]}] (n7) -- (n8);
+\draw[-{Stealth[length=1.6mm]}] (n8) -- (mcu);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Bring it up in this order}
+
+\begin{lstlisting}
+./scripts/run/uros.sh              # the board: IMU, GNSS, the command path
+./scripts/run/lidar.sh --headless  # /livox/lidar and /livox/imu
+./scripts/run/localization.sh      # 1, 2   <- does the TF tree resolve?
+./scripts/run/segmentation.sh --engine seg.engine    # 4, 5
+./scripts/run/navigation.sh        # 3, 6, 7, 8      <- does it plan?
+./scripts/run/autonomy.sh          # all of it
+./scripts/run/autonomy.sh --check  # what is missing, then stop
+\end{lstlisting}
+
+\subsection{The decisions inside it}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lp{10.6cm}@{}}
+\toprule
+\textbf{1} & The IMU is the \textbf{LiDAR's}, 200\,Hz and hardware-synchronised
+  to the scan --- not the MRA02, which is 25\,Hz across a UART. \\
+\textbf{2} & \code{navsat\_transform} publishes a TOPIC, not a transform. The
+  EKF owns \code{map}$\to$\code{odom}; a second publisher on one edge looks like
+  a vibrating vehicle, not a config error. \\
+\textbf{3} & \code{min\_obstacle\_height 0.2} --- below is the ground, and
+  marking it stops the vehicle where it stands. \code{max 1.8} --- above is a
+  branch it drives under. \\
+\textbf{4} & Anything UNRECOGNISED is an obstacle. With no model it publishes an
+  all-obstacle mask and says so: a node that fails silently makes the vehicle
+  plan as if the camera does not exist. \\
+\textbf{5} & Flat-ground projection, no extrinsic calibration. Stops at 12\,m,
+  where one pixel row covers metres. The LiDAR sees the slope; this sees the
+  painted line, the mud, the drop with no vertical face. \\
+\textbf{6} & Logical MAX. A cell either sensor calls lethal IS lethal --- the
+  failure mode is refusing a passable route, not driving into something. \\
+\textbf{7} & \code{minimum\_turning\_radius 1.2\,m}. A skid-steer CAN pivot, but
+  at speed it tears the tracks and the ground. \\
+\textbf{8} & 2000 trajectories, 1.5\,s horizon, 20\,ms update. That is what lets
+  it curve around an obstacle instead of stopping in front of one. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{The vehicle's numbers come from the CAD}
+
+\begin{lstlisting}
+./scripts/setup/convert_cad.sh    # STEP -> mesh, and prints the bbox
+./scripts/run/model.sh --mesh     # look at it before trusting it
+\end{lstlisting}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lr@{\qquad}lr@{}}
+\toprule
+length & 2.450\,m & track gauge & 1.333\,m \\
+width  & 1.587\,m & sprocket pitch dia. & 0.298\,m \\
+height & 1.119\,m & \code{base\_link} above ground & 0.149\,m \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+SolidWorks exports \textbf{Y up}; ROS is REP-103. The converter rotates by
+rpy $(\pi/2, 0, \pi/2)$ and moves the origin to the sprocket axis, and BAKES
+BOTH INTO THE MESH --- a visual origin carrying a 90-degree rotation is the kind
+of thing that gets tidied away and silently turns the vehicle sideways.
+
+\begin{warnbox}
+\footnotesize
+\textbf{The same number lives in four files} --- the URDF, Nav2's YAML, the
+segmentation config and the firmware --- because those cannot share a header.
+\code{test\_geometry\_consistency.py} asserts the copies still agree. Every check
+in it was wrong at some point: the camera height by 25\,cm, the track gauge by a
+factor of 2.2, Nav2's footprint by half the vehicle. \textbf{None produced an
+error at runtime.}
+\end{warnbox}
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
+\section{Build order}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}clp{9.6cm}@{}}
+\toprule
+\textbf{\#} & \textbf{Goal} & \textbf{Done when} \\
+\midrule
+0 & The link & \code{ros2 topic hz /ugv/imu/data} reads 23--25. \textbf{Exists.} \\
+1 & Teleop & A gamepad drives it; the e-stop stops it. \\
+2 & LiDAR odometry & FAST-LIO2 publishes \code{odom}$\to$\code{base\_link}. Drive a
+    loop; the map does not smear. \textbf{No GNSS yet.} \\
+3 & Global anchor & The dot sits on the right building in rviz. \\
+4 & Costmap & Walk in front of it; the costmap fills in. \\
+5 & Waypoints & Nav2 + RPP drives to a goal in open space. \\
+6 & Avoidance & Put a box in the path. It goes around. \\
+7 & Return home & Breadcrumb trail, reversed. \\
+8 & Cameras & Detection feeds the costmap. \\
+9 & Heavy profile & FAST-LIVO2 + nvblox. Stages 5--8 keep working. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Troubleshooting}
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}p{6.2cm}p{9.6cm}@{}}
+\toprule
+\textbf{Symptom} & \textbf{Do this} \\
+\midrule
+Nothing works, no idea why & \code{./scripts/run/diagnose.sh} \\
+A sensor is silent & \code{./scripts/run/diagnose.sh -{}-wiring} \\
+``Is the board alive?'' & \code{./scripts/run/dashboard.sh} \\
+\code{ros2 topic list} is empty & Dashboard first: is the \emph{board} talking?
+  Then check \code{network\_mode: host} and \code{ROS\_DOMAIN\_ID}. \\
+\code{filter=degraded} & The IMU is not decoding. Position is still correct but
+  steps once a second. Run \code{-{}-wiring}. \\
+\code{bad} frames rising & Cable, or something blocking the loop. Check
+  \code{loop-ms} in the same line. \\
+Files owned by root & The container ran without \code{HOST\_UID}. Use
+  \code{./scripts/ugv.sh}. \\
+\code{AMENT\_TRACE\_SETUP\_FILES: unbound} & \code{set -u} across ROS's
+  \code{setup.bash}. Use \code{source\_ros} from \code{scripts/lib/common.sh}. \\
+Vehicle vibrates in rviz & Two publishers of one TF edge. \\
+Empty rviz, red fixed-frame error & Fixed frame is \code{odom}; nothing publishes
+  \code{map} until stage 3. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Layout}
+
+\begin{lstlisting}
+UGV/
+|- docker/            three Dockerfiles, one compose file
+|- docs/              architecture, algorithms, running, odometry, canbus
+|- scripts/           ugv.sh + setup/ + run/ + lib/
+`- ugv/
+   |- config/         profiles, rviz
+   |- tools/          the terminal dashboard
+   `- src/
+      |- low_level/   STM32 - PlatformIO
+      |  |- modules/  ugv_board ugv_uros ugv_imu_mra02 ugv_gnss_rtk
+      |  |- projects/ gnss_rtk imu sensor_hub diag_uart_probe
+      |  `- tests/    host tests - CMake, no board
+      `- high_level/  ROS 2 - colcon
+         |- ugv_msgs/  sensing/  perception/
+         `- localization/ mapping/ planning/ control/ safety/ comms/
+\end{lstlisting}
+
+\vfill
+\begin{center}
+\footnotesize\color{gray}
+Full prose in \code{docs/}: \code{architecture.md} $\cdot$ \code{running.md} $\cdot$
+\code{algorithms.md} $\cdot$ \code{odometry.md} $\cdot$ \code{canbus.md} $\cdot$ \code{interfaces.md}
+\end{center}
+
+\end{document}

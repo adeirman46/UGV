@@ -1,0 +1,47 @@
+# Do the three images still build?
+#
+# Separate from ci.yml and NOT on every push: these take tens of minutes and the
+# arm64 ones run under emulation. Running them on a schedule catches the failure
+# that CI cannot — a base image or an apt package that changed underneath us,
+# with nothing in this repository having moved.
+name: images
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'     # Monday, 03:00 UTC
+  pull_request:
+    paths:
+      - 'docker/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: dev
+            dockerfile: Dockerfile.dev
+            platform: linux/amd64
+          - target: dgx
+            dockerfile: Dockerfile.dgx
+            platform: linux/arm64
+          # Dockerfile.jetson is NOT built here. Its base (dustynv/ros) is large
+          # and arm64-only, and building it under QEMU on a hosted runner takes
+          # long enough to be unreliable. Build it on the Jetson, or on an arm64
+          # runner if one is available.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: build
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platform }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}

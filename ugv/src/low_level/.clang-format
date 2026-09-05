@@ -1,0 +1,22 @@
+# Firmware style: 4-space indents, Allman braces.
+#
+# Different from the ROS tree on purpose. This code is read on a bench, often
+# over ssh in a small terminal, alongside a datasheet — and it nests deeper
+# (interrupt-safe state machines, byte-level decoders) than a ROS node does.
+# Four spaces and a brace on its own line make that legible. It also matches the
+# upstream this was ported from, so a diff against Vision_Pilot stays readable.
+---
+Language: Cpp
+BasedOnStyle: Google
+ColumnLimit: 100
+IndentWidth: 4
+AccessModifierOffset: -4
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: true
+BreakBeforeBraces: Allman
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReflowComments: false
+SortIncludes: false
+SpacesBeforeTrailingComments: 2
+---

@@ -1,0 +1,5 @@
+# FAST-LIO2 is cloned, not committed — the pin in fastlio.repos identifies it
+# exactly. `vendor/*` and not `vendor/`: git never descends into an excluded
+# directory, so the negation below would be ignored too.
+vendor/*
+!vendor/fastlio.repos

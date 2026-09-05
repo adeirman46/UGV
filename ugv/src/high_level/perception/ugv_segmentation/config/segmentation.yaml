@@ -1,0 +1,52 @@
+segmentation_node:
+  ros__parameters:
+    engine_path: ""              # a .engine, or a .onnx which is compiled once
+    input_topic: /ugv/cam/index_0/image_raw
+    mask_topic: /ugv/segmentation/mask
+    overlay_topic: /ugv/segmentation/overlay
+    width: 640
+    height: 360
+    publish_overlay: false       # costs a colour image per frame
+
+    # ADE20K class ids. SegFormer-B0 finetuned on ADE20K names 150 classes; only
+    # the ones underfoot matter here.
+    #
+    # Anything NOT listed as traversable is an obstacle. That default is the
+    # right way round: an unrecognised thing in the path should stop the vehicle,
+    # not be driven over.
+    traversable_classes: [3, 6, 11, 13, 29, 46, 52, 91, 94]
+    #                     road, sidewalk(6), earth(13), path(11), field(29),
+    #                     sand(46), dirt-track(91), land(94), grass(9→52 varies)
+
+ground_projection_node:
+  ros__parameters:
+    mask_topic: /ugv/segmentation/mask
+    cloud_topic: /camera_costmap_layer
+    camera_frame: front_camera_optical_frame
+    base_frame: base_link
+
+    # A flat-ground projection. No extrinsic calibration to the LiDAR is needed:
+    # the camera's height and pitch above a level surface are enough to turn a
+    # mask row into a distance, and on the ground this vehicle drives that is
+    # accurate to a few per cent out to about 12 m.
+    # THESE MUST MATCH ugv_description/urdf/ugv.urdf.xacro's front_camera_joint.
+    # The projection uses them directly, so a disagreement puts every visual
+    # obstacle at the wrong distance — consistently, with nothing reporting it.
+    #
+    #   base_link sits sprocket_diameter/2 = 0.149 m above the ground
+    #   the joint puts the camera 0.800 m above base_link
+    #   0.149 + 0.800 = 0.949
+    #
+    # tests/test_geometry_consistency.py asserts this against the URDF, because
+    # it has now been wrong twice — once when the placeholder dimensions were
+    # replaced with the measured ones, and nothing anywhere noticed.
+    camera_height_m: 0.949
+    camera_pitch_deg: -12.0      # rpy 0 0.2094 0 in the URDF
+    horizontal_fov_deg: 78.0
+
+    # Range over which the projection is trusted. Beyond `max_range` a single
+    # pixel row covers metres of ground, so an obstacle's position is not
+    # meaningful any more.
+    min_range_m: 0.5
+    max_range_m: 12.0
+    cloud_stride: 4              # every 4th pixel; the costmap is 10 cm anyway

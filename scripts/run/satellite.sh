@@ -12,9 +12,9 @@
 #   all, so they connect to rosbridge_server on port 9090. That is what this
 #   script starts, and it is the path that works today.
 #
-#   ANOTHER ROS 2 MACHINE would use zenoh-bridge-ros2dds. It is NOT installed:
-#   every prebuilt binary Eclipse ship needs glibc 2.38 and ROS 2 Humble is
-#   pinned to Ubuntu 22.04, which has 2.35. See docker/deps/install_link.sh.
+#   ANOTHER ROS 2 MACHINE — the DGX at base, joining the same graph — needs a
+#   DDS-to-DDS bridge, which is not installed and is not this script's job.
+#   docs/network.md records why, and what it would take.
 #
 # ── On the tablet ───────────────────────────────────────────────────────────
 #

@@ -1,0 +1,100 @@
+# robot_localization — GNSS and the board's IMU, and nothing else.
+#
+# This is the estimator you can run TODAY, before there is wheel odometry to
+# fuse. Two sensors:
+#
+#   /ugv/gnss/fix    where on the earth, absolutely, but slowly and in steps
+#   /ugv/imu/data    which way it is pointing, and how fast that is changing
+#
+# The GNSS anchors position; the IMU carries heading and smooths the gaps
+# between fixes. Without wheel odometry there is nothing to dead-reckon with, so
+# between fixes the estimate holds its heading and coasts — good enough to plot
+# on a map, not good enough to navigate on. That is what ekf_gps_imu_odom.yaml
+# will be for.
+#
+# NO FAST-LIO2 HERE, deliberately. LiDAR-inertial odometry is a different
+# estimator answering a different question, and pulling it in made this script
+# start a LiDAR to show a map of where the GPS says you are.
+
+ekf_gps_imu:
+  ros__parameters:
+    frequency: 30.0
+    sensor_timeout: 0.2
+    two_d_mode: true            # a ground vehicle; z, roll and pitch are noise
+    publish_tf: true
+    print_diagnostics: true
+
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_link
+    # odom, not map: this instance owns odom -> base_link. navsat_transform
+    # supplies map -> odom on top of it. Setting both here would put two
+    # publishers on one edge, which in rviz looks like a vehicle vibrating in
+    # place rather than like a configuration error.
+    world_frame: odom
+
+    # ── The GNSS, already converted to metres by navsat_transform ───────────
+    # X and Y only. A GNSS fix carries no heading — the apparent course you can
+    # derive from consecutive fixes is meaningless while stationary, and fusing
+    # it would make the vehicle spin on the spot every time the fix jitters.
+    odom0: /odometry/gps
+    odom0_config: [true,  true,  false,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false]
+    odom0_differential: false
+    odom0_relative: false
+    odom0_queue_size: 10
+
+    # ── The board's IMU ────────────────────────────────────────────────────
+    # Yaw and yaw rate. Not the accelerometers: without wheel odometry to
+    # bound them, integrating acceleration twice produces a position that runs
+    # away within seconds and takes the GNSS anchor with it.
+    imu0: /ugv/imu/data
+    imu0_config: [false, false, false,
+                  false, false, true,
+                  false, false, false,
+                  false, false, true,
+                  false, false, false]
+    imu0_differential: false
+    imu0_relative: false
+    imu0_remove_gravitational_acceleration: true
+    imu0_queue_size: 25
+
+    # EVERY VALUE IS A FLOAT, including the zeros. ROS 2's parameter parser
+    # wants a sequence to be homogeneous, and one bare `0` among the `0.05`s
+    # rejects the WHOLE FILE with
+    #   Couldn't parse params file ... Sequence should be of same type
+    # which names the file and not the line.
+    process_noise_covariance: [
+      0.05, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.05, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.06, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.03, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.06, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.025,0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.025,0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.04, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.01, 0.0,  0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.01, 0.0,  0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.02, 0.0,  0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.01, 0.0,  0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.01, 0.0,
+      0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.015]
+
+navsat_transform:
+  ros__parameters:
+    frequency: 30.0
+    delay: 3.0                # let the first fixes settle before fixing the datum
+    magnetic_declination_radians: 0.0
+    yaw_offset: 0.0
+    zero_altitude: true
+    broadcast_utm_transform: false
+    # The fused position, back in latitude and longitude. This is what the map
+    # window plots — /odometry/filtered is metres from an arbitrary origin and
+    # means nothing on a map without this conversion.
+    publish_filtered_gps: true
+    use_odometry_yaw: false
+    wait_for_datum: false

@@ -46,7 +46,7 @@ x-common-env: &common-env
   # tools were on lo. Same machine, same domain, same RMW, and neither side
   # could see the other or said a word about it.
   #
-  # Machine-to-machine is the Zenoh bridge's job (docs/network.md), not raw DDS.
+  # Machine-to-machine goes over rosbridge (docs/network.md), not raw DDS.
   # Deliberately 0 — see the note in scripts/lib/common.sh. Confining ROS to
   # loopback hides the micro-ROS agent, which is raw Fast DDS, ignores this
   # variable, and never listens on lo.

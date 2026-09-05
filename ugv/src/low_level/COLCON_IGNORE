@@ -1,0 +1,5 @@
+This directory is the PlatformIO firmware, not a ROS 2 package.
+
+colcon's CMake extension would otherwise pick up tests/CMakeLists.txt and try to
+build it as a workspace package. Those tests are real and they do run — see
+scripts/build/test_low_level.sh — just not through colcon.

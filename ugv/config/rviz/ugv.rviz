@@ -1,0 +1,164 @@
+# rviz2 for the UGV.
+#
+#   ./scripts/run/rviz.sh
+#
+# Run this on the LAPTOP, not the vehicle: the Jetson image is headless on
+# purpose (rviz2 and its Qt stack are over a gigabyte that would never be
+# rendered). Put both machines on the same ROS_DOMAIN_ID and look at the vehicle
+# over the network.
+#
+# Fixed frame is `odom`, not `map`. Until stage 3 of docs/algorithms.md nothing
+# publishes map->odom, and an rviz config whose fixed frame does not exist shows
+# an empty screen and a red error — which reads as "nothing is working" when in
+# fact everything is.
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Global Options1
+        - /TF1
+      Splitter Ratio: 0.5
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Name: root
+  Global Options:
+    Background Color: 40; 42; 48
+    Fixed Frame: odom
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 40
+      Color: 70; 74; 82
+      Line Style:
+        Value: Lines
+
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Names: true
+      Show Axes: true
+      Show Arrows: false
+      Marker Scale: 0.6
+      # One publisher per edge. Two publishers of odom->base_link is a TF
+      # conflict, and here it looks like a vehicle vibrating in place — see
+      # docs/architecture.md.
+
+    - Class: rviz_default_plugins/Odometry
+      Name: Fused odometry
+      Enabled: true
+      Topic:
+        Value: /ugv/odom/fused
+        Depth: 20
+        Reliability Policy: Best Effort
+      Keep: 300
+      Position Tolerance: 0.2
+      Angle Tolerance: 0.2
+      Shape:
+        Value: Arrow
+        Color: 0; 200; 255
+        Shaft Length: 0.6
+        Shaft Radius: 0.06
+        Head Length: 0.25
+        Head Radius: 0.12
+        Alpha: 0.9
+      # Covariance ON. It draws the filter's own sigma as an ellipse, which is
+      # the fastest way to see the position degrade during a GNSS dropout — the
+      # dot keeps moving either way, and only the ellipse says whether to
+      # believe it.
+      Covariance:
+        Value: true
+        Position:
+          Alpha: 0.25
+          Color: 255; 200; 0
+          Scale: 1
+        Orientation:
+          Value: false
+
+    - Class: rviz_default_plugins/Imu
+      Name: IMU
+      Enabled: false
+      Topic:
+        Value: /ugv/imu/data
+        Reliability Policy: Best Effort
+      Box Alpha: 0.4
+      Acceleration properties:
+        Acc. vector alpha: 1
+        Acc. vector color: 255; 100; 100
+        Acc. vector scale: 0.1
+        Derotate acceleration: true
+        Enable acceleration: true
+
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Livox MID-360
+      Enabled: true
+      Topic:
+        Value: /livox/lidar
+        Depth: 5
+        Reliability Policy: Best Effort
+      Style: Points
+      Size (Pixels): 2
+      Decay Time: 0
+      Color Transformer: AxisColor
+      Axis: Z
+      Use Fixed Frame: true
+      Alpha: 1
+
+    - Class: rviz_default_plugins/Image
+      Name: Front camera
+      Enabled: false
+      Topic:
+        Value: /ugv/cam/front/image_raw
+        Reliability Policy: Best Effort
+      # Switch to /ugv/perception/overlay to see the detections drawn on.
+
+    - Class: rviz_default_plugins/Image
+      Name: Detections
+      Enabled: false
+      Topic:
+        Value: /ugv/perception/overlay
+        Reliability Policy: Best Effort
+
+    - Class: rviz_default_plugins/Map
+      Name: Local costmap
+      Enabled: false
+      Topic:
+        Value: /local_costmap/costmap
+        Durability Policy: Transient Local
+      Color Scheme: costmap
+      Alpha: 0.6
+
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /goal_pose
+
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Current View
+      Distance: 25
+      Pitch: 0.6
+      Yaw: 3.6
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Target Frame: base_link
+Window Geometry:
+  Height: 900
+  Width: 1500
+  Displays:
+    collapsed: false

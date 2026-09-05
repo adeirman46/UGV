@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ugv_navigation</name>
+  <version>0.1.0</version>
+  <description>
+    Nav2 for this vehicle: the dual-layer costmap (LiDAR voxels and the camera's
+    semantic grid), a Smac Hybrid-A* planner that respects a skid-steer turning
+    radius, and an MPPI controller on the GPU at 50 Hz.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_costmap_2d</exec_depend>
+  <exec_depend>nav2_smac_planner</exec_depend>
+  <exec_depend>nav2_mppi_controller</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>spatio_temporal_voxel_layer</exec_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

@@ -1,0 +1,109 @@
+# robot_localization — Node 2.
+#
+# Fuses FAST-LIO2's local odometry with the GNSS fix and the MRA02's heading, and
+# publishes the ONE transform Nav2 needs at the top of the tree:
+#
+#     map -> odom -> base_link
+#            ▲        ▲
+#            │        └── FAST-LIO2 publishes this (Node 1)
+#            └── THIS FILE publishes this
+#
+# Two nodes, and the split matters:
+#
+#   ekf_odom   odom -> base_link   NOT published here; FAST-LIO2 owns it
+#   ekf_map    map  -> odom        continuous correction from the GNSS
+#
+# EXACTLY ONE PUBLISHER PER EDGE. Two is a TF conflict, and in rviz it looks like
+# a vehicle vibrating in place rather than like a configuration error.
+
+ekf_map:
+  ros__parameters:
+    frequency: 30.0
+    two_d_mode: true          # a ground vehicle. Removes 3 states of drift.
+    publish_tf: true
+
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_link
+    world_frame: map          # this instance owns map -> odom
+
+    # FAST-LIO2's odometry, as the smooth backbone. Position is NOT taken from
+    # it here — that is what the GNSS is for — only the velocities and yaw, which
+    # is what makes the estimate continuous between fixes.
+    # /Odometry, with the capital O — that is the topic name FAST-LIO2 actually
+    # publishes, and it is not configurable in upstream's launch file. Pointed at
+    # /odom the EKF starts, advertises /odometry/filtered, and publishes NOTHING,
+    # because it is waiting on a topic nobody produces. Nothing warns.
+    odom0: /Odometry
+    odom0_config: [false, false, false,
+                   false, false, true,
+                   true,  true,  false,
+                   false, false, true,
+                   false, false, false]
+    odom0_differential: false
+    odom0_relative: false
+    odom0_queue_size: 10
+
+    # The GNSS, converted to the map frame by navsat_transform_node.
+    odom1: /odometry/gps
+    odom1_config: [true,  true,  false,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false,
+                   false, false, false]
+    odom1_differential: false
+    odom1_queue_size: 10
+
+    # The MRA02 on the MCU. Yaw only — its accelerometers are 25 Hz across a
+    # UART and add nothing next to the LiDAR's own 200 Hz IMU.
+    imu0: /ugv/imu/data
+    imu0_config: [false, false, false,
+                  false, false, true,
+                  false, false, false,
+                  false, false, true,
+                  false, false, false]
+    imu0_differential: false
+    imu0_remove_gravitational_acceleration: true
+    imu0_queue_size: 25
+
+    # EVERY VALUE IS A FLOAT, including the zeros. ROS 2's parameter parser wants a
+    # sequence to be homogeneous, and one bare `0` among the `0.05`s rejects the
+    # WHOLE FILE with
+    #   Couldn't parse params file ... Sequence should be of same type
+    # which names the file and not the line.
+    process_noise_covariance: [
+      0.05, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.05, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.06, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.03, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.03, 0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.06, 0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.025,0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.025,0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.04, 0.0,     0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.01,  0.0,     0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.01,  0.0,     0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.02,  0.0,    0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.01, 0.0,    0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.01, 0.0,
+      0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,     0.0,    0.0,    0.015]
+
+navsat_transform:
+  ros__parameters:
+    frequency: 30.0
+    delay: 3.0                # let the first fixes settle before fixing the datum
+    magnetic_declination_radians: 0.0
+    yaw_offset: 0.0
+
+    # TRUE. The filter's own heading is used rather than the IMU's raw yaw,
+    # because the MRA02's magnetometer is not calibrated for this chassis and a
+    # heading that is 20 degrees out puts the whole map 20 degrees out with it.
+    use_odometry_yaw: true
+
+    # FALSE: publish an odometry topic, do not put a transform on the tree. The
+    # EKF above owns map -> odom, and letting this publish one too is the second
+    # publisher that makes the vehicle vibrate.
+    broadcast_utm_transform: false
+    publish_filtered_gps: true
+    wait_for_datum: false
+    zero_altitude: true       # two_d_mode, so altitude is noise in the estimate

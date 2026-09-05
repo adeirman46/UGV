@@ -1,0 +1,199 @@
+<?xml version="1.0"?>
+<!--
+  The vehicle's geometry. ONE file describes where things are bolted, and every
+  other package — FAST-LIO2, the costmaps, the ground projection — reads the TF
+  tree that comes out of it rather than carrying its own copy of a measurement.
+
+  ── Frames, and why each exists ────────────────────────────────────────────
+
+    base_footprint   ground-projected, REP-105. Nav2 plans in this plane.
+    base_link        the hull. Everything is measured from here.
+    livox_frame      the MID-360's own origin
+    front_camera_optical_frame
+    imu_link         the MRA02 on the MCU
+    gnss_link        the antenna, not the receiver
+
+  ── Two ways to draw it ────────────────────────────────────────────────────
+
+    use_meshes:=false   primitives, from the dimensions below. Always works.
+    use_meshes:=true    meshes/base_link.stl, tessellated from the STEP by
+                        scripts/setup/convert_cad.sh
+
+  The KINEMATICS are identical either way. A mesh is what it looks like; the
+  joints are what everything else depends on, and those come from the numbers
+  here — which is why a missing mesh degrades the picture and not the maths.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="ugv">
+
+  <xacro:arg name="use_meshes" default="false"/>
+  <xacro:property name="use_meshes" value="$(arg use_meshes)"/>
+
+  <!-- ── Dimensions ─────────────────────────────────────────────────────────
+       MEASURE THESE ON THE VEHICLE before believing them. A sensor 5 cm from
+       where the URDF says it is puts every obstacle it sees 5 cm out too,
+       consistently, with nothing reporting a fault.
+
+       track_length and sprocket_diameter come from the sprocket drawing and
+       are known exactly. The rest are design intent. -->
+  <!-- MEASURED FROM THE CAD by scripts/setup/convert_cad.sh, not estimated.
+       The sprocket's 298 mm and the track's 1934 mm come from the sprocket
+       drawing; everything else is the bounding geometry of the STEP.
+
+       If you re-export the CAD, re-run the converter and check these again. -->
+  <xacro:property name="track_length"      value="1.934"/>
+  <xacro:property name="sprocket_diameter" value="0.298"/>
+  <xacro:property name="track_gauge"       value="1.333"/>
+  <xacro:property name="track_width"       value="0.230"/>
+
+  <!-- The SOLIDS-only extent, 2.450 x 1.587 x 1.119 m.
+       Not the whole-shape bounding box: STEP carries construction surfaces that
+       reach 634 mm above the highest actual part, and including them made the
+       vehicle look 1.75 m tall. Nor the filtered mesh's extent, which is 63 mm
+       short because the filter drops small parts that are still ON the vehicle.
+       hull_height is measured from base_link, which sits 149 mm up. -->
+  <xacro:property name="hull_length" value="2.450"/>
+  <xacro:property name="hull_width"  value="1.587"/>
+  <xacro:property name="hull_height" value="0.970"/>
+
+  <!-- Ground to the hull's underside: the sprocket's radius, since the track
+       wraps it and the hull sits above. -->
+  <xacro:property name="hull_z" value="${sprocket_diameter/2}"/>
+
+  <material name="hull_grey"><color rgba="0.62 0.66 0.70 1.0"/></material>
+  <material name="track_dark"><color rgba="0.16 0.17 0.19 1.0"/></material>
+  <material name="sensor_blue"><color rgba="0.23 0.51 0.96 1.0"/></material>
+
+  <!-- ── base_footprint: where the vehicle touches the ground ────────────── -->
+  <link name="base_footprint"/>
+
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${hull_z}"/>
+  </joint>
+
+  <!-- ── base_link: the hull ─────────────────────────────────────────────── -->
+  <link name="base_link">
+    <xacro:if value="${use_meshes}">
+      <visual>
+        <!-- The STEP is in MILLIMETRES and SolidWorks' Y is this vehicle's X.
+             Both corrections are here, once, rather than in the exporter —
+             re-exporting the CAD must not silently change the kinematics. -->
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="package://ugv_description/meshes/base_link.stl"
+                scale="0.001 0.001 0.001"/>
+        </geometry>
+        <material name="hull_grey"/>
+      </visual>
+    </xacro:if>
+    <xacro:unless value="${use_meshes}">
+      <visual>
+        <origin xyz="0 0 ${hull_height/2 - hull_z/2}"/>
+        <geometry><box size="${hull_length} ${hull_width} ${hull_height}"/></geometry>
+        <material name="hull_grey"/>
+      </visual>
+    </xacro:unless>
+
+    <!-- COLLISION IS ALWAYS A BOX, mesh or not. Nav2 checks the footprint
+         against the costmap thousands of times a second, and a 200 000-triangle
+         hull would cost more than the planning. A box that CONTAINS the vehicle
+         is also the safe direction to be wrong in. -->
+    <!-- The box CONTAINS the vehicle: 2.442 x 1.563, the full CAD extent. Being
+         too large is the safe direction — too small plans through gaps it
+         cannot fit. -->
+    <collision>
+      <origin xyz="0 0 ${hull_height/2 - hull_z/2}"/>
+      <geometry><box size="${hull_length} ${hull_width} ${hull_height}"/></geometry>
+    </collision>
+
+    <inertial>
+      <origin xyz="0 0 ${hull_height/3}"/>
+      <mass value="450.0"/>
+      <!-- A uniform box. Good enough for rviz and for a kinematic planner;
+           NOT good enough for a dynamics simulation, which would need the real
+           distribution — the battery alone is most of the mass and sits low. -->
+      <inertia
+        ixx="${450.0/12*(hull_width*hull_width + hull_height*hull_height)}" ixy="0" ixz="0"
+        iyy="${450.0/12*(hull_length*hull_length + hull_height*hull_height)}" iyz="0"
+        izz="${450.0/12*(hull_length*hull_length + hull_width*hull_width)}"/>
+    </inertial>
+  </link>
+
+  <!-- ── The tracks. Visual only: there is no wheel joint, because a
+         skid-steer's motion comes from /cmd_vel and the odometry, not from
+         joint states. Drawing them makes the vehicle's width obvious in rviz,
+         which is what stops someone planning through a gap it cannot fit. ── -->
+  <xacro:macro name="track" params="side reflect">
+    <link name="track_${side}">
+      <visual>
+        <geometry>
+          <box size="${track_length} ${track_width} ${sprocket_diameter}"/>
+        </geometry>
+        <material name="track_dark"/>
+      </visual>
+    </link>
+    <joint name="track_${side}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="track_${side}"/>
+      <origin xyz="0 ${reflect * track_gauge/2} ${-hull_z + sprocket_diameter/2}"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:track side="left"  reflect="1"/>
+  <xacro:track side="right" reflect="-1"/>
+
+  <!-- ── Livox MID-360 ───────────────────────────────────────────────────────
+       The pose is HERE. The extrinsic in ugv_localization/config is
+       LiDAR-to-its-own-IMU, from the datasheet — a different thing, and mixing
+       the two puts half the geometry in a file nothing else reads. -->
+  <link name="livox_frame">
+    <visual>
+      <geometry><cylinder radius="0.033" length="0.065"/></geometry>
+      <material name="sensor_blue"/>
+    </visual>
+  </link>
+  <joint name="livox_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="livox_frame"/>
+    <origin xyz="0.70 0.0 ${hull_height + 0.10}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ── Front camera ────────────────────────────────────────────────────────
+       camera_height_m and camera_pitch_deg in ugv_segmentation/config MUST
+       match this joint: the ground projection uses them directly, and a
+       disagreement puts every visual obstacle at the wrong distance.
+
+       height = hull_z + 0.55 = 0.149 + 0.55 = 0.699 m above the ground
+       pitch  = -12 deg = -0.2094 rad -->
+  <link name="front_camera_optical_frame">
+    <visual>
+      <geometry><box size="0.03 0.09 0.03"/></geometry>
+      <material name="sensor_blue"/>
+    </visual>
+  </link>
+  <joint name="front_camera_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="front_camera_optical_frame"/>
+    <origin xyz="${hull_length/2 - 0.05} 0.0 0.80" rpy="0 0.2094 0"/>
+  </joint>
+
+  <!-- ── The MRA02 on the MCU. Only its yaw reaches the filter, but the frame
+         has to exist for the transform to resolve. ── -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0.0 0.0 0.15" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ── The GNSS ANTENNA, not the receiver. The fix is reported at the
+         antenna's phase centre; putting this frame at the box the receiver
+         lives in offsets every position by the distance between them. ── -->
+  <link name="gnss_link"/>
+  <joint name="gnss_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="gnss_link"/>
+    <origin xyz="-0.80 0.0 ${hull_height + 0.05}" rpy="0 0 0"/>
+  </joint>
+</robot>

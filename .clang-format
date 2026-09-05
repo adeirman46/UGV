@@ -1,0 +1,30 @@
+# Based on the ROS 2 style (which is Google with a 100-column limit), because
+# every ROS package anyone reads alongside this one is formatted that way.
+#
+# The low-level tree under src/low_level uses 4-space indents rather than 2 —
+# see .clang-format there. Firmware is read on a bench with a small terminal and
+# deeper nesting; the two conventions are deliberate, not an oversight.
+---
+Language: Cpp
+BasedOnStyle: Google
+ColumnLimit: 100
+IndentWidth: 2
+AccessModifierOffset: -2
+AlignAfterOpenBracket: AlwaysBreak
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: true
+AllowShortLoopsOnASingleLine: true
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterClass: true
+  AfterFunction: true
+  AfterNamespace: false
+  AfterStruct: true
+  BeforeElse: false
+ConstructorInitializerIndentWidth: 0
+DerivePointerAlignment: false
+PointerAlignment: Middle
+ReflowComments: false
+SortIncludes: false
+SpacesBeforeTrailingComments: 2
+---

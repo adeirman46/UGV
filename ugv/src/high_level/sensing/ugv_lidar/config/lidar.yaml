@@ -1,0 +1,36 @@
+# ugv_lidar — the driver, and the health node that watches it.
+#
+# Anything vehicle-specific belongs in ugv/config/profiles/<device>.yaml, layered
+# on top of this.
+
+/**/livox_lidar_publisher:
+  ros__parameters:
+    # 0 = PointCloud2 (what everything downstream expects), 1 = Livox custom.
+    # FAST-LIO2 can take either; PointCloud2 is what rviz, Nav2 and every other
+    # tool can read, so the default is the one that keeps options open.
+    xfer_format: 0
+    multi_topic: 0
+    data_src: 0
+    publish_freq: 10.0
+    output_data_type: 0
+    frame_id: livox_frame         # MUST match the URDF link name exactly.
+                                  # It said lidar_link; the URDF calls it
+                                  # livox_frame, and TF drops every cloud whose
+                                  # frame_id names a link that does not exist —
+                                  # silently, as "no transform available".
+    user_config_path: ""          # filled in by the launch file
+
+/**/ugv_lidar_health:
+  ros__parameters:
+    # A MID-360 at 10 Hz in its default pattern emits ~200 000 points/s. These
+    # are the floors below which the cloud is still plausible and no longer
+    # trustworthy — the failure mode that costs the most time, because SLAM
+    # consumes a sparse cloud happily and mis-aligns quietly.
+    min_cloud_hz: 8.0
+    min_points_per_s: 100000.0
+    min_imu_hz: 150.0
+
+    # The sensor stamps from its own clock. Beyond this, LiDAR-inertial odometry
+    # is aligning two different timelines — it still runs, and the map is subtly
+    # wrong. Enable PTP on the sensor to fix it properly.
+    max_clock_offset_s: 0.1

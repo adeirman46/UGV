@@ -1,0 +1,82 @@
+{
+  "_comment": [
+    "Livox network configuration, read by livox_ros_driver2.",
+    "",
+    "THIS VEHICLE'S SENSOR IS A Mid360s, NOT A Mid360. They look identical and",
+    "the box says MID-360; the difference is only visible on the wire. The unit",
+    "answers a detection broadcast with dev_type = 35 (kLivoxLidarTypeMid360s),",
+    "where a Mid360 answers 9. Read it yourself:",
+    "",
+    "  sudo tcpdump -i eno1 -n 'udp and src 192.168.1.125 and port 56000' -c 1 -X",
+    "",
+    "  aa 00 3000 fb000000 0000 01 01 ...   <- 24-byte header, cmd_id 0, ACK",
+    "  00   ret_code",
+    "  23   dev_type = 0x23 = 35            <- Mid360s",
+    "  42 44 4c ...  serial 'BDLCN9K0033625'",
+    "",
+    "It matters because the SDK looks the reported dev_type up in a map built",
+    "from the SECTION NAME BELOW. With a 'MID360' section the lookup misses and",
+    "device_manager.cpp returns without a word:",
+    "",
+    "    if (type_lidars_cfg_map_.find(detection_data->dev_type) == ",
+    "        type_lidars_cfg_map_.end()) {",
+    "      return;",
+    "    }",
+    "",
+    "The driver then logs 'Init lds lidar success', registers the device with",
+    "GetFreeIndex, opens ONLY the detection port 56000, and re-broadcasts every",
+    "second forever. It never opens 56101/56201, so the command channel never",
+    "exists, so no point cloud is ever published. rviz shows an empty grid and",
+    "every network check passes, because the network was never the problem.",
+    "",
+    "Note the shape too: for Mid360s, host_net_info is a LIST, and the key is",
+    "host_ip rather than the per-channel cmd_data_ip a Mid360 uses.",
+    "",
+    "THE HOST IP MUST MATCH A REAL INTERFACE:  sudo ip addr add 192.168.1.5/24 dev eno1",
+    "THE SENSOR'S ADDRESS ends in the last two digits of its serial number.",
+    "./scripts/run/lidar.sh --check verifies both ends.",
+    "",
+    "host_net_info[].lidar_ip is not decoration. parse_cfg_file.cpp routes an entry WITHOUT it into lidars_cfg (set up only when detection fires) and an entry WITH it into custom_lidars_cfg, where DeviceManager::CreateChannel binds the data and command sockets at startup. Without it the command channel came up (56101/56201) but the point and IMU sockets (56301/56401) never did, so the sensor streamed into a socket nobody had opened."
+  ],
+  "lidar_summary_info": {
+    "lidar_type": 8
+  },
+  "Mid360s": {
+    "lidar_net_info": {
+      "cmd_data_port": 56100,
+      "push_msg_port": 56200,
+      "point_data_port": 56300,
+      "imu_data_port": 56400,
+      "log_data_port": 56500
+    },
+    "host_net_info": [
+      {
+        "lidar_ip": [
+          "192.168.1.125"
+        ],
+        "host_ip": "192.168.1.5",
+        "cmd_data_port": 56101,
+        "push_msg_port": 56201,
+        "point_data_port": 56301,
+        "imu_data_port": 56401,
+        "log_data_port": 56501
+      }
+    ]
+  },
+  "lidar_configs": [
+    {
+      "ip": "192.168.1.125",
+      "pcl_data_type": 1,
+      "pattern_mode": 0,
+      "extrinsic_parameter": {
+        "_comment": "Zero here. The sensor's pose belongs in the URDF, so ONE place describes where things are bolted.",
+        "roll": 0.0,
+        "pitch": 0.0,
+        "yaw": 0.0,
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    }
+  ]
+}

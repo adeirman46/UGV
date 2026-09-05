@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_camera</name>
+  <version>0.1.0</version>
+  <description>
+    Four Arducam IMX900 cameras: the v4l2_camera driver configured for this
+    vehicle, plus a health node that catches the three ways a USB camera fails
+    while still appearing to work — stopping, freezing on one frame, and going
+    black or saturated. The second of those is the expensive one: the topic keeps
+    its rate, rviz keeps showing an image, and everything downstream sees a
+    stationary world and believes it.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">UGV maintainers</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>sensor_msgs</depend>
+  <depend>diagnostic_updater</depend>
+  <depend>diagnostic_msgs</depend>
+
+  <!-- The OpenCV capture node. python3-opencv is the distro package; the
+       container installs it, and a host without it gets a clear ImportError
+       rather than a node that starts and publishes nothing. -->
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+
+  <!-- Optional alternative driver; the capture node does not need it. -->
+  <exec_depend>v4l2_camera</exec_depend>
+  <exec_depend>image_transport</exec_depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

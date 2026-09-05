@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# The daily driver. Everything that is not "run a sensor" lives here.
+#
+#   ./scripts/ugv.sh                 shell inside the right container
+#   ./scripts/ugv.sh build           build the ROS 2 workspace
+#   ./scripts/ugv.sh build firmware  build all four firmware projects
+#   ./scripts/ugv.sh flash <project> build and flash one: sensor_hub | gnss_rtk | imu | diag
+#   ./scripts/ugv.sh test            everything checkable without hardware
+#   ./scripts/ugv.sh lint            formatting and shellcheck
+#   ./scripts/ugv.sh up / down       run as a service (for a deployed vehicle)
+#   ./scripts/ugv.sh docs            build docs/ugv.pdf from the LaTeX source
+#   ./scripts/ugv.sh clean           throw away build state
+#   ./scripts/ugv.sh image           rebuild the container image
+#
+# It works out which of the three devices it is standing on and uses the right
+# image, so the same command works on the laptop, the Jetson and the Spark.
+# ── Load the shared library ─────────────────────────────────────────────────
+# Resolved ABSOLUTELY, so this works from any working directory, and FATAL on
+# failure — because `set -euo pipefail` lives inside common.sh. A source that
+# quietly fails therefore leaves the script running with no error handling AND no
+# helpers, which is how one missing file turns into a cascade of "command not
+# found" and finally an stty on an empty device name. Fail here, loudly, once.
+_ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/." && pwd)/lib/common.sh"
+# shellcheck source=./lib/common.sh
+source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
+command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
+
+# ── Inside the container: do the work ────────────────────────────────────────
+_in_build_ros() {
+  # `set -u` OFF across ROS's own setup scripts. They read variables they have
+  # not set yet — AMENT_TRACE_SETUP_FILES is the first one — and under `set -u`
+  # that aborts the build before a single package is configured, with an error
+  # that names a ROS internal and says nothing about the workspace.
+  set +u; source "/opt/ros/${ROS_DISTRO}/setup.bash"; set -u
+  cd "${UGV_WS:-/workspace/ugv}"
+  local args=()
+  [ $# -gt 0 ] && args=(--packages-up-to "$@") || true
+  # The vendored Livox SDK lives in the workspace, not in /usr/local, so its
+  # prefix has to be on CMAKE_PREFIX_PATH for livox_ros_driver2 to find it.
+  # Written by scripts/setup/vendor_livox.sh; absent until the LiDAR is vendored,
+  # which is fine — every other package builds without it.
+  local livox_env="${UGV_PROJECT}/src/high_level/sensing/vendor/env.sh"
+  if [ -f "${livox_env}" ]; then
+    set +u; source "${livox_env}"; set -u
+  fi
+
+  heading "colcon build ${*:-(everything)}"
+  colcon build "${args[@]}"
+  ok "built — in a new shell: source ${UGV_WS:-/workspace/ugv}/install/setup.bash"
+}
+
+_in_build_firmware() {   # [project...] [--upload]
+  need_cmd pio
+  local githash upload=0 wanted=()
+  githash="$(git -C "${UGV_REPO}" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
+  git -C "${UGV_REPO}" diff --quiet 2>/dev/null || githash="${githash}+"
+  export UGV_FW_GITHASH="${githash}"
+
+  for a in "$@"; do
+    case "${a}" in
+      --upload) upload=1 ;;
+      diag)     wanted+=(diag_uart_probe) ;;
+      *)        wanted+=("${a}") ;;
+    esac
+  done
+  if [ ${#wanted[@]} -eq 0 ]; then
+    for d in "${UGV_LOW_LEVEL}"/projects/*/; do
+      [ -f "${d}platformio.ini" ] && wanted+=("$(basename "${d}")") || true
+    done
+  fi
+
+  for p in "${wanted[@]}"; do
+    [ -f "${UGV_LOW_LEVEL}/projects/${p}/platformio.ini" ] || die "no such project: ${p}"
+    heading "${p} @ ${UGV_FW_GITHASH}"
+    cd "${UGV_LOW_LEVEL}/projects/${p}"
+    if [ "${upload}" = "1" ]; then pio run -t upload && ok "flashed ${p}"
+    else                            pio run && ok "built ${p}"; fi
+  done
+}
+
+_in_test() {
+  heading "1/2  low-level host tests"
+  local build="${UGV_LOW_LEVEL}/.test-build"
+  cmake -S "${UGV_LOW_LEVEL}/tests" -B "${build}" -DCMAKE_BUILD_TYPE=Release >/dev/null
+  cmake --build "${build}" -j"$(nproc)" >/dev/null
+  ctest --test-dir "${build}" --output-on-failure
+
+  heading "2/2  ROS 2 package tests"
+  set +u; source "/opt/ros/${ROS_DISTRO}/setup.bash"; set -u
+  cd "${UGV_WS:-/workspace/ugv}"
+  colcon build && colcon test && colcon test-result --verbose
+  heading "all green"
+}
+
+_in_docs() {
+  need_cmd pdflatex "Install texlive, or run this inside the container: ./scripts/ugv.sh docs"
+  heading "docs/ugv.pdf"
+  make -C "${UGV_REPO}/docs/latex" clean >/dev/null 2>&1 || true
+  make -C "${UGV_REPO}/docs/latex"
+}
+
+_in_lint() {
+  mapfile -t files < <(find "${UGV_PROJECT}/src" -type f \
+    \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \) \
+    -not -path '*/.pio/*' -not -path '*/build/*' -not -path '*/install/*')
+  heading "clang-format (${#files[@]} files)"
+  if command -v clang-format >/dev/null 2>&1; then
+    if [ "${1:-}" = "--fix" ]; then clang-format -i "${files[@]}"; ok "reformatted"
+    else
+      local bad=0
+      for f in "${files[@]}"; do
+        clang-format --dry-run --Werror "${f}" >/dev/null 2>&1 || { echo "  ${f#"${UGV_REPO}"/}"; bad=1; }
+      done
+      [ "${bad}" = "0" ] && ok "clean" || die "run: ./scripts/ugv.sh lint --fix"
+    fi
+  else warn "clang-format not installed"; fi
+
+  heading "shellcheck"
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck -x "${UGV_REPO}"/scripts/*.sh "${UGV_REPO}"/scripts/*/*.sh && ok "clean"
+  else warn "shellcheck not installed"; fi
+}
+
+# ── Outside the container: hand the work to it ───────────────────────────────
+_compose() {
+  need_cmd docker "See scripts/setup/pc.sh"
+  docker compose version >/dev/null 2>&1 || die "the docker compose plugin is missing"
+  source "${UGV_REPO}/scripts/lib/platform.sh"
+  UGV_SERVICE="${UGV_SERVICE:-${UGV_PLATFORM}}"
+  # HOST_UID / HOST_GID, NOT UID / GID. `UID` is a readonly special variable in
+  # both bash and zsh, so assigning to it aborts the script:
+  #     ./ugv.sh: line 118: UID: readonly variable
+  # And it is not exported by default either, so even where the assignment
+  # succeeded, compose's ${UID:-1000} silently took the 1000 — which is how a
+  # container ends up writing root-owned files into your checkout.
+  export HOST_UID HOST_GID L4T_TAG
+  HOST_UID="$(id -u)"; HOST_GID="$(id -g)"
+  [ -n "${UGV_L4T_TAG}" ] && L4T_TAG="${UGV_L4T_TAG}" || true
+  cd "${UGV_DOCKER_DIR}"
+}
+
+_ensure_image() {
+  docker image inspect "ugv:${UGV_SERVICE}" >/dev/null 2>&1 && return 0
+  heading "building ugv:${UGV_SERVICE} — first run, several minutes"
+  docker compose build "${UGV_SERVICE}"
+}
+
+_relay() {   # re-enter this same script inside the container
+  _compose
+  _ensure_image
+  [ -n "${DISPLAY:-}" ] && command -v xhost >/dev/null 2>&1 && xhost +local:docker >/dev/null 2>&1 || true
+  # A NAME, when the caller gave one. Without it the container gets a random
+  # name and the caller has no way to tear it down — and `docker compose run`
+  # does not always reap its children when the client is interrupted, so a
+  # driver holding a sensor can outlive everything that started it.
+  name_args=()
+  [ -n "${UGV_RUN_NAME:-}" ] && name_args=(--name "${UGV_RUN_NAME}")
+  exec docker compose run --rm "${name_args[@]}" "${UGV_SERVICE}" \
+    bash -lc "/workspace/scripts/ugv.sh $(printf '%q ' "$@")"
+}
+
+CMD="${1:-shell}"; shift || true
+
+if in_container; then
+  case "${CMD}" in
+    build)  if [ "${1:-}" = "firmware" ]; then shift; _in_build_firmware "$@";
+            else _in_build_ros "$@"; fi ;;
+    flash)  _in_build_firmware "$@" --upload ;;
+    test)   _in_test ;;
+    lint)   _in_lint "$@" ;;
+    docs)   _in_docs ;;
+    shell)  exec bash ;;
+    # A relayed script arrives as a path RELATIVE TO scripts/ ("run/imu.sh").
+    # The container's working_dir is /workspace/ugv, not /workspace/scripts, so
+    # exec'ing it as given looked for /workspace/ugv/run/imu.sh and failed with
+    # "No such file or directory" — for a file that is right there. Resolve it
+    # against scripts/ first, and only then fall back to a command on PATH.
+    *)      if [ -x "${UGV_REPO}/scripts/${CMD}" ]; then
+              exec "${UGV_REPO}/scripts/${CMD}" "$@"
+            elif [ -x "${CMD}" ]; then
+              exec "${CMD}" "$@"
+            else
+              exec "${CMD}" "$@"
+            fi ;;
+  esac
+  exit 0
+fi
+
+case "${CMD}" in
+  shell)  _compose; _ensure_image
+          [ -n "${DISPLAY:-}" ] && command -v xhost >/dev/null 2>&1 && xhost +local:docker >/dev/null 2>&1 || true
+          heading "${UGV_PLATFORM} — ${UGV_DETECT_REASON}"
+          exec docker compose run --rm "${UGV_SERVICE}" bash ;;
+  image)  _compose; heading "building ugv:${UGV_SERVICE}"
+          exec docker compose build "$@" "${UGV_SERVICE}" ;;
+  up)     _compose; _ensure_image
+          heading "starting ugv-${UGV_SERVICE} (restarts after a power cut)"
+          docker compose up -d "${UGV_SERVICE}"
+          ok "running. Logs: docker compose logs -f ${UGV_SERVICE}" ;;
+  down)   _compose
+          # `stop`, not `down`: down drops the named volumes' references and the
+          # next start rebuilds the whole workspace for nothing.
+          exec docker compose stop "${UGV_SERVICE}" ;;
+  clean)  _compose
+          heading "clearing build state"
+          docker compose down 2>/dev/null || true
+          docker volume rm ugv_ugv-build ugv_ugv-install ugv_ugv-log 2>/dev/null || true
+          rm -rf "${UGV_LOW_LEVEL}/.test-build"
+          ok "cleared (images and ccache kept — pass --all to drop those too)"
+          if [ "${1:-}" = "--all" ]; then
+            docker image rm ugv:dev ugv:jetson ugv:dgx 2>/dev/null || true
+            docker volume rm ugv_ugv-ccache ugv_ugv-pio 2>/dev/null || true
+            ok "images and caches cleared"
+          fi ;;
+  *)      _relay "${CMD}" "$@" ;;
+esac

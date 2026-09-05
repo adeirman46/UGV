@@ -1,0 +1,799 @@
+#!/usr/bin/env bash
+# Shared by every script in this directory. Sourced, never executed.
+#
+# Each script here is meant to be short enough to read in one screen and obvious
+# enough to copy as the starting point for the next one. That only stays true if
+# the boilerplate — finding the repo, printing a heading, checking a dependency —
+# lives in exactly one place. Otherwise every new script drags a slightly
+# different copy of it along, and they drift.
+
+set -euo pipefail
+
+UGV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && cd .. && pwd)"
+UGV_PROJECT="${UGV_REPO}/ugv"
+
+# ── The ROS 2 domain, the RMW, and where DDS looks ───────────────────────────
+# These three are one decision, and all three are forced by the board.
+#
+# DOMAIN 0, not 42. A micro-ROS client asks the agent to create its participant,
+# and the domain comes from the FIRMWARE, which uses the default: 0. Setting
+# ROS_DOMAIN_ID on the agent does not move it. This project shipped a default of
+# 42 and micro-ROS was therefore dead on arrival: the agent reported all 23
+# entities created, and `ros2 topic list` showed nothing, on the same machine, in
+# the same container. Measured: domain 42 → 0 topics, domain 0 → 9 topics.
+# Changing it means changing the firmware and reflashing every board.
+#
+# FASTDDS, not Cyclone. micro_ros_agent is built on Fast DDS directly and does
+# not consult RMW_IMPLEMENTATION at all. A host whose .bashrc exports
+# rmw_cyclonedds_cpp — this one does — sees none of the board's topics.
+# This overrides that on purpose; UGV_RMW= sets it back.
+#
+# LOOPBACK. Left to itself CycloneDDS picks ONE interface out of whatever the
+# machine has, and says so only under tracing:
+#
+#     using network interface eno1 (udp/192.168.1.5) SELECTED ARBITRARILY
+#       from: eno1, wlp4s0, br-1b59…, docker0, …
+#
+# This machine has nine, including the LiDAR's private link and a docker bridge
+# per project. The host picked lo, the container picked eno1, and neither saw
+# the other nor said a word. It also sprayed discovery multicast onto the
+# LiDAR's dedicated link. Machine-to-machine goes over rosbridge
+# (docs/network.md), not raw DDS, so there is nothing lost by pinning it.
+#
+# docker-compose.yml repeats all three with the same defaults. They must agree:
+# a container that differs from the host tools on any one of them sees none of
+# their topics and reports nothing.
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}"
+export RMW_IMPLEMENTATION="${UGV_RMW:-rmw_fastrtps_cpp}"
+# ROS_LOCALHOST_ONLY IS DELIBERATELY NOT SET.
+#
+# It confines ROS 2 processes to loopback. That is tidy, and it makes the board
+# invisible: the micro-ROS agent is raw Fast DDS, it does not read this variable,
+# and it does not listen on loopback — it binds 0.0.0.0 and announces locators on
+# the physical NIC and the docker bridges. Setting it puts our tools somewhere
+# the agent never speaks, and the failure is silent on both sides: `ros2 topic
+# list` shows the board's topics, `ros2 topic info` counts zero publishers.
+#
+# Unset, everything discovers over multicast on the interfaces it actually has,
+# and the board, the cameras and the LiDAR all land on one graph.
+#
+# UGV_DDS_LAN=1 is still the switch for deliberate multi-machine DDS; crossing
+# machines normally goes over rosbridge (docs/network.md).
+#
+# UNSET, not just "not set": it is exported from this machine's login profile,
+# so leaving it alone means inheriting the very setting that hides the board.
+if [ "${UGV_DDS_LAN:-0}" != "1" ]; then
+  unset ROS_LOCALHOST_ONLY
+fi
+UGV_DOCKER_DIR="${UGV_REPO}/docker"
+UGV_LOW_LEVEL="${UGV_PROJECT}/src/low_level"
+UGV_HIGH_LEVEL="${UGV_PROJECT}/src/high_level"
+export UGV_REPO UGV_PROJECT UGV_DOCKER_DIR UGV_LOW_LEVEL UGV_HIGH_LEVEL
+
+# ── Output ───────────────────────────────────────────────────────────────────
+# Colour only when a terminal is attached, so piping to a log file gives a log
+# file rather than a file full of escape codes.
+if [ -t 1 ]; then
+  _C_HEAD=$'\033[1;36m'; _C_OK=$'\033[1;32m'; _C_WARN=$'\033[1;33m'
+  _C_ERR=$'\033[1;31m';  _C_DIM=$'\033[2m';   _C_OFF=$'\033[0m'
+else
+  _C_HEAD=''; _C_OK=''; _C_WARN=''; _C_ERR=''; _C_DIM=''; _C_OFF=''
+fi
+
+heading() { printf '%s\n── %s\n%s' "${_C_HEAD}" "$*" "${_C_OFF}"; echo; }
+step()    { printf '%s   • %s%s\n' "${_C_DIM}" "$*" "${_C_OFF}"; }
+ok()      { printf '%s   ✓ %s%s\n' "${_C_OK}" "$*" "${_C_OFF}"; }
+warn()    { printf '%s   ! %s%s\n' "${_C_WARN}" "$*" "${_C_OFF}"; }
+die()     { printf '%s   ✗ %s%s\n' "${_C_ERR}" "$*" "${_C_OFF}" >&2; exit 1; }
+
+# ── Guards ───────────────────────────────────────────────────────────────────
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "$1 is not installed.${2:+ $2}"
+}
+
+need_root() {
+  [ "$(id -u)" = "0" ] || die "run this with sudo"
+}
+
+not_root() {
+  [ "$(id -u)" != "0" ] || die "do NOT run this with sudo — it would create root-owned files in your checkout"
+}
+
+# True inside one of our containers. Several scripts do different things
+# depending on which side of the container boundary they are on, and guessing
+# from the presence of /opt/ros is wrong on a host that has ROS installed.
+in_container() {
+  [ -f /.dockerenv ] || [ -n "${UGV_WS:-}" ]
+}
+
+# ── ROS ──────────────────────────────────────────────────────────────────────
+# ── How DDS finds peers on this machine ──────────────────────────────────────
+# Multicast over loopback, with a unicast profile as the fallback.
+#
+# The fallback is NOT free, which is why it is a fallback. It sets
+# metatrafficUnicastLocatorList, and that REPLACES the default locator set —
+# multicast included — while initialPeersList without a port sweeps only the
+# first few participant indices. On a machine running one or two nodes that is
+# invisible. Run the agent, two viewers, a camera and a LiDAR at once and the
+# later participants fall outside the sweep: the low-numbered ones work, the
+# high-numbered ones report a publisher they can never receive from. The camera
+# showed exactly that — "NO FRAMES" against a topic with a live publisher.
+#
+# So: use multicast, and make sure loopback can carry it. `lo` ships without the
+# MULTICAST flag on this distribution and loses it again on every reboot, which
+# is why ugv_multicast_hint exists and why setup/udev.sh makes it stick.
+#
+# UGV_DDS_UNICAST=1 forces the fallback; UGV_DDS_LAN=1 opts out of both.
+ugv_dds_profile() {
+  [ "${UGV_DDS_LAN:-0}" = "1" ] && return 0
+  if [ "${UGV_DDS_UNICAST:-0}" != "1" ] && out_matches 'MULTICAST' ip link show lo; then
+    return 0
+  fi
+  case "${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}" in
+    *fastrtps*)
+      export FASTRTPS_DEFAULT_PROFILES_FILE="${UGV_DOCKER_DIR}/dds/fastdds_localhost.xml"
+      export RMW_FASTRTPS_USE_QOS_FROM_XML=0 ;;
+    *cyclonedds*)
+      export CYCLONEDDS_URI="file://${UGV_DOCKER_DIR}/dds/cyclonedds_localhost.xml" ;;
+  esac
+}
+
+# Loopback multicast is a precondition for everything above, and it is off by
+# default here and after every reboot. Say so once, with the fix, rather than
+# letting it present as five broken sensors.
+ugv_multicast_hint() {
+  out_matches 'MULTICAST' ip link show lo && return 0
+  warn "loopback has no MULTICAST — ROS 2 discovery falls back to unicast,"
+  warn "which finds only the first few nodes. Fix it for good:"
+  step "  sudo ./scripts/setup/udev.sh        # makes it survive a reboot"
+  step "  sudo ip link set lo multicast on    # just for now"
+}
+
+# The ROS 2 daemon caches the graph, and it keeps whatever environment it was
+# STARTED with. Change the domain, the RMW, or ROS_LOCALHOST_ONLY and every
+# `ros2 topic list` afterwards answers from the old world — confidently, with no
+# hint that it is stale. That cost an hour here: the daemon reported no camera
+# topics while the viewer was rendering them at 45 Hz.
+#
+# So: remember the settings the daemon was started under, and restart it when
+# they change. Cheap, and only when it actually matters.
+ugv_daemon_guard() {
+  local sig stamp
+  sig="${ROS_DOMAIN_ID:-0}|${RMW_IMPLEMENTATION:-}|${ROS_LOCALHOST_ONLY:-}|${FASTRTPS_DEFAULT_PROFILES_FILE:-}|${CYCLONEDDS_URI:-}"
+  stamp="${TMPDIR:-/tmp}/ugv_ros_daemon.sig"
+  if [ "$(cat "${stamp}" 2>/dev/null)" != "${sig}" ]; then
+    command -v ros2 >/dev/null 2>&1 || return 0   # nothing to guard yet
+    ros2 daemon stop >/dev/null 2>&1 || true
+    printf '%s' "${sig}" > "${stamp}" 2>/dev/null || true
+  fi
+}
+
+source_ros() {
+  ugv_dds_profile
+  ugv_multicast_hint
+
+  # The Livox SDK2 is a plain CMake library that livox_ros_driver2 dlopens at
+  # NODE START, not at link time. The container installs it into /usr/local/lib
+  # and ldconfig finds it; on a host it lands in the vendor tree and nothing
+  # points the loader at it. The driver then dies the moment it is launched:
+  #
+  #   Could not load library dlopen error: liblivox_lidar_sdk_shared.so:
+  #   cannot open shared object file
+  #   [ERROR] process has died [exit code -6]
+  #
+  # rviz still opens, onto an empty cloud — which reads as "the LiDAR is not
+  # streaming" and sends you to look at the network, where nothing is wrong.
+  if [ -d "${UGV_HIGH_LEVEL}/sensing/vendor/install/lib" ]; then
+    export LD_LIBRARY_PATH="${UGV_HIGH_LEVEL}/sensing/vendor/install/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+  fi
+  # ── Container OR a host that has ROS ─────────────────────────────────────
+  #
+  # Insisting on the container was wrong. A laptop with ros-humble-desktop
+  # installed can run every one of these perfectly well, and refusing is
+  # especially unhelpful for the viewers — which is exactly when someone is
+  # trying to see whether the vehicle works at all.
+  #
+  # So: use whatever ROS is here. Only demand the container when there is none.
+  local distro ros_setup ws
+  distro="${ROS_DISTRO:-humble}"
+  ros_setup="/opt/ros/${distro}/setup.bash"
+
+  if [ ! -f "${ros_setup}" ]; then
+    local self rel
+    self="$(cd "$(dirname "${BASH_SOURCE[1]:-$0}")" && pwd)/$(basename "${BASH_SOURCE[1]:-$0}")"
+    rel="${self#"${UGV_REPO}"/scripts/}"
+    die "no ROS 2 here (${ros_setup} does not exist). Run it in the container:
+       ${UGV_REPO}/scripts/ugv.sh ${rel}"
+  fi
+
+  # `set -u` off across the sourcing: ROS's setup.bash reads
+  # AMENT_TRACE_SETUP_FILES without defaulting it, and under `set -u` that aborts
+  # the script before it has done anything. Restored immediately after.
+  set +u
+  # shellcheck disable=SC1090
+  source "${ros_setup}"
+
+  # ── /usr/bin FIRST on PATH, and this is not cosmetic ──────────────────────
+  #
+  # ROS 2 Python nodes start through `#!/usr/bin/env python3`, and `env` takes
+  # whatever PATH says. On a machine with conda or pyenv ahead of /usr/bin that
+  # is a python which CANNOT import rclpy, and the node dies with
+  #
+  #     No module named 'rclpy._rclpy_pybind11'
+  #     ... _rclpy_pybind11.cpython-313-...so isn't present
+  #
+  # naming a 3.13 extension that was never built, because ROS's is for 3.10.
+  #
+  # Testing "can some python3 import rclpy" is NOT enough — /usr/bin/python3 can,
+  # so the check passes and the node still starts under the wrong one. What has
+  # to change is the PATH the launcher itself sees.
+  case ":${PATH}:" in
+    *:/usr/bin:*) PATH="/usr/bin:$(echo "${PATH}" | sed 's|:*/usr/bin:*|:|g')" ;;
+    *)            PATH="/usr/bin:${PATH}" ;;
+  esac
+  export PATH
+
+  # The workspace overlay. On the host it is in the checkout; in the container
+  # it is a named volume at the same path.
+  ws="${UGV_WS:-${UGV_PROJECT}}"
+  if [ -f "${ws}/install/setup.bash" ]; then
+    # shellcheck disable=SC1090
+    source "${ws}/install/setup.bash"
+    set -u
+  else
+    set -u
+    # NOT fatal. rclpy, rviz2 and the standard message types all come from the
+    # ROS installation, so the viewers work with no workspace at all — and
+    # telling someone to build before they can look at their IMU is backwards.
+    warn "workspace not built — only packages from /opt/ros are available"
+    step "build it when you need ugv_lidar or ugv_camera: ./scripts/ugv.sh build"
+  fi
+
+  # Last: `ros2` has to be on PATH before the daemon can be restarted.
+  ugv_daemon_guard
+}
+
+# ── Run this script in the container instead ─────────────────────────────────
+#
+#   relay_to_container "$@"
+#
+# Re-executes the CALLING script inside the container and does not return.
+#
+# Why a script would want this: a host with conda or pyenv ahead of /usr/bin has
+# a python3 that cannot import rclpy, and no amount of explaining fixes it in the
+# moment. Telling someone "run it over there" when the tool could simply go there
+# is a worse answer than going.
+#
+# Guarded against recursion by in_container: inside, this is a no-op, so the
+# relayed copy runs for real.
+relay_to_container() {
+  in_container && return 0
+
+  command -v docker >/dev/null 2>&1 || return 1
+  docker image inspect "ugv:${UGV_SERVICE:-dev}" >/dev/null 2>&1 || return 1
+
+  local self rel
+  self="$(cd "$(dirname "${BASH_SOURCE[1]:-$0}")" && pwd)/$(basename "${BASH_SOURCE[1]:-$0}")"
+  rel="${self#"${UGV_REPO}"/scripts/}"
+
+  step "this needs ROS 2 — running it in the container"
+
+  # `exec` by default: the container becomes this process and there is nothing
+  # left on the host to clean up.
+  #
+  # UGV_RELAY_KEEP_SHELL=1 runs it as a CHILD instead, so the caller survives
+  # the container and can do work that outlives it. The LiDAR needs that: the
+  # sensor's ports are held by the driver until it exits, and the container is
+  # removed the moment it does — leaving no window inside for the command that
+  # stops the scan motor.
+  if [ "${UGV_RELAY_KEEP_SHELL:-0}" = "1" ]; then
+    # Name the container so it can be torn down for certain.
+    #
+    # `docker compose run` does not reliably reap what it started when the
+    # client is interrupted: the driver inside kept running after Ctrl-C, kept
+    # the sensor's ports, and the standby that followed was refused because a
+    # driver was still holding them. Removing the container by name kills
+    # everything in it, and only this shell's container.
+    UGV_RUN_NAME="ugv-run-$$"
+    export UGV_RUN_NAME
+    "${UGV_REPO}/scripts/ugv.sh" "${rel}" "$@" || true
+    ugv_teardown_container
+    return 0
+  fi
+  exec "${UGV_REPO}/scripts/ugv.sh" "${rel}" "$@"
+}
+
+# ── Python ───────────────────────────────────────────────────────────────────
+# A python3 that can actually import `$1`, printed on stdout.
+#
+# `python3` on PATH is not necessarily one that can run our tools. A conda or
+# pyenv install shadows the system interpreter, and a Qt built for the system
+# python3.10 is simply not importable from conda's 3.13 — which presents as
+# "PyQt5 is missing" on a machine where PyQt5 is installed and working.
+# Candidates are tried in order and the first that can import wins.
+find_python() {
+  local want="${1}" candidate
+  for candidate in /usr/bin/python3 python3 python3.10 python3.11 python3.12; do
+    command -v "${candidate}" >/dev/null 2>&1 || continue
+    if "${candidate}" -c "import ${want}" 2>/dev/null; then
+      command -v "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# ── Matching the output of a command ─────────────────────────────────────────
+# `cmd | grep -q PATTERN` IS BROKEN HERE, and silently.
+#
+# `set -o pipefail` is on (it is, at the top of this file). `grep -q` exits the
+# moment it matches, which closes the pipe; the producer still writing gets
+# SIGPIPE and dies non-zero; pipefail then reports the WHOLE PIPELINE as failed
+# — because it matched. The success case is the one that fails.
+#
+#     $ set -o pipefail
+#     $ seq 1 100000 | grep -q "^5$" && echo yes || echo no
+#     no
+#
+# That is what made every viewer say "the board never appeared on the graph"
+# while `ros2 topic info` was printing "Publisher count: 1" right next to it:
+# agent_running could never return true, so each script started another agent,
+# fought for the serial port, and timed out.
+#
+# Command substitution has no pipe to break. Capture, then match.
+#
+#   out_matches <pattern> <command...>     ERE, against the command's stdout
+out_matches() {
+  local pattern="${1}"; shift
+  local out
+  out="$("$@" 2>/dev/null || true)"
+  printf '%s' "${out}" | grep -qE -- "${pattern}"
+}
+
+# ── The micro-ROS agent, started for you ─────────────────────────────────────
+#
+#   ensure_agent            starts it if the board's topics are not already there
+#
+# The board speaks XRCE-DDS; the agent turns that into ROS 2. Nothing above it
+# works without one — and asking someone who wanted to look at their IMU to go
+# and start a separate program first is a bad answer. So the sensor scripts call
+# this, and it does whatever is needed.
+#
+# It is a NO-OP when the topics are already live, so running two viewers at once
+# does not start two agents fighting over one serial port.
+#
+# The agent lives in the container. It is started there even when the caller is
+# on the host: /dev is bind-mounted and the network is shared, so the topics land
+# on the same graph either way — provided the RMW matches, which is why the image
+# carries both.
+UGV_AGENT_PID=""
+
+stop_agent() {
+  [ -n "${UGV_AGENT_PID}" ] || return 0
+  kill "${UGV_AGENT_PID}" 2>/dev/null || true
+  UGV_AGENT_PID=""
+}
+
+agent_running() {
+  # A LIVE PUBLISHER, not just a topic name.
+  #
+  # `ros2 topic list` keeps showing a topic for a while after the process that
+  # published it has gone: the name lingers in the discovery cache. Checking the
+  # name therefore says "the agent is up" about an agent that died a minute ago,
+  # ensure_agent declines to start a new one, and every viewer shows NO DATA
+  # against a topic list that looks perfectly healthy.
+  #
+  # Publisher count is the question actually being asked.
+  # A MESSAGE, not a topic name and not a publisher count. Both of those linger
+  # in the discovery cache after the publisher has gone, so both declare a dead
+  # agent healthy — ensure_agent then declines to start a new one and every
+  # window shows NO DATA against a graph that looks perfectly fine.
+  local py
+  py="$(find_python rclpy 2>/dev/null)" || return 1
+  "${py}" "${UGV_PROJECT}/tools/monitor/board_alive.py" 6 >/dev/null 2>&1
+}
+
+ensure_agent() {
+  local dev="${1:-$(find_mcu 2>/dev/null)}"
+
+  if agent_running; then
+    ok "the board's topics are already on the graph"
+    return 0
+  fi
+
+  [ -n "${dev}" ] && [ -e "${dev}" ] || {
+    warn "no board found — nothing to bridge"
+    return 1
+  }
+
+  # A board running a bring-up firmware speaks text, not XRCE-DDS, and no agent
+  # will ever get a session out of it. Say so instead of waiting.
+  local kind
+  kind="$(probe_firmware "${dev}" 3)"
+  if [ "${kind}" != "uros" ]; then
+    warn "the board is running a ${kind} firmware, not the flight one"
+    step "flashing sensor_hub so it can speak ROS 2"
+    "${UGV_REPO}/scripts/ugv.sh" flash sensor_hub >/dev/null 2>&1 \
+      || { warn "flash failed — is anything else holding the ST-LINK?"; return 1; }
+    sleep 3
+  fi
+
+  # ONE starter at a time. Two viewers opened together both find no agent, both
+  # try to start one, and they fight over a serial port only one can hold — so
+  # neither gets a session and both report the board missing. The loser here
+  # waits for the winner instead.
+  local lock="${TMPDIR:-/tmp}/ugv_agent.lock"
+  if ! mkdir "${lock}" 2>/dev/null; then
+    step "another viewer is already starting the agent — waiting for it"
+    local w
+    for w in $(seq 1 60); do
+      sleep 1
+      agent_running && { ok "the board is on the graph"; return 0; }
+    done
+    warn "the other viewer never brought the board up"
+    return 1
+  fi
+  # The lock is this process's responsibility from here on.
+  trap 'rmdir "'"${lock}"'" 2>/dev/null; stop_agent' EXIT INT TERM
+
+  step "starting the micro-ROS agent on ${dev}"
+  if in_container; then
+    ros2 run micro_ros_agent micro_ros_agent serial --dev "${dev}" -b 115200 \
+      >/tmp/ugv_agent.log 2>&1 &
+  else
+    # A normal background child, NOT setsid: setsid gives the agent a new
+    # session and a different pid, so $! names a process that has already gone
+    # and stop_agent would kill nothing — leaving an agent holding the serial
+    # port after the window closed, which the next run then cannot open.
+    "${UGV_REPO}/scripts/ugv.sh" run/uros.sh "${dev}" \
+      >/tmp/ugv_agent.log 2>&1 &
+  fi
+  UGV_AGENT_PID=$!
+
+  # 45 s, not 20. Starting the agent on the host is instant; starting it in the
+  # container means pulling up a compose service first, and 20 s expired while
+  # it was still coming up — printing "the board never appeared" seconds before
+  # it did, which is worse than saying nothing.
+  local i
+  for i in $(seq 1 45); do
+    sleep 1
+    if agent_running; then
+      rmdir "${lock}" 2>/dev/null || true
+      ok "the board is on the graph"
+      return 0
+    fi
+  done
+
+  rmdir "${lock}" 2>/dev/null || true
+  warn "the agent started but the board never appeared on the graph"
+  step "its log: /tmp/ugv_agent.log"
+  step "check the board is talking:  ./scripts/run/diagnose.sh"
+  return 1
+}
+
+# ── The LiDAR, started for you ───────────────────────────────────────────────
+#
+#   ensure_lidar [--for-lio]    starts the driver if it is not already streaming
+#
+# Same reasoning as ensure_agent: a node that cannot work without the sensor
+# should start the sensor, not print instructions. It is also the only place
+# that knows the format rule — FAST-LIO2 needs CustomMsg, everything else needs
+# PointCloud2, and the two cannot coexist because one driver holds the ports.
+UGV_LIDAR_PID=""
+
+# ── Leaving the hardware off ─────────────────────────────────────────────────
+#
+#   ugv_claim lidar        say which modules this script powers up
+#   ugv_release            put every claimed module back to idle
+#
+# A script that starts a sensor owns turning it off. Nothing on this vehicle
+# should keep drawing power because a program exited — the MID-360 sat at 68 C
+# with nothing using it because the driver set Normal and no one set it back.
+#
+# Claiming is explicit rather than automatic so that a script which merely READS
+# a sensor someone else started does not switch it off underneath them.
+UGV_CLAIMED=""
+
+ugv_claim() {
+  case " ${UGV_CLAIMED} " in
+    *" ${1} "*) ;;
+    *) UGV_CLAIMED="${UGV_CLAIMED} ${1}" ;;
+  esac
+}
+
+ugv_release() {
+  local mod
+  for mod in ${UGV_CLAIMED}; do
+    case "${mod}" in
+      lidar)
+        ugv_lidar_standby && ok "the scan motor is stopped" \
+          || warn "the scan motor may still be spinning — ./scripts/run/lidar.sh --standby"
+        ;;
+      camera)
+        # V4L2 devices free themselves when the process that opened them dies,
+        # so the work here is making sure it did. An orphaned capture node keeps
+        # the LED on and the device busy for the next run.
+        pkill -f capture_node.py 2>/dev/null || true
+        ;;
+      agent)
+        stop_agent
+        ;;
+    esac
+  done
+  UGV_CLAIMED=""
+}
+
+# Remove the container this shell started, if it is still there.
+#
+# Called from the host after the relayed command returns. It is a no-op when the
+# container exited cleanly, and the difference between "the sensor is idle" and
+# "the sensor is still spinning" when it did not.
+ugv_teardown_container() {
+  [ -n "${UGV_RUN_NAME:-}" ] || return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  docker rm -f "${UGV_RUN_NAME}" >/dev/null 2>&1 || true
+  # Give the kernel a moment to release the sockets the driver held.
+  sleep 2
+}
+
+# Stop the driver AND put the motor back to idle.
+#
+# Every script that uses the LiDAR goes through ensure_lidar, so every one of
+# them must leave it stopped — not just lidar.sh. Killing the driver alone left
+# the scan module turning after fastlio2.sh, ekf.sh and anything else exited,
+# which is how the sensor sat at 68 C with nothing using it.
+ugv_lidar_standby() {
+  [ "${UGV_NO_STANDBY:-0}" = "1" ] && return 0
+  local bin="${UGV_PROJECT}/tools/livox/livox_reboot"
+  local sdk="${UGV_HIGH_LEVEL}/sensing/vendor/install"
+  [ -x "${bin}" ] || return 1
+
+  # The driver holds the sensor's UDP ports until the moment it dies, and the
+  # SDK needs them. A command sent while it is still shutting down is refused.
+  local i
+  for i in $(seq 1 20); do
+    pgrep -f livox_ros_driver2_node >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  pgrep -f livox_ros_driver2_node >/dev/null 2>&1 && return 1
+
+  LD_LIBRARY_PATH="${sdk}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+    timeout 40 "${bin}" \
+      "${UGV_HIGH_LEVEL}/sensing/ugv_lidar/config/MID360_config.json" 20 \
+      standby 2>/dev/null | grep -q "ret_code 0"
+}
+
+stop_lidar() {
+  [ -n "${UGV_LIDAR_PID}" ] || return 0
+  kill "${UGV_LIDAR_PID}" 2>/dev/null || true
+  UGV_LIDAR_PID=""
+  # Best effort, and quiet: this runs from an exit trap, where a wall of text
+  # about a sensor is not what anyone is looking for.
+  if ugv_lidar_standby; then
+    ok "the scan motor is stopped"
+  else
+    warn "the scan motor may still be spinning — ./scripts/run/lidar.sh --standby"
+  fi
+}
+
+lidar_publishing() {   # $1 = CustomMsg | PointCloud2
+  local want="${1:-PointCloud2}" info
+  info="$(timeout 12 ros2 topic info /livox/lidar 2>/dev/null || true)"
+  printf '%s' "${info}" | grep -q 'Publisher count: [1-9]' || return 1
+  printf '%s' "${info}" | grep -q "${want}"
+}
+
+ensure_lidar() {
+  local want="PointCloud2" flag=""
+  if [ "${1:-}" = "--for-lio" ]; then want="CustomMsg"; flag="--for-lio"; fi
+
+  if lidar_publishing "${want}"; then
+    ok "the LiDAR is already publishing ${want}"
+    return 0
+  fi
+
+  # Wrong format is not "not running" — it means a driver IS holding the
+  # sensor's ports in the other mode, and it has to go first.
+  if pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+    warn "a driver is running in the wrong format — restarting it as ${want}"
+    pkill -f livox_ros_driver2_node 2>/dev/null || true
+    pkill -f lidar_health 2>/dev/null || true
+    sleep 4
+  fi
+
+  # A sensor in kLivoxLidarError accepts every command and scans nothing, so
+  # starting a driver against it produces a node that looks healthy and emits no
+  # points. This unit has fallen into a scan-module error repeatedly, and a
+  # FIRMWARE reboot has cleared it every time — where power cycles did not.
+  # Check first, recover, then start.
+  # Three outcomes, not two: 0 scanning, 2 standby, 1 a real fault. Standby is
+  # where this project LEAVES the sensor when nothing is using it, so treating
+  # it as a fault sent us off to reboot the firmware of a healthy unit that only
+  # needed its motor started — and the reboot took a minute to come back.
+  local py rc=0
+  py="$(find_python socket 2>/dev/null || true)"
+  if [ -n "${py}" ]; then
+    "${py}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 6 >/dev/null 2>&1 || rc=$?
+  fi
+
+  if [ "${rc}" = "2" ]; then
+    step "the sensor is in standby — starting the scan motor"
+    "${UGV_REPO}/scripts/run/lidar.sh" --spin >/dev/null 2>&1 || true
+    sleep 6
+  elif [ "${rc}" != "0" ] && [ -n "${py}" ]; then
+    warn "the sensor reports a fault — rebooting its firmware before starting"
+    "${UGV_REPO}/scripts/run/lidar.sh" --reboot >/dev/null 2>&1 || true
+    step "waiting for it to come back"
+    local w
+    for w in $(seq 1 40); do
+      sleep 3
+      "${py}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 4 >/dev/null 2>&1 && break
+    done
+    if "${py}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 6 >/dev/null 2>&1; then
+      ok "the sensor recovered"
+    else
+      warn "still faulted — see:  ./scripts/run/lidar.sh --status"
+    fi
+  fi
+
+  step "starting the LiDAR driver (${want})"
+  "${UGV_REPO}/scripts/run/lidar.sh" --headless ${flag} \
+    >/tmp/ugv_lidar.log 2>&1 &
+  UGV_LIDAR_PID=$!
+  trap stop_lidar EXIT INT TERM
+
+  local i
+  for i in $(seq 1 60); do
+    sleep 2
+    if lidar_publishing "${want}"; then
+      ok "the LiDAR is publishing ${want}"
+      return 0
+    fi
+  done
+
+  warn "the driver started but /livox/lidar never carried ${want}"
+  step "its log: /tmp/ugv_lidar.log"
+  step "is the sensor healthy?  ./scripts/run/lidar.sh --status"
+  return 1
+}
+
+# ── FAST-LIO2, started for you ───────────────────────────────────────────────
+# The EKF fuses odometry it does not produce. Starting without it yields a node
+# that advertises /odometry/filtered and publishes nothing, which reads as an
+# EKF fault rather than a missing input.
+UGV_LIO_PID=""
+
+stop_lio() {
+  [ -n "${UGV_LIO_PID}" ] || return 0
+  kill "${UGV_LIO_PID}" 2>/dev/null || true
+  UGV_LIO_PID=""
+}
+
+ensure_lio() {
+  if out_matches 'Publisher count: [1-9]' timeout 12 ros2 topic info /Odometry; then
+    ok "FAST-LIO2 is already publishing /Odometry"
+    return 0
+  fi
+  step "starting FAST-LIO2"
+  "${UGV_REPO}/scripts/run/fastlio2.sh" >/tmp/ugv_lio.log 2>&1 &
+  UGV_LIO_PID=$!
+  trap 'stop_lio; stop_lidar' EXIT INT TERM
+  local i
+  for i in $(seq 1 60); do
+    sleep 2
+    if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /Odometry; then
+      ok "FAST-LIO2 is publishing /Odometry"
+      return 0
+    fi
+  done
+  warn "FAST-LIO2 started but /Odometry never appeared"
+  step "its log: /tmp/ugv_lio.log"
+  return 1
+}
+
+# ── Serial device ────────────────────────────────────────────────────────────
+# /dev/ugv_mcu is the udev alias; ttyACM0 is what you get before the rules are
+# installed. Resolving it here means no script has to hardcode either.
+find_mcu() {
+  local d
+  # /dev/ugv_mcu FIRST — the udev symlink, which follows the board whatever
+  # number the kernel gave it. The ttyACM fallbacks are for a machine where
+  # scripts/setup/udev.sh has not been run; they are a convenience, not the
+  # answer, because ttyACM0 is whichever USB serial device enumerated first.
+  for d in "${UGV_DEVICE:-}" /dev/ugv_mcu /dev/ttyACM0 /dev/ttyACM1 \
+           /dev/ttyACM2 /dev/ttyACM3; do
+    [ -n "${d}" ] && [ -e "${d}" ] && { echo "${d}"; return 0; }
+  done
+  return 1
+}
+
+# ── A camera, by position or by number ───────────────────────────────────────
+#
+#   find_camera front   -> /dev/ugv_cam_front, if udev named one
+#   find_camera         -> the first node that can actually CAPTURE
+#
+# Never returns a metadata node. A UVC webcam registers two /dev/video devices
+# and only one produces frames; the other fails to open with exactly the message
+# a missing camera gives, which is the single most common first hour with one.
+find_camera() {
+  local want="${1:-}" d
+  if [ -n "${want}" ] && [ -e "/dev/ugv_cam_${want}" ]; then
+    echo "/dev/ugv_cam_${want}"; return 0
+  fi
+  for d in /dev/ugv_cam_* /dev/video*; do
+    [ -e "${d}" ] || continue
+    case "$(udevadm info -q property -n "${d}" 2>/dev/null \
+            | sed -n 's/^ID_V4L_CAPABILITIES=//p')" in
+      *:capture:*) echo "${d}"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# ── What is on the board right now? ──────────────────────────────────────────
+# Listens for a couple of seconds and reports which sentences arrive. This is
+# what lets `run/imu.sh` flash only when it has to: reflashing a board that is
+# already correct wastes thirty seconds every time and adds a power cycle to a
+# vehicle that was working.
+#
+# ── What is on the board? ────────────────────────────────────────────────────
+#
+# There is no text protocol to grep for any more. The flight firmware speaks
+# micro-ROS, which is BINARY, and the bring-up firmwares print plain lines for a
+# human. So the classification is by what the bytes LOOK like:
+#
+#   mostly printable, with [   1234] timestamps  ->  a bring-up firmware
+#   mostly non-printable                          ->  micro-ROS (sensor_hub)
+#   nothing at all                                ->  blank, or not running
+#
+# Crude, and right for the one question it answers: "do I need to reflash before
+# this script can do its job".
+probe_firmware() {
+  local dev="${1}" secs="${2:-3}" tmp printable total
+  tmp="$(mktemp)"
+  stty -F "${dev}" 115200 raw -echo 2>/dev/null || { rm -f "${tmp}"; echo "none"; return 1; }
+  timeout "${secs}" cat "${dev}" > "${tmp}" 2>/dev/null || true
+
+  total="$(wc -c < "${tmp}")"
+  if [ "${total}" -lt 16 ]; then rm -f "${tmp}"; echo "silent"; return 0; fi
+
+  printable="$(tr -dc '[:print:][:space:]' < "${tmp}" | wc -c)"
+  rm -f "${tmp}"
+
+  # 90%: micro-ROS frames carry readable topic names, so "some printable bytes"
+  # is not enough to call it text.
+  if [ $((printable * 100 / total)) -ge 90 ]; then echo "text"; else echo "uros"; fi
+}
+
+# Is the board running the kind of firmware this script needs?
+#   board_has uros /dev/ttyACM0
+board_has() {
+  [ "$(probe_firmware "${2}" "${3:-3}")" = "${1}" ]
+}
+
+# Flash `project` unless the board already runs the right KIND of firmware.
+#   ensure_firmware imu text /dev/ttyACM0
+ensure_firmware() {
+  local project="${1}" want="${2}" dev="${3}" seen
+
+  step "checking what is on the board"
+  seen="$(probe_firmware "${dev}" 3)"
+
+  if [ "${seen}" = "${want}" ]; then
+    case "${want}" in
+      uros) ok "already running micro-ROS firmware" ;;
+      text) ok "already running a bring-up firmware" ;;
+    esac
+    return 0
+  fi
+
+  case "${seen}" in
+    silent) warn "board is silent — flashing ${project}" ;;
+    uros)   warn "board is running micro-ROS; ${project} needs the port to itself" ;;
+    text)   warn "board is running a bring-up firmware, not ${project}" ;;
+  esac
+
+  step "flashing ${project}"
+  "${UGV_REPO}/scripts/ugv.sh" flash "${project}" || die "flash failed"
+  sleep 2
+}

@@ -24,9 +24,9 @@
 # Starlink gives you is CGNAT — no inbound connections, no port forwarding, no
 # public address — and that is precisely the problem Tailscale solves.
 #
-# zenoh-bridge-ros2dds is NOT installed and cannot be: every binary Eclipse
-# publish needs glibc 2.38, and ROS 2 Humble is pinned to Ubuntu 22.04, which
-# has 2.35. Tablets use rosbridge instead — see scripts/run/satellite.sh.
+# Topics reach a phone or tablet over rosbridge — see scripts/run/tablet.sh.
+# There is no DDS bridge here and nothing that needs one: a tablet has no DDS
+# stack, so WebSocket is the whole transport.
 set -euo pipefail
 
 _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"

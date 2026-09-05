@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_msgs</name>
+  <version>0.1.0</version>
+  <description>
+    Message definitions for the UGV stack: the types that have no standard
+    equivalent. Everything that DOES have one — inertial data, satellite fixes,
+    odometry, velocity commands, diagnostics — uses the standard type instead, so
+    that rviz, Nav2, robot_localization and every tool written against ROS 2 work
+    on this vehicle without a translation node. A custom message is a decision to
+    be incompatible, and it is only made where the standard says nothing.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">UGV maintainers</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>rosidl_default_generators</buildtool_depend>
+
+  <depend>std_msgs</depend>
+
+  <exec_depend>rosidl_default_runtime</exec_depend>
+  <member_of_group>rosidl_interface_packages</member_of_group>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,9 @@
+# The Livox driver is cloned, not committed: 200 MB of vendor source that the
+# pin in livox.repos already identifies exactly.
+#
+# `vendor/*` and not `vendor/`. Git cannot re-include a file inside an EXCLUDED
+# DIRECTORY — it never descends into it to see the negation — so `vendor/`
+# followed by `!vendor/livox.repos` silently ignores the pin as well, which is
+# the one file that has to be committed.
+vendor/*
+!vendor/livox.repos

@@ -1,0 +1,37 @@
+# Runs the same checks CI runs, before the commit rather than after the push.
+#
+#   pip install pre-commit && pre-commit install
+#
+# Optional — CI is the gate, this is the convenience. Nothing here should ever
+# fail in a way that is not also caught in CI, because a check that only exists
+# locally is one that a contributor without it will trip over.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: '\.md$'          # two trailing spaces is a markdown line break
+      - id: end-of-file-fixer
+      - id: check-yaml
+        # The compose file uses YAML anchors, which this hook's parser handles,
+        # but multi-document ROS param files need the flag.
+        args: [--allow-multiple-documents]
+      - id: check-xml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=2048]      # models and bags do not belong in git
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v18.1.8
+    hooks:
+      - id: clang-format
+        types_or: [c, c++]
+        exclude: '\.pio/|/build/|/install/'
+
+  - repo: https://github.com/koalaman/shellcheck-precommit
+    rev: v0.10.0
+    hooks:
+      - id: shellcheck
+        args: [-x]                # follow `source` into lib/common.sh

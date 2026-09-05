@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ugv_can_driver</name>
+  <version>0.1.0</version>
+  <description>
+    The chassis CAN bus, on the ROS 2 graph. Decodes the BMS and motor-controller
+    telemetry the vehicle already broadcasts, and turns the motor speeds into
+    wheel odometry.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

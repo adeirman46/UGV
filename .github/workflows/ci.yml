@@ -1,0 +1,92 @@
+# The gate. Everything here runs without a board, a LiDAR or a GPU.
+#
+# The three jobs are ordered by how fast they fail. `host-tests` takes seconds
+# and catches the errors that matter most; `firmware` and `ros` take minutes.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── The fast one ───────────────────────────────────────────────────────────
+  # The wire protocol, the IMU transform and the EKF. A tenth of a second, and
+  # it covers the three pieces of logic that are wrong SILENTLY when they are
+  # wrong. If this fails, nothing else is worth running.
+  host-tests:
+    name: host tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and run
+        run: ./scripts/build/test_low_level.sh
+
+  # ── Style ──────────────────────────────────────────────────────────────────
+  lint:
+    name: lint
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang-format shellcheck
+      - run: ./scripts/build/lint.sh
+
+  # ── Firmware ───────────────────────────────────────────────────────────────
+  # All four projects, every time. A change to a shared module must not break a
+  # project nobody was looking at — which is the risk that comes with splitting
+  # the firmware into separate projects, so it is the risk CI covers.
+  firmware:
+    name: firmware (${{ matrix.project }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [sensor_hub, gnss_rtk, imu, diag_uart_probe]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: cache the PlatformIO toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('ugv/src/low_level/projects/*/platformio.ini') }}
+      - run: pip install platformio
+      - name: build
+        working-directory: ugv/src/low_level/projects/${{ matrix.project }}
+        env:
+          UGV_FW_GITHASH: ${{ github.sha }}
+        run: pio run
+
+  # ── ROS 2, on BOTH distributions ───────────────────────────────────────────
+  # Humble is what the Jetson runs; Jazzy is what the DGX Spark runs. Building
+  # both is what keeps our code distro-agnostic — the day someone writes
+  # something Jazzy-only, the Humble job fails here rather than on the vehicle.
+  ros:
+    name: ros (${{ matrix.distro }})
+    runs-on: ubuntu-latest
+    container: ros:${{ matrix.distro }}-ros-base
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy]
+    steps:
+      - uses: actions/checkout@v4
+      - name: dependencies
+        run: |
+          apt-get update
+          ./docker/deps/install_ros_deps.sh ros_base.txt
+      - name: build and test
+        shell: bash
+        run: |
+          source /opt/ros/${{ matrix.distro }}/setup.bash
+          cd ugv
+          colcon build --event-handlers console_direct+ \
+                       --cmake-args -DCMAKE_BUILD_TYPE=Release
+          colcon test --event-handlers console_direct+
+          colcon test-result --verbose
