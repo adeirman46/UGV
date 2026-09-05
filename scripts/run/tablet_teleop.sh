@@ -66,6 +66,30 @@ done
 # --devices. Naming one without the other almost always means both.
 [ -n "${CAMERA}" ] || CAMERA="$(echo "${DEVICES}" | cut -d, -f1)"
 
+# ── The mesh, before anything else ──────────────────────────────────────────
+#
+# starlink.sh does the JOINING: it authenticates this machine against a Tailscale
+# account, once, and that step needs a browser and a human. This does the
+# BRINGING UP, which needs neither — the identity lives on a named volume, so a
+# machine that has joined before rejoins by starting a container.
+#
+# Splitting it that way is the point. The thing that needs a person happens once,
+# on a desk; the thing that happens every time, in a field, happens by itself.
+# Merging them would put a login URL in front of an operator who is trying to
+# start a vehicle.
+if ! in_container && command -v docker >/dev/null 2>&1; then
+  if ! ip -4 -o addr show tailscale0 >/dev/null 2>&1; then
+    if [ "$(docker inspect -f '{{.State.Running}}' ugv-tailscale 2>/dev/null)" != "true" ]; then
+      step "bringing the mesh up"
+      ( cd "${UGV_REPO}/docker" && docker compose up -d tailscale ) >/dev/null 2>&1 || true
+      for _ in $(seq 1 15); do
+        ip -4 -o addr show tailscale0 >/dev/null 2>&1 && break
+        sleep 1
+      done
+    fi
+  fi
+fi
+
 if [ "${HOST:-0}" != "1" ]; then
   relay_to_container "${UGV_ARGV[@]}" || true
 fi
@@ -85,8 +109,10 @@ if [ -n "${IP}" ]; then
   ok "open on the tablet:  http://${IP}:${PORT}"
   step "then enter ${IP} as the vehicle address, camera ${CAMERA}"
 else
-  warn "not on the mesh — only reachable over the LAN"
-  step "join it:  ./scripts/setup/starlink.sh"
+  warn "no mesh address — reachable over the LAN only"
+  step "this machine has never been signed in. Once, with a browser:"
+  step "   ./scripts/setup/starlink.sh"
+  step "after that it comes up on its own, here, every time."
 fi
 
 # Everything this starts must die with it, including on Ctrl-C — cameras left

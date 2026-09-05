@@ -108,6 +108,5 @@ step "peers:"
 ${TS} status 2>/dev/null | sed 's/^/        /' | head -8
 echo
 step "now stream to the tablet:"
-step "   ./scripts/run/camera_segmentation.sh --devices 2      (the video)"
-step "   ./scripts/run/satellite.sh --camera 2                 (the bridge)"
+step "   ./scripts/run/tablet_teleop.sh"
 step "then in ROS Mobile: Robot IP ${IP}, Robot port 9090"

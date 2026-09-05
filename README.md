@@ -114,9 +114,16 @@ address. Tailscale is what makes the vehicle and the operator adjacent anyway,
 and it runs in a container — nothing is installed on the machine.
 
 ```bash
-./scripts/setup/starlink.sh         # once per machine: join the mesh
-./scripts/run/tablet_teleop.sh --camera 2  # the console, on the vehicle
+./scripts/setup/starlink.sh      # ONCE per machine: sign in to the mesh
+./scripts/run/tablet_teleop.sh   # every time: cameras, model, bridge, console
 ```
+
+Two scripts, two lifetimes, and the split is deliberate. `starlink.sh` is the
+one that needs a browser and a person — it authenticates this machine against a
+Tailscale account. `tablet_teleop.sh` needs neither: the identity lives on a
+named volume, so a machine that has signed in before **brings the mesh up
+itself** and then starts everything else. Merging them would put a login URL in
+front of an operator who is trying to start a vehicle.
 
 Then open the printed `http://100.x:8080` on the tablet — or install
 [`dist/ugv-console-debug.apk`](dist/ugv-console-debug.apk), which is committed

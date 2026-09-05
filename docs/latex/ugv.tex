@@ -792,9 +792,15 @@ from the internet is map tiles.
 
 Four commands, in this order, and the first two only ever once per machine.
 
-\textbf{1. Join the mesh.} Once per machine. Starlink puts every dish behind
-carrier-grade NAT and a tablet on 4G is behind another, so neither can accept a
-connection from the other until both are on the same Tailscale account.
+\textbf{1. Sign in to the mesh.} Once per machine, and only once. Starlink puts
+every dish behind carrier-grade NAT and a tablet on 4G is behind another, so
+neither can accept a connection from the other until both are on the same
+Tailscale account.
+
+This is the step that needs a browser and a person. Everything after it does
+not: the node's identity lives on a named volume, so \code{tablet\_teleop.sh}
+brings the mesh \emph{up} on its own every time it runs. Merging the two would
+put a login URL in front of an operator trying to start a vehicle.
 
 \begin{lstlisting}
 ./scripts/setup/starlink.sh            # prints a login URL; use the SAME
