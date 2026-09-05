@@ -1,0 +1,12 @@
+{
+  "appId": "id.pindad.ugv.console",
+  "appName": "UGV",
+  "webDir": "../tablet",
+  "android": {
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

@@ -316,6 +316,15 @@ function App() {
 
   return html`
     <div>
+      <div className="rotate">
+        <svg width="52" height="52" viewBox="0 0 24 24" fill="none"
+             stroke="currentColor" strokeWidth="1.5">
+          <rect x="3" y="7" width="18" height="10" rx="2"/>
+          <path d="M7 3.5a9 9 0 0 1 10 0"/>
+        </svg>
+        <div>Turn the device sideways</div>
+        <div style=${{ fontSize: 12 }}>the console needs the long edge</div>
+      </div>
       ${src
         ? html`<img className="feed" src=${src} alt="" />`
         : html`<div className="feed-none">

@@ -52,3 +52,12 @@ ugv/models/*.pt
 # extrinsics are only as good as what was measured off this.
 *.STEP
 *.step
+
+# Android build. node_modules and the Gradle output are reproducible from
+# scripts/setup/android.sh; the generated android/ project is not edited by hand.
+ugv/tools/android/node_modules/
+ugv/tools/android/android/build/
+ugv/tools/android/android/app/build/
+ugv/tools/android/android/.gradle/
+ugv/tools/android/android/local.properties
+dist/
