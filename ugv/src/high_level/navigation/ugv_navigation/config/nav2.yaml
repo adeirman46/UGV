@@ -194,7 +194,7 @@ local_costmap:
       resolution: 0.1
       footprint: "[[1.28, 0.82], [1.28, -0.82], [-1.28, -0.82], [-1.28, 0.82]]"
       footprint_padding: 0.05
-      plugins: [stvl_layer, camera_layer, inflation_layer]
+      plugins: [stvl_layer, inflation_layer]
 
       stvl_layer:
         plugin: spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer
@@ -207,10 +207,46 @@ local_costmap:
         update_footprint_enabled: true
         combination_method: 1     # MAX
         origin_z: 0.0
-        publish_voxel_map: false
+        # ON. The grid is the thing being reasoned about, and a costmap that
+        # disagrees with the LiDAR is not diagnosable from the 2-D projection
+        # alone — you need to see which voxels were marked and which decayed.
+        # It costs a MarkerArray at update_frequency and nothing else.
+        publish_voxel_map: true
         transform_tolerance: 0.2
         mapping_mode: false
-        observation_sources: livox_cloud
+
+        # BOTH sensors into ONE voxel grid.
+        #
+        # They used to be separate layers stacked by MAX: STVL held the LiDAR in
+        # 3-D and an ObstacleLayer flattened the camera beside it. That works,
+        # but the two never agree about a cell's history — STVL decays a voxel
+        # after voxel_decay seconds of not seeing it, while the ObstacleLayer
+        # clears on raytrace only. A branch the camera saw once stayed lethal
+        # after the LiDAR had driven past and cleared it.
+        #
+        # One grid, two sources, and each keeps its own height band, because
+        # they are not looking at the same thing: the LiDAR sees the world in 3-D
+        # and its ground return must be excluded; the camera's cloud IS the
+        # ground, projected, and excluding it would leave nothing.
+        observation_sources: livox_cloud camera_cloud
+        camera_cloud:
+          data_type: PointCloud2
+          topic: /camera_costmap_layer
+          marking: true
+          clearing: true
+          # 12 m: the projection's own useful range. Past that a pixel error of
+          # one row is metres of ground, and the obstacle it plants is fiction.
+          obstacle_range: 12.0
+          # From 0.0, unlike the LiDAR. ground_projection_node emits obstacle
+          # cells AT ground level by construction — filtering them out the way
+          # the LiDAR's ground is filtered would discard every point it makes.
+          min_obstacle_height: 0.0
+          max_obstacle_height: 2.0
+          expected_update_rate: 0.5
+          observation_persistence: 0.0
+          inf_is_valid: false
+          voxel_filter: true
+          clear_after_reading: true
         livox_cloud:
           data_type: PointCloud2
           topic: /livox/lidar
@@ -220,8 +256,17 @@ local_costmap:
           # 0.2 m: below this is the ground itself, and marking the ground as an
           # obstacle stops the vehicle where it is standing.
           min_obstacle_height: 0.2
-          # 1.8 m: above this is a branch the vehicle drives under. Without a
-          # ceiling, an overhanging tree closes a road that is open.
+          # 1.8 m, and it must NOT be lower. The vehicle is 1.753 m tall to the
+          # top of the mast — measured off the CAD — so anything below that is
+          # something it collides with, not something it drives under. A ceiling
+          # of 1.2 m would have quietly deleted every overhang that could take
+          # the mast off.
+          #
+          # The cost of a ceiling this high is that the LiDAR, at 1.089 m with a
+          # 59 degree vertical field of view, sees the vehicle's own mast. That
+          # is what update_footprint_enabled above is for: voxels inside the
+          # footprint are cleared every update, and the mast is inside it.
+          # Widen the footprint and this stops being true.
           max_obstacle_height: 1.8
           expected_update_rate: 0.3
           observation_persistence: 0.0
@@ -264,7 +309,7 @@ global_costmap:
       width: 200
       height: 200
       track_unknown_space: true
-      plugins: [stvl_layer, camera_layer, inflation_layer]
+      plugins: [stvl_layer, inflation_layer]
 
       stvl_layer:
         plugin: spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer
@@ -274,7 +319,23 @@ global_costmap:
         voxel_size: 0.1
         track_unknown_space: true
         combination_method: 1
-        observation_sources: livox_cloud
+        # Both sensors, as in the local costmap above and for the same reason:
+        # one grid with one decay rule, rather than two layers that disagree
+        # about how long a cell stays lethal.
+        observation_sources: livox_cloud camera_cloud
+        camera_cloud:
+          data_type: PointCloud2
+          topic: /camera_costmap_layer
+          marking: true
+          clearing: true
+          obstacle_range: 12.0
+          min_obstacle_height: 0.0
+          max_obstacle_height: 2.0
+          expected_update_rate: 0.5
+          observation_persistence: 0.0
+          inf_is_valid: false
+          voxel_filter: true
+          clear_after_reading: true
         livox_cloud:
           data_type: PointCloud2
           topic: /livox/lidar
@@ -286,21 +347,6 @@ global_costmap:
           expected_update_rate: 0.3
           voxel_filter: true
           clear_after_reading: true
-
-      camera_layer:
-        plugin: nav2_costmap_2d::ObstacleLayer
-        enabled: true
-        combination_method: 1
-        observation_sources: camera_grid
-        camera_grid:
-          topic: /camera_costmap_layer
-          data_type: PointCloud2
-          marking: true
-          clearing: true
-          obstacle_range: 12.0
-          raytrace_range: 12.0
-          min_obstacle_height: 0.0
-          max_obstacle_height: 2.0
 
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer

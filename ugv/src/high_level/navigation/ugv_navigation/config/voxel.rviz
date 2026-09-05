@@ -1,0 +1,82 @@
+# The fused occupancy grid, and nothing else.
+#
+# Fixed frame is odom: the local costmap rolls in odom, and a config whose
+# fixed frame nobody publishes shows an empty screen with a red error — which
+# reads as "nothing works" when in fact only the frame name is wrong.
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: odom
+    Background Color: 38; 40; 45
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 30
+      Color: 80; 84; 92
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Topic:
+        Value: /robot_description
+      Alpha: 0.55
+    # The point of this view. STVL publishes the marked voxels as cubes; this is
+    # the 3-D the planner's 2-D is flattened from.
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Voxel grid (STVL)
+      Enabled: true
+      Topic:
+        Value: /local_costmap/voxel_grid
+        Depth: 1
+        Reliability: Reliable
+    # What the LiDAR actually returned, to compare against the voxels above. If
+    # the cloud is there and the voxels are not, the fault is TF or heights —
+    # not the sensor.
+    - Class: rviz_default_plugins/PointCloud2
+      Name: LiDAR
+      Enabled: true
+      Topic:
+        Value: /livox/lidar
+        Depth: 1
+        Reliability: Best Effort
+      Size (m): 0.03
+      Style: Points
+      Color Transformer: AxisColor
+      Axis: Z
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Camera obstacles
+      Enabled: true
+      Topic:
+        Value: /camera_costmap_layer
+        Depth: 1
+        Reliability: Best Effort
+      Size (m): 0.06
+      Style: Boxes
+      Color: 239; 68; 68
+    # The flattened result the planner sees.
+    - Class: rviz_default_plugins/Map
+      Name: Costmap 2-D
+      Enabled: true
+      Topic:
+        Value: /local_costmap/costmap
+        Depth: 1
+        Reliability: Reliable
+      Color Scheme: costmap
+      Alpha: 0.45
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 18
+      Pitch: 0.55
+      Yaw: 2.4
+      Focal Point: {X: 0, Y: 0, Z: 0.5}

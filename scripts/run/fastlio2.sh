@@ -118,18 +118,56 @@ args=(config_file:="${CFG}" rviz:=false)
 [ -n "${VOXEL}" ] && args+=(-p "filter_size_surf:=${VOXEL}" \
                             -p "filter_size_map:=${VOXEL}") || true
 
+# ── The frames FAST-LIO2 will not name ──────────────────────────────────────
+#
+# It publishes camera_init -> body, and both names are hardcoded in
+# laserMapping.cpp: no parameter renames them. Nav2, the costmaps and every TF
+# lookup in this repo want odom -> base_link.
+#
+# Two static transforms bridge it, and no code:
+#
+#     odom -> camera_init   identity. camera_init IS the odometry origin; it is
+#                           the same frame under a different name.
+#     body -> base_link     the inverse of base_link -> livox_frame from the
+#                           URDF, because `body` is where FAST-LIO2 puts the
+#                           sensor and base_link is where the vehicle is.
+#
+# Chain: odom -> camera_init -> body -> base_link -> every sensor. base_link is
+# the URDF root precisely so this can attach; if base_footprint were still its
+# parent, base_link would have two and tf2 would answer with silence.
+#
+# `body` is the MID-360's IMU, a few millimetres from the optical centre. The
+# datasheet extrinsic in fastlio_mid360.yaml covers that offset; this uses the
+# URDF's LiDAR pose, which is the same point to within that error.
+start_tf_bridge() {
+  ros2 run tf2_ros static_transform_publisher \
+    --x 0 --y 0 --z 0 --qx 0 --qy 0 --qz 0 --qw 1 \
+    --frame-id odom --child-frame-id camera_init >/dev/null 2>&1 &
+  TF_ODOM_PID=$!
+  ros2 run tf2_ros static_transform_publisher \
+    --x -0.915 --y 0 --z -0.940 --qx 0 --qy 0 --qz 0 --qw 1 \
+    --frame-id body --child-frame-id base_link >/dev/null 2>&1 &
+  TF_BASE_PID=$!
+  step "TF: odom -> camera_init -> body -> base_link"
+}
+
+stop_tf_bridge() {
+  kill ${TF_ODOM_PID:-} ${TF_BASE_PID:-} 2>/dev/null || true
+}
+
 if [ "${RVIZ}" = "1" ]; then
   # FAST-LIO2's own config, NOT the sensor's. Its map lives in camera_init, a
   # frame that exists only while this node runs; the standalone lidar config is
   # anchored to lidar_link and would drop every cloud here.
   RV="$(ros2 pkg prefix ugv_localization 2>/dev/null)/share/ugv_localization/config/fastlio2.rviz"
   [ -f "${RV}" ] || die "missing ${RV} — run ./scripts/ugv.sh build"
+  start_tf_bridge
   ros2 launch fast_lio mapping.launch.py "${args[@]}" &
   LIO_PID=$!
   # ugv_release LAST, always. A later `trap` REPLACES an earlier one — it does
 # not add to it — so every trap in this file has to carry it, or the module
 # this script powered up keeps drawing current after the program is gone.
-trap 'kill ${LIO_PID} 2>/dev/null || true; stop_lidar; ugv_release' EXIT INT TERM
+trap 'kill ${LIO_PID} 2>/dev/null || true; stop_tf_bridge; stop_lidar; ugv_release' EXIT INT TERM
   step "waiting for the first odometry"
   for _ in $(seq 1 40); do
     sleep 1
@@ -142,5 +180,6 @@ fi
 
 # NOT exec: that replaces this shell and the exit trap with it, and the scan
 # motor would keep turning after the process is gone.
-trap 'stop_lidar; ugv_release' EXIT INT TERM
+trap 'stop_tf_bridge; stop_lidar; ugv_release' EXIT INT TERM
+start_tf_bridge
 ros2 launch fast_lio mapping.launch.py "${args[@]}"
