@@ -42,16 +42,29 @@ venv/
 .build-logs/
 .cadenv/
 
-# Model export venv and the weights it produces — both large, both rebuildable.
-ugv/models/*.onnx
+# Weights are committed. The ONNX is 1.3 MB and segmentation will not start
+# without it; a SegFormer-B0 checkpoint is about 15 MB if one is ever kept here.
+# Fetching a model before the vehicle can see is a bad first experience and one
+# more thing to need a network for.
+#
+# The backstop if something enormous is ever staged by accident is GitHub
+# itself: it refuses any file over 100 MB at push time.
+#
+# TensorRT engines stay out, and NOT because of size. An engine is compiled
+# against one GPU architecture and one TensorRT version, so the file built on
+# this laptop will refuse to load on the Jetson. Committing one hands the next
+# machine a plan that cannot work, which is worse than handing it nothing —
+# fetch_models.sh rebuilds it in place.
 ugv/models/*.engine
-ugv/models/*.pt
 
-# CAD source. 68 MB, and git is the wrong place for it — but do not delete it:
-# it is the only record of where the sensors actually sit, and the URDF's
-# extrinsics are only as good as what was measured off this.
-*.STEP
-*.step
+# The CAD source is committed too, in cad/. 68 MB, under GitHub's 100 MB hard
+# limit, and it is the only record of where the sensors physically sit — the
+# URDF's extrinsics are worth no more than what was measured off it.
+#
+# Two things to know before adding another: GitHub warns past 50 MB, and git
+# keeps every version of a binary forever. Replace this file ten times and the
+# history carries ten copies, which every clone then pays for. If it starts
+# changing often, move it to Git LFS rather than letting the history grow.
 
 # Android build. node_modules and the Gradle output are reproducible from
 # scripts/setup/android.sh; the generated android/ project is not edited by hand.

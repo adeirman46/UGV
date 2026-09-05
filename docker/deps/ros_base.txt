@@ -1,0 +1,49 @@
+# ROS 2 packages needed to BUILD and RUN the workspace as it stands.
+#
+# One list, read by all three Dockerfiles with ${ROS_DISTRO} substituted at build
+# time. Three hand-maintained apt lines is how a package ends up installed on the
+# laptop and missing on the Jetson — found at the point where the vehicle is in a
+# field and the laptop is not.
+#
+# Lines are package suffixes: "rclcpp" becomes "ros-humble-rclcpp".
+
+# ── Core ─────────────────────────────────────────────────────────────────────
+rclcpp
+rclcpp-components
+rclcpp-lifecycle
+diagnostic-updater
+diagnostic-msgs
+std-msgs
+geometry-msgs
+sensor-msgs
+nav-msgs
+vision-msgs
+tf2
+tf2-ros
+tf2-geometry-msgs
+robot-state-publisher
+xacro
+launch-xml
+launch-yaml
+
+# ── Cameras: 4 x Arducam IMX900 ──────────────────────────────────────────────
+# v4l2-camera is the driver ugv_camera configures. Not reimplemented: it already
+# handles V4L2 formats, controls and camera_info.
+v4l2-camera
+image-transport
+camera-info-manager
+
+# ── Both RMW implementations ────────────────────────────────────────────────
+#
+# Not a preference — a REQUIREMENT for the host and the container to talk.
+#
+# Different DDS implementations DO NOT INTEROPERATE. A node using CycloneDDS and
+# one using FastDDS cannot discover each other at all, even on the same machine
+# with network_mode: host. There is no error: `ros2 topic list` on one side
+# simply never shows the other side's topics.
+#
+# docker-compose passes RMW_IMPLEMENTATION through from the host, so whichever
+# one the developer has in their .bashrc is the one the container must have too.
+# Shipping both costs a few megabytes and removes the whole class of problem.
+rmw-cyclonedds-cpp
+rmw-fastrtps-cpp

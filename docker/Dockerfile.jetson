@@ -1,0 +1,147 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Target 2 of 3 — DEPLOYMENT, Jetson Xavier NX
+#  JetPack 5.1.x  ->  L4T r35.x  ->  Ubuntu 20.04, arm64, ROS 2 Humble.
+#
+#    docker compose build jetson
+#    docker compose up jetson
+#
+#  ── The problem this image solves ────────────────────────────────────────────
+#
+#  JetPack 5.1.x is Ubuntu 20.04, and ROS 2 has NO 20.04 binaries for Humble —
+#  Foxy and Galactic are the 20.04 distributions and both are end-of-life. The
+#  three ways out, and why this one:
+#
+#    Run Foxy on the Jetson       Two ROS distributions in one project. Every
+#                                 launch file, every QoS default and every Nav2
+#                                 API then has to work on both, and the vehicle
+#                                 runs the one that stopped getting fixes in 2022.
+#
+#    Build Humble from source     Two to four hours per image, on the Jetson or
+#                                 under emulation, repeated after every base
+#                                 change. It works; it is just expensive enough
+#                                 that people stop rebuilding, and an image
+#                                 nobody rebuilds is an image nobody patches.
+#
+#    dustynv/ros (this)           NVIDIA's Jetson containers project already
+#                                 builds Humble from source against L4T r35 and
+#                                 publishes the result. It is the same work, done
+#                                 once, by the people who maintain the base.
+#
+#  So: Humble everywhere. One distribution, one set of launch files, one set of
+#  APIs across the laptop and the vehicle.
+#
+#  ── Pinning ──────────────────────────────────────────────────────────────────
+#
+#  The L4T tag MUST match the JetPack on the device — a container built against a
+#  different r35.x than the host's driver gets a CUDA context that fails at
+#  runtime, not at build time. Check the device with:
+#
+#      cat /etc/nv_tegra_release        # -> R35 (release), REVISION: 4.1
+#      dpkg -l | grep nvidia-l4t-core
+#
+#  and set L4T_TAG to match. r35.4.1 is JetPack 5.1.2 and is the default here
+#  because it is the most widely published r35 tag; JetPack 5.1.7 users should
+#  set the closest available tag their driver supports.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+ARG L4T_TAG=r35.4.1
+FROM dustynv/ros:humble-ros-base-l4t-${L4T_TAG}
+
+ARG PROFILE=base
+ARG UGV_USER=ugv
+ARG WITH_MICROROS=1
+ARG WITH_LIVOX=1
+ARG WITH_TORCH=0
+
+ENV ROS_DISTRO=humble \
+    UGV_USER=${UGV_USER} \
+    UGV_WS=/workspace/ugv \
+    DEBIAN_FRONTEND=noninteractive \
+    COLCON_DEFAULTS_FILE=/etc/colcon_defaults.yaml \
+    # The Jetson's CUDA libraries are mounted from the host by the NVIDIA
+    # container runtime rather than installed here. This is where they land.
+    LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu/tegra:${LD_LIBRARY_PATH}
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake git ninja-build ccache \
+        python3-colcon-common-extensions python3-rosdep python3-vcstool \
+        gosu sudo udev usbutils setserial \
+        vim less \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── ROS packages ─────────────────────────────────────────────────────────────
+# PROFILE defaults to `base` here, not `full`. A vehicle runs headless: rviz2 and
+# its Qt stack are over a gigabyte that would be carried through every image
+# pull, every deploy and every SD card write, and never once rendered. Visualise
+# from the laptop over the network instead — that is what host networking below
+# is for.
+#
+# The dustynv base has Humble built from source under /opt/ros, so apt has no
+# ros-humble-* packages to offer. Anything from ros_full.txt has to be built
+# from source into the workspace; that is a deliberate cost of this base and the
+# reason `full` is not the default here.
+COPY deps/ /tmp/deps/
+RUN if [ "${PROFILE}" = "full" ]; then \
+        echo "WARNING: PROFILE=full has no effect on this base — see the note above." ; \
+    fi
+
+# ── CUDA and TensorRT ────────────────────────────────────────────────────────
+# NOT installed. On a Jetson they are MOUNTED FROM THE HOST by the NVIDIA
+# container runtime — that is what `runtime: nvidia` in docker-compose.yml does.
+# Installing them here would shadow the host's with a mismatched pair, and the
+# symptom is a CUDA context that fails at runtime rather than at build time.
+#
+#   Verify inside the container:  ls /usr/lib/aarch64-linux-gnu/tegra
+#                                 python3 -c "import tensorrt; print(tensorrt.__version__)"
+#
+# ugv_perception finds TensorRT with find_library at build time, so build the
+# workspace INSIDE a running container, not during the image build.
+
+# ── micro-ROS agent ──────────────────────────────────────────────────────────
+RUN if [ "${WITH_MICROROS}" = "1" ]; then \
+        /tmp/deps/install_microros_agent.sh ; \
+    fi
+
+# ── 6b. Livox-SDK2 ───────────────────────────────────────────────────────────
+# The C++ SDK the MID-360 driver links against. In the image rather than the
+# workspace: it is plain CMake with no ROS in it, and vendoring it into src/
+# would make colcon rebuild it on every clean build for nothing.
+#
+# The ROS 2 wrapper (livox_ros_driver2) IS vendored into the workspace, because
+# it has to be built against the ROS distribution in this image.
+COPY deps/install_livox_sdk.sh /tmp/deps/
+RUN if [ "${WITH_LIVOX}" = "1" ]; then \
+        /tmp/deps/install_livox_sdk.sh ; \
+    fi
+
+# ── PyTorch ──────────────────────────────────────────────────────────────────
+# Off by default. Jetson wheels come from NVIDIA's own index and must match the
+# JetPack exactly — a pytorch.org aarch64 wheel installs and then cannot see the
+# GPU. Inference on this machine goes through TensorRT on the DLA regardless, so
+# torch is a training-machine tool that does not belong on the vehicle.
+RUN if [ "${WITH_TORCH}" = "1" ]; then \
+        /tmp/deps/install_torch.sh jetson ; \
+    fi \
+    && rm -rf /tmp/deps
+
+RUN printf '%s\n' \
+    'build:' \
+    '  symlink-install: true' \
+    '  event-handlers: ["console_direct+"]' \
+    '  cmake-args: ["-DCMAKE_BUILD_TYPE=Release"]' \
+    > /etc/colcon_defaults.yaml
+
+RUN mkdir -p /workspace \
+    && useradd -m -s /bin/bash -u 1000 ${UGV_USER} 2>/dev/null || true \
+    && usermod -aG dialout,plugdev,video ${UGV_USER} \
+    && echo "${UGV_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${UGV_USER} \
+    && mkdir -p ${UGV_WS} && chown -R ${UGV_USER}:${UGV_USER} /home/${UGV_USER} /workspace
+
+# See Dockerfile.dev — discovery without multicast.
+COPY dds/ /opt/ugv/dds/
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["bash"]

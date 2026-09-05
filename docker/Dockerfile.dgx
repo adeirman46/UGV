@@ -1,0 +1,151 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Target 3 of 3 — DEPLOYMENT, DGX Spark
+#  DGX OS 7  ->  Ubuntu 24.04, arm64 (GB10 Grace Blackwell), ROS 2 Jazzy.
+#
+#    docker compose build dgx
+#    docker compose up dgx
+#
+#  ── Why Jazzy here and Humble on the Jetson ──────────────────────────────────
+#
+#  Ubuntu 24.04's ROS 2 distribution is Jazzy; Humble's is 22.04. Running Humble
+#  here would mean building it from source against a 24.04 base — the same cost
+#  the Jetson pays, but with nothing bought, because unlike the Jetson there is a
+#  native distribution available.
+#
+#  Two distributions in one project is a real cost and it is worth being explicit
+#  about what it buys and what it demands:
+#
+#    It is affordable BECAUSE the Jetson and the Spark are ALTERNATIVE brains for
+#    the same vehicle, never two halves of one. Nothing has to interoperate over
+#    DDS between them, so the cross-distro wire-compatibility question — which is
+#    where this normally becomes painful — never arises.
+#
+#    It demands that our own code stay distro-agnostic. In practice that means
+#    plain rclcpp, no API that changed between Humble and Jazzy, and CI that
+#    builds BOTH. .github/workflows/ci.yml does exactly that, so the day someone
+#    writes something Jazzy-only, the Jetson build fails on the pull request
+#    rather than on the vehicle.
+#
+#  ── CUDA ─────────────────────────────────────────────────────────────────────
+#
+#  GB10 is Blackwell, compute capability 12.x, and needs CUDA 13. Nothing built
+#  for the Jetson's Volta (sm_72) runs here and nothing built here runs there —
+#  which is the second reason these are separate images rather than one image
+#  with a flag.
+# ═══════════════════════════════════════════════════════════════════════════════
+
+ARG CUDA_TAG=13.0.1-devel-ubuntu24.04
+FROM nvcr.io/nvidia/cuda:${CUDA_TAG}
+
+ARG ROS_DISTRO=jazzy
+ARG PROFILE=full
+ARG UGV_USER=ugv
+ARG WITH_TENSORRT=1
+ARG WITH_TORCH=1
+ARG TORCH_VARIANT=cu130
+ARG WITH_MICROROS=1
+ARG WITH_LIVOX=1
+
+ENV ROS_DISTRO=${ROS_DISTRO} \
+    UGV_USER=${UGV_USER} \
+    UGV_WS=/workspace/ugv \
+    DEBIAN_FRONTEND=noninteractive \
+    COLCON_DEFAULTS_FILE=/etc/colcon_defaults.yaml \
+    LANG=C.UTF-8
+
+# ── ROS 2 apt repository ─────────────────────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl gnupg lsb-release software-properties-common \
+    && add-apt-repository -y universe \
+    && curl -fsSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+         -o /usr/share/keyrings/ros-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] \
+http://packages.ros.org/ros2/ubuntu $(. /etc/os-release && echo $UBUNTU_CODENAME) main" \
+         > /etc/apt/sources.list.d/ros2.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ros-${ROS_DISTRO}-ros-base \
+        build-essential cmake git ninja-build ccache \
+        python3-colcon-common-extensions python3-rosdep python3-vcstool \
+        gosu sudo udev usbutils setserial \
+        vim less \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY deps/ /tmp/deps/
+RUN if [ "${PROFILE}" = "full" ]; then \
+        /tmp/deps/install_ros_deps.sh ros_base.txt ros_full.txt ; \
+    else \
+        /tmp/deps/install_ros_deps.sh ros_base.txt ; \
+    fi
+
+# ── TensorRT ─────────────────────────────────────────────────────────────────
+# From the CUDA image's own repository, so the version matches the CUDA it was
+# built against. This is what ugv_perception's inference backend compiles
+# against, and on Blackwell it must be the CUDA 13 build.
+RUN if [ "${WITH_TENSORRT}" = "1" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends \
+            libnvinfer-dev libnvinfer-plugin-dev libnvonnxparsers-dev \
+        && rm -rf /var/lib/apt/lists/* ; \
+    fi
+
+# ── PlatformIO ───────────────────────────────────────────────────────────────
+# Present here too, so the firmware can be reflashed from the vehicle's own
+# computer without carrying a laptop to it.
+ENV PLATFORMIO_CORE_DIR=/opt/platformio
+RUN python3 -m venv /opt/pio-venv \
+    && /opt/pio-venv/bin/pip install --no-cache-dir platformio \
+    && ln -s /opt/pio-venv/bin/pio /usr/local/bin/pio \
+    && ln -s /opt/pio-venv/bin/platformio /usr/local/bin/platformio \
+    && mkdir -p ${PLATFORMIO_CORE_DIR} && chmod 0777 ${PLATFORMIO_CORE_DIR}
+
+# ── micro-ROS agent ──────────────────────────────────────────────────────────
+RUN if [ "${WITH_MICROROS}" = "1" ]; then \
+        /tmp/deps/install_microros_agent.sh ; \
+    fi
+
+# ── 6b. Livox-SDK2 ───────────────────────────────────────────────────────────
+# The C++ SDK the MID-360 driver links against. In the image rather than the
+# workspace: it is plain CMake with no ROS in it, and vendoring it into src/
+# would make colcon rebuild it on every clean build for nothing.
+#
+# The ROS 2 wrapper (livox_ros_driver2) IS vendored into the workspace, because
+# it has to be built against the ROS distribution in this image.
+COPY deps/install_livox_sdk.sh /tmp/deps/
+RUN if [ "${WITH_LIVOX}" = "1" ]; then \
+        /tmp/deps/install_livox_sdk.sh ; \
+    fi
+
+# ── PyTorch ──────────────────────────────────────────────────────────────────
+# TORCH_VARIANT must match CUDA_TAG. A cu126 wheel on a CUDA 13 image imports
+# fine and fails at the first kernel launch — which on Blackwell looks like a
+# hardware problem and is not.
+RUN if [ "${WITH_TORCH}" = "1" ]; then \
+        /tmp/deps/install_torch.sh ${TORCH_VARIANT} ; \
+    fi \
+    && rm -rf /tmp/deps
+
+RUN printf '%s\n' \
+    'build:' \
+    '  symlink-install: true' \
+    '  event-handlers: ["console_direct+"]' \
+    '  cmake-args: ["-DCMAKE_BUILD_TYPE=Release"]' \
+    > /etc/colcon_defaults.yaml
+
+# 24.04 ships an `ubuntu` user at uid 1000, which collides with the uid the
+# entrypoint wants to remap to. Removed rather than worked around, because a
+# collision here surfaces as unreadable permission errors in a bind mount.
+RUN mkdir -p /workspace \
+    && userdel -r ubuntu 2>/dev/null || true \
+    && useradd -m -s /bin/bash -u 1000 ${UGV_USER} \
+    && usermod -aG dialout,plugdev,video ${UGV_USER} \
+    && echo "${UGV_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${UGV_USER} \
+    && mkdir -p ${UGV_WS} && chown -R ${UGV_USER}:${UGV_USER} /home/${UGV_USER} /workspace
+
+# See Dockerfile.dev — discovery without multicast.
+COPY dds/ /opt/ugv/dds/
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["bash"]

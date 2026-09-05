@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CycloneDDS discovery WITHOUT multicast. The same problem and the same fix as
+  fastdds_localhost.xml — see that file for why.
+
+  Cyclone says so out loud, which FastDDS does not:
+
+      selected interface "lo" is not multicast-capable: disabling multicast
+
+  That line is easy to read as a warning. It is the whole failure.
+-->
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="127.0.0.1" multicast="false"/>
+      </Interfaces>
+      <AllowMulticast>false</AllowMulticast>
+    </General>
+    <Discovery>
+      <!-- Peers, instead of a multicast group. -->
+      <Peers>
+        <Peer address="localhost"/>
+      </Peers>
+      <ParticipantIndex>auto</ParticipantIndex>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

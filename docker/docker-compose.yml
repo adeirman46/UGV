@@ -281,6 +281,37 @@ services:
         --socket=/var/run/tailscale/tailscaled.sock
     restart: unless-stopped
 
+  # ── 5. Android: building the operator console into an APK ──────────────────
+  #
+  # A JDK, Node and the Android SDK — nothing CUDA, nothing ROS. It shares no
+  # layers with the vehicle images by design: the SDK would be dead weight on a
+  # Jetson, and a Gradle build has no use for TensorRT.
+  #
+  # No host networking and no devices: this compiles, it does not talk to the
+  # vehicle. adb over USB is the one exception, and that is opt-in through
+  # /dev/bus/usb below.
+  android:
+    build:
+      context: .
+      dockerfile: Dockerfile.android
+    image: ugv:android
+    container_name: ugv-android
+    init: true
+    environment:
+      HOST_UID: "${HOST_UID:-1000}"
+      HOST_GID: "${HOST_GID:-1000}"
+    volumes:
+      - ..:/workspace/ugv
+      # Gradle's cache. Named, because losing it turns a 40-second rebuild into
+      # a five-minute one every single time.
+      - ugv-gradle:/opt/gradle
+      # npm's cache, for the same reason.
+      - ugv-npm:/home/ugv/.npm
+      # adb needs this to push an APK to a tablet over USB. Harmless when no
+      # device is attached.
+      - /dev/bus/usb:/dev/bus/usb
+    working_dir: /workspace/ugv
+
 volumes:
   ugv-build:
   ugv-install:
@@ -288,3 +319,5 @@ volumes:
   ugv-ccache:
   ugv-pio:
   ugv-tailscale:
+  ugv-gradle:
+  ugv-npm:

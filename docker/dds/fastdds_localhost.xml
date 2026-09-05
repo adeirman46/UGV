@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FastDDS discovery WITHOUT multicast.
+
+  ROS 2 finds nodes by sending discovery announcements to a multicast group. On
+  a machine whose loopback carries no MULTICAST flag — which is the default on
+  several distributions, and on this one —
+
+      $ ip link show lo
+      1: lo: <LOOPBACK,UP,LOWER_UP>          <- no MULTICAST
+
+  those announcements go nowhere. Two processes on the SAME MACHINE never find
+  each other, `ros2 topic list` shows only the built-ins, and NOTHING reports an
+  error: from each side it simply looks as though the other was never started.
+
+  `sudo ip link set lo multicast on` fixes it and is undone by the next reboot.
+  This does not need root and travels with the repository.
+
+  What it does: replaces multicast discovery with an explicit UNICAST peer at
+  127.0.0.1. Every participant announces itself directly to loopback, which
+  needs no multicast at all.
+
+  It is localhost-only by construction. For a vehicle where the Jetson and a
+  laptop must see each other over a network, add the other machine's address as
+  a second <locator>, or turn multicast on and stop using this file.
+-->
+<dds xmlns="http://www.eprosima.com">
+  <profiles>
+    <participant profile_name="localhost_unicast" is_default_profile="true">
+      <rtps>
+        <builtin>
+          <metatrafficUnicastLocatorList>
+            <locator>
+              <udpv4>
+                <address>127.0.0.1</address>
+              </udpv4>
+            </locator>
+          </metatrafficUnicastLocatorList>
+
+          <!-- Announce to loopback rather than to a multicast group. -->
+          <initialPeersList>
+            <locator>
+              <udpv4>
+                <address>127.0.0.1</address>
+              </udpv4>
+            </locator>
+          </initialPeersList>
+        </builtin>
+      </rtps>
+    </participant>
+  </profiles>
+</dds>

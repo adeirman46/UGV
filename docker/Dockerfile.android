@@ -1,0 +1,89 @@
+# The Android build toolchain, so producing an APK needs nothing on the machine.
+#
+# Separate from ugv:dev on purpose. The dev image is CUDA, ROS 2 and TensorRT —
+# several gigabytes that a Gradle build has no use for — and this one is a JDK,
+# Node and the Android SDK, which ROS has no use for either. Keeping them apart
+# means the vehicle image does not carry an SDK it will never compile with, and
+# rebuilding one does not invalidate the other's layers.
+#
+#   docker compose build android
+#   ./scripts/setup/android.sh          (runs itself in here)
+#
+# ── Why this JDK ────────────────────────────────────────────────────────────
+#
+# Android Gradle Plugin 8.x runs on 17 or 21 and refuses anything newer, which
+# is a real trap on a desktop where `java` is whatever was installed last. Here
+# it is 21 and it cannot drift.
+FROM eclipse-temurin:21-jdk-jammy
+
+ARG UGV_USER=ugv
+ARG ANDROID_API=34
+ARG BUILD_TOOLS=34.0.0
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    UGV_USER=${UGV_USER} \
+    ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    GRADLE_USER_HOME=/opt/gradle
+
+# ── 1. Base tools ───────────────────────────────────────────────────────────
+# gosu for the uid remap the entrypoint does; adb so --install can reach a
+# tablet over USB; git because Gradle plugins occasionally shell out to it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl git unzip zip \
+        gosu sudo \
+        adb \
+        python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── 2. Node ─────────────────────────────────────────────────────────────────
+# Capacitor's CLI is a node program. Jammy's own nodejs is 12, which its
+# packages will not run on, so this comes from NodeSource.
+RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/* \
+    && node --version && npm --version
+
+# ── 3. Android SDK ──────────────────────────────────────────────────────────
+# Command-line tools only. Android Studio is an editor around this SDK and the
+# same Gradle wrapper; none of it is needed to produce an APK.
+#
+# The nested cmdline-tools/latest path is not decoration — sdkmanager resolves
+# its own root from where it sits, and refuses to run from anywhere else.
+RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
+    && curl -fsSL -o /tmp/tools.zip \
+       https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+    && unzip -q /tmp/tools.zip -d ${ANDROID_HOME}/cmdline-tools \
+    && mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest \
+    && rm /tmp/tools.zip
+
+ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
+# Licences must be accepted before anything will install, and there is no
+# interactive terminal in a build. `yes` is the documented way through it.
+RUN yes 2>/dev/null | sdkmanager --licenses >/dev/null 2>&1 || true \
+    && sdkmanager --install \
+         "platform-tools" \
+         "platforms;android-${ANDROID_API}" \
+         "build-tools;${BUILD_TOOLS}" >/dev/null \
+    && chmod -R a+rX ${ANDROID_HOME}
+
+# ── 4. User ─────────────────────────────────────────────────────────────────
+# Placeholder uid, remapped at run time by the entrypoint, so the APK that lands
+# in dist/ belongs to whoever ran the build rather than to root.
+#
+# GRADLE_USER_HOME is world-writable rather than owned: the uid is not known
+# until the container starts, and a Gradle cache that has to be re-downloaded on
+# every run turns a 40-second rebuild into a five-minute one.
+RUN useradd -m -s /bin/bash -u 1000 ${UGV_USER} \
+    && echo "${UGV_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${UGV_USER} \
+    && mkdir -p /workspace ${GRADLE_USER_HOME} \
+    && chown -R ${UGV_USER}:${UGV_USER} /home/${UGV_USER} /workspace ${GRADLE_USER_HOME} \
+    && chmod 777 ${GRADLE_USER_HOME}
+
+COPY entrypoint_android.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["bash"]

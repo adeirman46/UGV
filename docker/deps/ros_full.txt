@@ -1,0 +1,76 @@
+# Everything the autonomy stack needs on top of ros_base.txt.
+#
+# Separate so the Jetson image can be built lean. rviz2 and its Qt dependencies
+# alone are over a gigabyte, and on a vehicle whose entire job is to run headless
+# that gigabyte is carried through every image pull, every deploy and every SD
+# card write for no return.
+#
+#   PROFILE=base   the link and the drivers. What a vehicle needs to move.
+#   PROFILE=full   plus navigation, visualisation and teleop. What a desk needs.
+
+# ── Navigation and localization ──────────────────────────────────────────────
+navigation2
+nav2-bringup
+nav2-common
+robot-localization
+pointcloud-to-laserscan
+# LiDAR odometry consumes this; several SLAM packages depend on it directly.
+pcl-ros
+pcl-conversions
+
+# ── Vision ───────────────────────────────────────────────────────────────────
+cv-bridge
+vision-opencv
+image-transport-plugins
+image-proc
+# The calibration tool. The placeholder intrinsics shipped in ugv_camera are
+# wrong for your lens, and anything that projects a detection into the world is
+# wrong by metres at range until this has been run.
+camera-calibration
+
+# ── Visualisation and teleop ─────────────────────────────────────────────────
+rviz2
+rqt
+rqt-common-plugins
+joy
+teleop-twist-joy
+teleop-twist-keyboard
+
+# ── Recording ────────────────────────────────────────────────────────────────
+rosbag2
+rosbag2-storage-mcap
+
+# ── Radio link ───────────────────────────────────────────────────────────────
+# The 2.4 GHz RF link in the architecture drawing is marked "ROS 2 / MAVLink".
+# mavros is here so that half of the decision is available without an image
+# rebuild; nothing in this repository uses it yet. See docs/interfaces.md.
+mavros
+mavros-msgs
+
+# ── The autonomy stack ───────────────────────────────────────────────────────
+#
+# Node 3. NOT optional: nav2.yaml lists it in the costmap plugins, so without it
+# Nav2 fails to load the layer, the lifecycle manager never reaches `active`,
+# and the costmaps stay empty — which reads as "the LiDAR is not working".
+spatio-temporal-voxel-layer
+
+# Nodes 7 and 8. nav2-bringup does NOT pull these in; they are separate packages
+# and their absence only shows up when the planner or controller server refuses
+# to configure.
+nav2-smac-planner
+nav2-mppi-controller
+nav2-velocity-smoother
+nav2-waypoint-follower
+nav2-behaviors
+nav2-lifecycle-manager
+nav2-costmap-2d
+nav2-controller
+nav2-planner
+nav2-bt-navigator
+
+# Node 4's output type, and what rviz needs to draw detections.
+vision-msgs
+vision-msgs-rviz-plugins
+
+# tf2_tools/view_frames — the first thing to run when Nav2 will not activate.
+tf2-tools

@@ -1,0 +1,11 @@
+# The build context is ugv/docker/ and the repository is bind-mounted at run
+# time, so almost nothing needs to enter the image. Keeping the context tiny is
+# what makes `docker compose build` start instantly instead of spending a minute
+# uploading build artifacts it will never use.
+**/.git
+**/build
+**/install
+**/log
+**/.pio
+**/__pycache__
+**/*.pyc
