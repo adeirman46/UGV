@@ -34,6 +34,18 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 
 UGV_ARGV=("$@")
 
+# The mesh address, read off the interface rather than asked of the CLI.
+#
+# `tailscale ip` talks to tailscaled over a unix socket, and that socket lives
+# in the ugv-tailscale container's filesystem — which this container does not
+# share. It shares the NETWORK namespace, though, so tailscale0 itself is right
+# here. Reading the interface works from the host and from every container, and
+# it does not hang for half a minute waiting on a socket that will never answer.
+mesh_ip() {
+  ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1
+}
+
+
 CAMERA=2; MODE=serve
 while [ $# -gt 0 ]; do
   case "${1}" in
@@ -60,16 +72,10 @@ if [ "${MODE}" = "topics" ]; then
 fi
 
 if [ "${MODE}" = "status" ]; then
-  if ! in_container; then
-    exec "${UGV_REPO}/scripts/ugv.sh" run/satellite.sh --status
-  fi
   heading "the mesh"
-  command -v tailscale >/dev/null 2>&1 || die "tailscale is not in this image"
-  TS_SUDO=""; [ "$(id -u)" = "0" ] || TS_SUDO="sudo"
-  ${TS_SUDO} tailscale status 2>&1 | sed 's/^/     /' | head -12
-  echo
-  step "this machine:"
-  ${TS_SUDO} tailscale ip -4 2>/dev/null | sed 's/^/        /'
+  IP="$(mesh_ip)"
+  [ -n "${IP}" ] || die "not on the mesh — run ./scripts/setup/starlink.sh"
+  ok "this machine is ${IP}"
   echo
   step "on the tablet — ROS Mobile:"
   step "   Robot IP   = the address above"
@@ -89,8 +95,7 @@ ros2 pkg prefix rosbridge_server >/dev/null 2>&1 \
 TOPIC="/ugv/cam/index_${CAMERA}/image_raw/compressed"
 
 heading "rosbridge on 9090"
-TS_SUDO=""; [ "$(id -u)" = "0" ] || TS_SUDO="sudo"
-IP="$(${TS_SUDO} tailscale ip -4 2>/dev/null | head -1)"
+IP="$(mesh_ip)"
 if [ -n "${IP}" ]; then
   ok "reachable at ws://${IP}:9090"
 else
