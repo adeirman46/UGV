@@ -257,7 +257,11 @@ services:
   # It runs as root: creating a tun device and writing routes is not something
   # uid 1000 may do. Nothing else about the image changes.
   tailscale:
-    image: ugv:dev
+    # Follows whichever variant is deployed. On the laptop that is ugv:dev; on
+    # the vehicle it is ugv:jetson, and on the DGX ugv:dgx. Hardcoding dev here
+    # would mean the mesh worked everywhere except the machine that actually
+    # drives, which is the one that has to be reachable.
+    image: ugv:${UGV_SERVICE:-dev}
     container_name: ugv-tailscale
     init: true
     network_mode: host

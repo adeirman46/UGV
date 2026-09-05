@@ -66,8 +66,9 @@ fi
 
 if ! ts_running; then
   step "starting tailscaled"
-  docker image inspect ugv:dev >/dev/null 2>&1 \
-    || die "ugv:dev is not built. Run: ./scripts/ugv.sh image"
+  IMG="ugv:${UGV_SERVICE:-dev}"
+  docker image inspect "${IMG}" >/dev/null 2>&1 \
+    || die "${IMG} is not built. Run: ./scripts/ugv.sh image"
   docker compose up -d tailscale >/dev/null 2>&1 \
     || die "could not start the tailscale service"
   for _ in $(seq 1 20); do
