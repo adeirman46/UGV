@@ -788,6 +788,120 @@ step}. React arrives through \code{htm}, so there is no bundler, no
 on the device. Every library is vendored beside it, so the only thing fetched
 from the internet is map tiles.
 
+\subsection{Driving it, start to finish}
+
+Four commands, in this order, and the first two only ever once per machine.
+
+\textbf{1. Join the mesh.} Once per machine. Starlink puts every dish behind
+carrier-grade NAT and a tablet on 4G is behind another, so neither can accept a
+connection from the other until both are on the same Tailscale account.
+
+\begin{lstlisting}
+./scripts/setup/starlink.sh            # prints a login URL; use the SAME
+                                       # account on vehicle and tablet
+./scripts/setup/starlink.sh --status   # this machine's 100.x address
+\end{lstlisting}
+
+\textbf{2. Install the console on the device.} Once. Either open the printed
+\code{http://100.x:8080} in the tablet's browser and add it to the home screen,
+or install the APK, which carries the whole interface inside it:
+
+\begin{lstlisting}
+./scripts/setup/android.sh             # builds in Docker -> dist/
+./scripts/setup/android.sh --install   # ...and pushes it over USB
+\end{lstlisting}
+
+\textbf{3. On the vehicle, every time.} Two terminals. The first is the video
+and the segmentation; the second is the bridge the console talks to.
+
+\begin{lstlisting}
+./scripts/run/camera_segmentation.sh --devices 0,2 --no-gui
+./scripts/run/tablet.sh
+\end{lstlisting}
+
+\noindent
+\code{-{}-no-gui} because nobody is looking at a window on the vehicle, and
+\code{-{}-devices 0,2} lists every camera the operator may want to switch
+between. \code{-{}-camera} on \code{tablet.sh} only picks which topic it checks
+for you at startup; it does not decide what the console shows.
+
+\textbf{4. On the device.} Enter the vehicle's \code{100.x} address and connect.
+It is remembered, so this is the only time it has to be typed.
+
+\begin{warnbox}
+\footnotesize
+\textbf{If the link says \code{connecting} and never says \code{up}}, the tablet
+is not on the mesh --- and on Android that is usually not something you did.
+Open the Tailscale app and check the toggle, then set its battery policy to
+\emph{Unrestricted}: Android suspends VPN services in the background, and the
+node goes offline while the screen is off. \code{starlink.sh -{}-status} on the
+vehicle shows whether the tablet is seen at all.
+\end{warnbox}
+
+\subsection{The six views}
+
+\begin{center}
+\includegraphics[width=0.95\textwidth]{../img/tablet_picker.png}
+\end{center}
+
+\noindent
+The bar along the bottom is the whole control: three views on the left, the
+camera index on the right, and \textbf{exactly one combination live at a time}.
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{View} & \textbf{Topic} & \textbf{Measured} \\
+\midrule
+\code{raw}   & \code{/ugv/cam/index\_<n>/image\_raw/compressed} & 7.5\,fps, 0.51\,Mbit/s \\
+\code{seg}   & \code{/ugv/segmentation/overlay/compressed}      & 7.0\,fps, 0.34\,Mbit/s \\
+\code{drive} & \code{/ugv/segmentation/drivable/compressed}     & 6.9\,fps, 0.32\,Mbit/s \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\includegraphics[width=0.47\textwidth]{../img/view_segmentation.jpg}
+\hfill
+\includegraphics[width=0.47\textwidth]{../img/view_drivable.jpg}
+\end{center}
+\begin{center}
+\footnotesize \code{seg} --- 150 ADE20K classes \hspace{2.2cm}
+\code{drive} --- green go, red stop
+\end{center}
+
+\noindent
+Choosing a camera while \code{seg} or \code{drive} is up does not start a second
+model. There is one engine, and the console repoints it by setting
+\code{input\_topic} on \code{segmentation\_node}. A second engine would cost a
+second 6.5\,ms of GPU per frame and a second JPEG encode, spent on a view nobody
+is looking at while they look at the first.
+
+The JPEGs are encoded \emph{only} while something is subscribed. Producing them
+for a topic nobody is watching would be the most expensive thing that node does.
+
+\begin{warnbox}
+\footnotesize
+\textbf{Why not just send \code{/ugv/segmentation/classes}?} It is
+$640\times360$ of mono8 --- 230\,kB a frame, 27\,Mbit/s at 15\,Hz, against an
+uplink of 1.5--2.5. That topic is for a machine on the vehicle. What crosses the
+link is a JPEG of the same information, at a fiftieth of the size.
+\end{warnbox}
+
+\subsection{Position, with or without the filter}
+
+The panel shows latitude, longitude and an accuracy, and says where they came
+from: \code{ekf} while \code{ekf\_gps\_imu.sh} is running, \code{gnss} when it is
+not. Filtered wins whenever it is still arriving.
+
+Both, because subscribing only to \code{/gps/filtered} meant an operator driving
+without the EKF saw no coordinates at all --- which reads as a broken receiver
+rather than as a filter nobody started.
+
+With no GNSS connected the panel says \code{no gps} and the map stays up,
+centred on the last known position. A map with no fix is still worth having; a
+blank rectangle is not.
+
 \subsection{Which link carries what}
 
 \begin{center}

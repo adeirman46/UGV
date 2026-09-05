@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.22 (TeX Live 2022/dev/Debian) (preloaded format=pdflatex 2026.9.2)  5 SEP 2026 03:49
+This is pdfTeX, Version 3.141592653-2.6-1.40.22 (TeX Live 2022/dev/Debian) (preloaded format=pdflatex 2026.9.2)  5 SEP 2026 07:02
 entering extended mode
  restricted \write18 enabled.
  file:line:error style messages enabled.
@@ -905,12 +905,12 @@ top-ics, so all of them need the agent (\T1/cmtt/m/n/8 ./scripts/run/uros.sh\T1
 /cmr/m/n/10 )
  []
 
-<../img/imu_gui.png, id=267, 1124.2pt x 702.625pt>
+<../img/imu_gui.png, id=279, 1124.2pt x 702.625pt>
 File: ../img/imu_gui.png Graphic file (type png)
 <use ../img/imu_gui.png>
 Package pdftex.def Info: ../img/imu_gui.png  used on input line 450.
 (pdftex.def)             Requested size: 470.32239pt x 293.95331pt.
-<../img/gps_gui.png, id=268, 1043.9pt x 762.85pt>
+<../img/gps_gui.png, id=280, 1043.9pt x 762.85pt>
 File: ../img/gps_gui.png Graphic file (type png)
 <use ../img/gps_gui.png>
 Package pdftex.def Info: ../img/gps_gui.png  used on input line 469.
@@ -920,24 +920,24 @@ Package pdftex.def Info: ../img/gps_gui.png  used on input line 469.
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
 (hyperref)                removing `subscript' on input line 508.
 
-<../img/camera_gui.png, id=280, 1856.9375pt x 1019.81pt>
+<../img/camera_gui.png, id=292, 1856.9375pt x 1019.81pt>
 File: ../img/camera_gui.png Graphic file (type png)
 <use ../img/camera_gui.png>
 Package pdftex.def Info: ../img/camera_gui.png  used on input line 511.
 (pdftex.def)             Requested size: 470.32239pt x 258.29749pt.
-<../img/segmentation_gui.png, id=281, 1084.05pt x 722.7pt>
+<../img/segmentation_gui.png, id=293, 1084.05pt x 722.7pt>
 File: ../img/segmentation_gui.png Graphic file (type png)
 <use ../img/segmentation_gui.png>
 Package pdftex.def Info: ../img/segmentation_gui.png  used on input line 520.
 (pdftex.def)             Requested size: 470.32239pt x 313.54489pt.
 [7 <../img/camera_gui.png> <../img/segmentation_gui.png>]
-<../img/lidar_rviz.png, id=291, 1405.25pt x 903.375pt>
+<../img/lidar_rviz.png, id=303, 1405.25pt x 903.375pt>
 File: ../img/lidar_rviz.png Graphic file (type png)
 <use ../img/lidar_rviz.png>
 Package pdftex.def Info: ../img/lidar_rviz.png  used on input line 589.
 (pdftex.def)             Requested size: 470.32239pt x 302.34648pt.
  [8 <../img/lidar_rviz.png>]
-<../img/fastlio2_rviz.png, id=317, 1405.25pt x 903.375pt>
+<../img/fastlio2_rviz.png, id=329, 1405.25pt x 903.375pt>
 File: ../img/fastlio2_rviz.png Graphic file (type png)
 <use ../img/fastlio2_rviz.png>
 Package pdftex.def Info: ../img/fastlio2_rviz.png  used on input line 616.
@@ -951,40 +951,57 @@ Package hyperref Warning: Token not allowed in a PDF string (Unicode):
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
 (hyperref)                removing `subscript' on input line 631.
 
-<../img/ekf_gps_imu.png, id=318, 1043.9pt x 762.85pt>
+<../img/ekf_gps_imu.png, id=330, 1043.9pt x 762.85pt>
 File: ../img/ekf_gps_imu.png Graphic file (type png)
 <use ../img/ekf_gps_imu.png>
 Package pdftex.def Info: ../img/ekf_gps_imu.png  used on input line 634.
 (pdftex.def)             Requested size: 470.32239pt x 343.69838pt.
 [9 <../img/fastlio2_rviz.png>] [10 <../img/ekf_gps_imu.png>] [11] [12]
-<../img/tablet_console.png, id=360, 1284.8pt x 803.0pt>
+<../img/tablet_console.png, id=372, 1284.8pt x 803.0pt>
 File: ../img/tablet_console.png Graphic file (type png)
 <use ../img/tablet_console.png>
 Package pdftex.def Info: ../img/tablet_console.png  used on input line 777.
 (pdftex.def)             Requested size: 495.07779pt x 309.41939pt.
- [13 <../img/tablet_console.png>] [14]
-Underfull \hbox (badness 2285) in paragraph at lines 1013--1014
+<../img/tablet_picker.png, id=373, 1104.125pt x 702.625pt>
+File: ../img/tablet_picker.png Graphic file (type png)
+<use ../img/tablet_picker.png>
+Package pdftex.def Info: ../img/tablet_picker.png  used on input line 844.
+(pdftex.def)             Requested size: 470.32239pt x 299.30318pt.
+ [13 <../img/tablet_console.png>]
+<../img/view_segmentation.jpg, id=389, 642.4pt x 361.35pt>
+File: ../img/view_segmentation.jpg Graphic file (type jpg)
+<use ../img/view_segmentation.jpg>
+Package pdftex.def Info: ../img/view_segmentation.jpg  used on input line 864.
+(pdftex.def)             Requested size: 232.68716pt x 130.88539pt.
+<../img/view_drivable.jpg, id=390, 642.4pt x 361.35pt>
+File: ../img/view_drivable.jpg Graphic file (type jpg)
+<use ../img/view_drivable.jpg>
+Package pdftex.def Info: ../img/view_drivable.jpg  used on input line 866.
+(pdftex.def)             Requested size: 232.68716pt x 130.88539pt.
+ [14 <../img/tablet_picker.png> <../img/view_segmentation.jpg> <../img/view_dri
+vable.jpg>] [15]
+Underfull \hbox (badness 2285) in paragraph at lines 1127--1128
 []|\T1/cmr/bx/n/8 use this for LIO\T1/cmr/m/n/8 , not the
  []
 
-[15] [16] [17]
-Underfull \hbox (badness 10000) in paragraph at lines 1244--1246
+[16] [17] [18]
+Underfull \hbox (badness 10000) in paragraph at lines 1358--1360
 []|\T1/cmtt/m/n/8 set -u \T1/cmr/m/n/8 across ROS's \T1/cmtt/m/n/8 setup.bash\T
 1/cmr/m/n/8 . Use \T1/cmtt/m/n/8 source_ros \T1/cmr/m/n/8 from
  []
 
-[18] (./ugv.aux)
+[19] (./ugv.aux)
 Package rerunfilecheck Info: File `ugv.out' has not changed.
-(rerunfilecheck)             Checksum: 0B427C542BCE6FA6009E453F43456FC7;8586.
+(rerunfilecheck)             Checksum: C1E1E88B52B539C32C48587875EA2872;9173.
  ) 
 Here is how much of TeX's memory you used:
- 27937 strings out of 480247
- 540692 string characters out of 5896152
- 1209912 words of memory out of 5000000
- 45276 multiletter control sequences out of 15000+600000
+ 27978 strings out of 480247
+ 541576 string characters out of 5896152
+ 1210065 words of memory out of 5000000
+ 45299 multiletter control sequences out of 15000+600000
  483095 words of font info for 54 fonts, out of 8000000 for 9000
  14 hyphenation exceptions out of 8191
- 100i,12n,104p,1000b,1828s stack positions out of 5000i,500n,10000p,200000b,80000s
+ 100i,12n,104p,1000b,1332s stack positions out of 5000i,500n,10000p,200000b,80000s
  </home/ugv/.texlive2021/texmf-var/fonts/pk/ljfour/jknappen/ec/ectt0800.375pk
 > </home/ugv/.texlive2021/texmf-var/fonts/pk/ljfour/jknappen/ec/ecrm0500.600pk>
  </home/ugv/.texlive2021/texmf-var/fonts/pk/ljfour/jknappen/ec/ecbx0700.600pk> 
@@ -1012,10 +1029,10 @@ msfonts/cm/cmsy10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfont
 s/cm/cmsy5.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cm
 sy7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy8.pfb
 >
-Output written on ugv.pdf (18 pages, 5850988 bytes).
+Output written on ugv.pdf (19 pages, 6347018 bytes).
 PDF statistics:
- 1191 PDF objects out of 1200 (max. 8388607)
- 513 compressed objects within 6 object streams
- 185 named destinations out of 1000 (max. 500000)
- 13237 words of extra memory for PDF output out of 14400 (max. 10000000)
+ 1235 PDF objects out of 1440 (max. 8388607)
+ 542 compressed objects within 6 object streams
+ 199 named destinations out of 1000 (max. 500000)
+ 13276 words of extra memory for PDF output out of 14400 (max. 10000000)
 
