@@ -37,7 +37,27 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.node import Node
 from rclpy.qos import (QoSDurabilityPolicy, QoSHistoryPolicy, QoSProfile,
                        QoSReliabilityPolicy)
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import CompressedImage, Image
+
+
+def _ade20k_palette():
+    """150 distinct colours, generated rather than typed out.
+
+    The same golden-ratio walk the desktop viewer uses, so a class is the same
+    colour on the tablet as it is in camera_gui — an operator comparing the two
+    should not have to translate.
+    """
+    import colorsys
+    out = np.zeros((256, 3), dtype=np.uint8)
+    for i in range(256):
+        h = (i * 0.61803398875) % 1.0
+        v = 0.75 + 0.25 * ((i // 3) % 2)
+        r, g, b = colorsys.hsv_to_rgb(h, 0.72, v)
+        out[i] = (int(b * 255), int(g * 255), int(r * 255))   # BGR
+    return out
+
+
+PALETTE = _ade20k_palette()
 
 
 def sensor_qos(depth=1):
@@ -202,6 +222,20 @@ class SegmentationNode(Node):
             Image, g("classes_topic").value, qos)
         self.pub_overlay = (self.create_publisher(Image, g("overlay_topic").value, qos)
                             if self.publish_overlay else None)
+
+        # ── What the tablet can actually be shown ─────────────────────────────
+        #
+        # /classes and /mask are raw Image: 640x360 of mono8 is 230 kB a frame,
+        # and at 15 Hz that is 27 Mbit/s against a Starlink uplink of 1.5-2.5.
+        # They are for a machine on the vehicle, not for a link to an operator.
+        #
+        # These two are the same information as a JPEG, ~20 kB, and they are what
+        # the console offers as its "segmentation" and "drivable" views.
+        self.jpeg_quality = int(self.declare_parameter("jpeg_quality", 30).value)
+        self.pub_seg_jpg = self.create_publisher(
+            CompressedImage, g("overlay_topic").value + "/compressed", qos)
+        self.pub_drv_jpg = self.create_publisher(
+            CompressedImage, "/ugv/segmentation/drivable/compressed", qos)
         self.pub_diag = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
         # input_topic is CHANGEABLE AT RUNTIME. One engine instance segments one
         # stream, so "which camera" is a live question — the viewer offers a
@@ -331,6 +365,7 @@ class SegmentationNode(Node):
             cls.data = np.ascontiguousarray(cls_img.astype(np.uint8)).tobytes()
             self.pub_classes.publish(cls)
 
+        small = None
         if self.pub_overlay is not None:
             small = cv2.resize(frame, (self.width, self.height))
             tint = small.copy()
@@ -343,6 +378,58 @@ class SegmentationNode(Node):
             ov.step = ov.width * 3
             ov.data = np.ascontiguousarray(tint).tobytes()
             self.pub_overlay.publish(ov)
+
+        # ── The two views the console can ask for ─────────────────────────────
+        #
+        # Encoded ONLY when somebody is subscribed. A JPEG of this size costs a
+        # couple of milliseconds, which is a third of the model's own 6.5 ms —
+        # paying it on every frame for a topic nobody is watching would be the
+        # most expensive thing this node does.
+        want_seg = self.pub_seg_jpg.get_subscription_count() > 0
+        want_drv = self.pub_drv_jpg.get_subscription_count() > 0
+        if want_seg or want_drv:
+            if small is None:
+                small = cv2.resize(frame, (self.width, self.height))
+
+            if want_seg and classes is not None:
+                ids = np.asarray(classes)
+                if ids.shape[:2] != (self.height, self.width):
+                    ids = cv2.resize(ids.astype(np.uint8),
+                                     (self.width, self.height),
+                                     interpolation=cv2.INTER_NEAREST)
+                # Blended, not replaced. A flat colour map is unreadable on a
+                # moving vehicle — the operator needs to see the scene the
+                # classes are being claimed about.
+                colour = PALETTE[ids.astype(np.uint8)]
+                self._publish_jpeg(
+                    self.pub_seg_jpg,
+                    cv2.addWeighted(small, 0.45, colour, 0.55, 0.0),
+                    msg.header)
+
+            if want_drv:
+                # Green where it may drive, red where it may not. Two colours,
+                # because this is the view an operator glances at rather than
+                # studies, and the binary mask is exactly what the vehicle acts
+                # on — showing anything else here would be showing a different
+                # decision from the one being made.
+                drv = small.copy()
+                free = mask == 0
+                drv[free] = (0.55 * drv[free] +
+                             0.45 * np.array([90, 220, 90])).astype(np.uint8)
+                drv[~free] = (0.70 * drv[~free] +
+                              0.30 * np.array([60, 60, 235])).astype(np.uint8)
+                self._publish_jpeg(self.pub_drv_jpg, drv, msg.header)
+
+    def _publish_jpeg(self, pub, bgr, header):
+        ok, buf = cv2.imencode(".jpg", bgr,
+                               [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality])
+        if not ok:
+            return
+        cm = CompressedImage()
+        cm.header = header
+        cm.format = "jpeg"
+        cm.data = buf.tobytes()
+        pub.publish(cm)
 
     def publish_diagnostics(self):
         hz = 0.0

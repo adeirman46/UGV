@@ -5,6 +5,16 @@
 #   ./scripts/run/tablet.sh --camera 0
 #   ./scripts/run/tablet.sh --port 8081
 #
+# --camera only picks which topic this script CHECKS for you at startup. The
+# view is chosen on the device, from the bar at the bottom of the console:
+#
+#   raw     /ugv/cam/index_<n>/image_raw/compressed   — per camera, 0/1/2/4
+#   seg     /ugv/segmentation/overlay/compressed      — 150 ADE20K classes
+#   drive   /ugv/segmentation/drivable/compressed     — green go, red stop
+#
+# seg and drive are NOT per-camera. One engine segments one stream at a time,
+# so they follow whichever camera camera_segmentation.sh was pointed at.
+#
 # Starts two things: rosbridge on 9090, which is the actual link to the vehicle,
 # and a static file server for the app itself. Open the printed URL in the
 # tablet's browser and add it to the home screen — it runs fullscreen from

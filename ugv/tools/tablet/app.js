@@ -24,6 +24,18 @@ const { useState, useEffect, useRef, useCallback } = React;
  * it is "the operator is gone" — and it is right about that.
  */
 const CMD_HZ    = 10;
+
+/* What the operator can be shown, and where it comes from.
+ *
+ * `raw` is per-camera. The other two are NOT: one engine segments one stream at
+ * a time, so they follow whichever camera camera_segmentation.sh was pointed
+ * at. Pretending otherwise — indexing them by camera — would put up a topic
+ * that never publishes and look like a broken link. */
+const VIEWS = [
+  { id: 'raw',  label: 'raw',   topic: (n) => `/ugv/cam/index_${n}/image_raw/compressed` },
+  { id: 'seg',  label: 'seg',   topic: ()  => '/ugv/segmentation/overlay/compressed' },
+  { id: 'drive',label: 'drive', topic: ()  => '/ugv/segmentation/drivable/compressed' },
+];
 const MAX_V     = 1.2;   // m/s at full deflection — deliberately not the 5.0 the firmware allows
 const MAX_W     = 0.9;   // rad/s
 
@@ -275,12 +287,16 @@ function App() {
   const [cam,   setCam]   = useState(q.get('cam')  || store.get('ugv.cam', '2'));
   const [go,    setGo]    = useState(Boolean(q.get('host')));
   const [big,   setBig]   = useState(false);
+  const [view,  setView]  = useState(q.get('view') || store.get('ugv.view', 'raw'));
 
   const url = host ? `ws://${host}:9090` : '';
   const { ros, state } = useRos(url, go);
   const live = state === 'live';
 
-  const topic = `/ugv/cam/index_${cam}/image_raw/compressed`;
+  const chosen = VIEWS.find((v) => v.id === view) || VIEWS[0];
+  const topic  = chosen.topic(cam);
+  const pick = (id) => { setView(id); store.set('ugv.view', id); };
+  const setCamera = (n) => { setCam(n); store.set('ugv.cam', n); };
   const { src, fps } = useCamera(ros, live, topic);
   const fix   = useFix(ros, live);
   const mcu   = useMcu(ros, live);
@@ -328,10 +344,36 @@ function App() {
       ${src
         ? html`<img className="feed" src=${src} alt="" />`
         : html`<div className="feed-none">
-                 <div>no video on ${topic}</div>
-                 <div style=${{ fontSize: 12 }}>start it on the vehicle:
-                   camera_segmentation.sh --devices ${cam}</div>
+                 ${!live
+                   ? html`<div>
+                       <div>can't reach ${host}</div>
+                       <div style=${{ fontSize: 12, marginTop: 8, lineHeight: 1.7 }}>
+                         open Tailscale on this device and check it is connected<br/>
+                         then, on the vehicle: ./scripts/run/tablet.sh
+                       </div>
+                     </div>`
+                   : html`<div>
+                       <div>nothing is publishing ${topic}</div>
+                       <div style=${{ fontSize: 12, marginTop: 8 }}>
+                         ${chosen.id === 'raw'
+                           ? `on the vehicle: camera_segmentation.sh --devices ${cam}`
+                           : 'this view needs segmentation running on the vehicle'}
+                       </div>
+                     </div>`}
                </div>`}
+
+      <div className="picker">
+        ${VIEWS.map((v) => html`
+          <button key=${v.id}
+                  className=${'chip' + (v.id === view ? ' on' : '')}
+                  onClick=${() => pick(v.id)}>${v.label}</button>`)}
+        ${chosen.id === 'raw' && html`
+          <span className="sep"></span>
+          ${['0', '1', '2', '4'].map((n) => html`
+            <button key=${n}
+                    className=${'chip' + (n === cam ? ' on' : '')}
+                    onClick=${() => setCamera(n)}>${n}</button>`)}`}
+      </div>
 
       <${MapPanel} fix=${fix} big=${big} onToggle=${() => setBig(!big)} />
 

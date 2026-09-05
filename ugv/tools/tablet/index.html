@@ -126,6 +126,24 @@
   .sheet button { background: #2563eb; border-color: #2563eb; font-weight: 600; }
   .err { color: var(--stop); }
 
+  /* View and camera picker. Bottom centre, between the e-stop and the stick,
+     where neither thumb rests — a control that changes what the operator is
+     looking at should not be somewhere a thumb can brush it. */
+  .picker {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: max(18px, env(safe-area-inset-bottom));
+    display: flex; align-items: center; gap: 6px;
+    background: var(--panel); border: 1px solid var(--edge);
+    border-radius: 999px; padding: 5px 7px; backdrop-filter: blur(8px);
+  }
+  .chip {
+    border: 0; border-radius: 999px; background: transparent; color: var(--dim);
+    font: inherit; font-size: clamp(11px, 1.7vh, 14px); font-weight: 600;
+    padding: clamp(5px, .9vh, 8px) clamp(9px, 1.4vw, 14px);
+  }
+  .chip.on { background: rgba(232,234,237,.92); color: #14161a; }
+  .sep { width: 1px; align-self: stretch; background: var(--edge); margin: 2px 3px; }
+
   /* Portrait on a phone. Not an error state — the console simply wants the long
      edge, the way every driving instrument does, and saying so is kinder than
      rendering a 3 cm camera view above a joystick with no room to move. */
