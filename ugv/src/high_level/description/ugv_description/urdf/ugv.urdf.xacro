@@ -205,7 +205,23 @@
   <joint name="front_camera_joint" type="fixed">
     <parent link="base_link"/>
     <child link="front_camera_optical_frame"/>
-    <origin xyz="${hull_length/2 - 0.05} 0.0 0.80" rpy="0 0.2094 0"/>
+    <!-- ON the front face, not above it. The face slopes, so x and z are not
+         independent. Measured off the unfiltered mesh, along the centreline:
+
+             z 0.600 m over ground  ->  face at x 0.826
+             z 0.650                              1.002
+             z 0.675                              1.196
+             z 0.700                              1.222   (furthest forward)
+
+         Below 0.60 the face falls away rearward and there is nothing to bolt to.
+
+         The old 1.175 / 0.949 sat 108 mm IN FRONT of the hull at that height —
+         a frame floating in air ahead of the vehicle.
+
+         VERIFY WITH A TAPE MEASURE once the camera is mounted: ground to the
+         centre of the lens. camera_height_m in ugv_segmentation/config must
+         match, and test_geometry_consistency checks that it does. -->
+    <origin xyz="1.19 0.0 0.526" rpy="0 0.2094 0"/>
   </joint>
 
   <!-- ── The MRA02 on the MCU. Only its yaw reaches the filter, but the frame

@@ -40,7 +40,7 @@ ground_projection_node:
     # tests/test_geometry_consistency.py asserts this against the URDF, because
     # it has now been wrong twice — once when the placeholder dimensions were
     # replaced with the measured ones, and nothing anywhere noticed.
-    camera_height_m: 0.949
+    camera_height_m: 0.675
     camera_pitch_deg: -12.0      # rpy 0 0.2094 0 in the URDF
     horizontal_fov_deg: 78.0
 

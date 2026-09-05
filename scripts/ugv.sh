@@ -44,8 +44,18 @@ _in_build_ros() {
     set +u; source "${livox_env}"; set -u
   fi
 
+  # --symlink-install, and it is not a preference.
+  #
+  # Without it, install/ holds COPIES: every URDF, launch file, config and rviz
+  # view is a snapshot taken at build time. Edit ugv.urdf.xacro, open rviz, and
+  # you are looking at whatever the description was days ago — the change is in
+  # src/ and the launch reads install/. Nothing errors, nothing warns, and the
+  # only symptom is that a fix appears not to work. That cost an afternoon here:
+  # three URDF corrections were invisible because install/ was a week stale.
+  #
+  # With symlinks, editing a non-compiled file IS deploying it.
   heading "colcon build ${*:-(everything)}"
-  colcon build "${args[@]}"
+  colcon build --symlink-install "${args[@]}"
   ok "built — in a new shell: source ${UGV_WS:-/workspace/ugv}/install/setup.bash"
 }
 

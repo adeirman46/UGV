@@ -57,7 +57,19 @@ def urdf_prop(text, name):
 
 
 def urdf_joint_z(text, child):
-    m = re.search(rf'child link="{child}"/>\s*<origin xyz="[^"]*?\s([-\d.]+)"', text)
+    """The z of the joint whose child is `child`.
+
+    Comments are skipped between the child line and the origin. They were not
+    before, and the whole check died with an AttributeError the first time
+    somebody explained a number in the file the number lives in — which is
+    exactly where an explanation belongs.
+    """
+    m = re.search(
+        rf'child link="{child}"/>\s*(?:<!--.*?-->\s*)*<origin xyz="[^"]*?\s([-\d.]+)"',
+        text, re.S)
+    if m is None:
+        raise SystemExit(f"  URDF has no joint with child {child!r}, "
+                         f"or its <origin> is not where this expects it")
     return float(m.group(1))
 
 
@@ -83,7 +95,11 @@ def main():
     check("camera height above ground", base_z + cam_z, gp["camera_height_m"],
           0.005, "the projection puts obstacles at the wrong distance")
 
-    m = re.search(r'child link="front_camera_optical_frame"/>\s*<origin[^>]*rpy="0 ([\d.]+) 0"', urdf)
+    m = re.search(
+        r'child link="front_camera_optical_frame"/>\s*(?:<!--.*?-->\s*)*'
+        r'<origin[^>]*rpy="0 ([\d.]+) 0"', urdf, re.S)
+    if m is None:
+        raise SystemExit("  URDF: front_camera_optical_frame has no rpy=\"0 <pitch> 0\"")
     check("camera pitch, degrees", float(m.group(1)) * 57.29578,
           abs(gp["camera_pitch_deg"]), 0.3,
           "the projection puts obstacles at the wrong distance")
