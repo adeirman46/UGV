@@ -63,13 +63,26 @@
   <material name="track_dark"><color rgba="0.16 0.17 0.19 1.0"/></material>
   <material name="sensor_blue"><color rgba="0.23 0.51 0.96 1.0"/></material>
 
-  <!-- ── base_footprint: where the vehicle touches the ground ────────────── -->
+  <!-- ── base_footprint: where the vehicle touches the ground ──────────────
+       CHILD of base_link, not its parent, and that direction is load-bearing.
+
+       Every consumer in this stack asks for base_link: Nav2 in four places,
+       robot_localization as its base_link_frame, and FAST-LIO2 through the
+       bridge in the localization launch. Whoever owns localisation has to
+       publish odom -> base_link — and a frame may have exactly ONE parent in
+       tf2. With base_footprint above it, base_link had two the moment any
+       localiser started, and tf2 answers a two-parent lookup with silence
+       rather than an error: the costmap simply stays empty.
+
+       So base_link is the root of this description, and base_footprint is what
+       it is meant to be — the hull dropped onto the ground plane. REP-105 puts
+       it this way round too. -->
   <link name="base_footprint"/>
 
   <joint name="base_footprint_joint" type="fixed">
-    <parent link="base_footprint"/>
-    <child link="base_link"/>
-    <origin xyz="0 0 ${hull_z}"/>
+    <parent link="base_link"/>
+    <child link="base_footprint"/>
+    <origin xyz="0 0 ${-hull_z}"/>
   </joint>
 
   <!-- ── base_link: the hull ─────────────────────────────────────────────── -->
