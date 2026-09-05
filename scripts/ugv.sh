@@ -149,14 +149,51 @@ _relay() {   # re-enter this same script inside the container
   _compose
   _ensure_image
   [ -n "${DISPLAY:-}" ] && command -v xhost >/dev/null 2>&1 && xhost +local:docker >/dev/null 2>&1 || true
-  # A NAME, when the caller gave one. Without it the container gets a random
-  # name and the caller has no way to tear it down — and `docker compose run`
-  # does not always reap its children when the client is interrupted, so a
-  # driver holding a sensor can outlive everything that started it.
-  name_args=()
-  [ -n "${UGV_RUN_NAME:-}" ] && name_args=(--name "${UGV_RUN_NAME}")
-  exec docker compose run --rm "${name_args[@]}" "${UGV_SERVICE}" \
-    bash -lc "/workspace/scripts/ugv.sh $(printf '%q ' "$@")"
+  # ── The container must not outlive this command ───────────────────────────
+  #
+  # `docker compose run` does not deliver Ctrl-C to what it started. Measured:
+  # after a real ^C the client had exited and the container was still up, with
+  # capture_node holding /dev/video0. Nothing inside had been signalled, so the
+  # scripts' own traps — which are correct — never ran.
+  #
+  # So the container is named and removed from here. `docker rm -f` kills every
+  # process in it, which is the only teardown that does not depend on a signal
+  # arriving somewhere. The name carries this shell's PID so it removes only its
+  # own container.
+  #
+  # UGV_RUN_NAME may already be set by relay_to_container, which is the outer
+  # caller for scripts that relay themselves; then it owns the teardown and this
+  # only has to not fight it.
+  local owns_name=0
+  if [ -z "${UGV_RUN_NAME:-}" ]; then
+    UGV_RUN_NAME="ugv-run-$$"
+    export UGV_RUN_NAME
+    owns_name=1
+  fi
+
+  # Backgrounded, and waited on, because bash will not run a trap while blocked
+  # on a FOREGROUND child: the signal is recorded and the handler runs only once
+  # that child returns, and this one does not return. `wait` is interruptible.
+  #
+  # Job control is off in a non-interactive shell, so `&` leaves the client in
+  # THIS process group — still the terminal's foreground group — and it reads
+  # the keyboard exactly as before, which teleop.sh depends on.
+  local rc=0 child
+  docker compose run --rm --name "${UGV_RUN_NAME}" "${UGV_SERVICE}" \
+    bash -lc "/workspace/scripts/ugv.sh $(printf '%q ' "$@")" &
+  child=$!
+
+  if [ "${owns_name}" = "1" ]; then
+    trap 'docker rm -f "${UGV_RUN_NAME}" >/dev/null 2>&1 || true' INT TERM
+  fi
+
+  wait "${child}" || rc=$?
+
+  if [ "${owns_name}" = "1" ]; then
+    trap - INT TERM
+    docker rm -f "${UGV_RUN_NAME}" >/dev/null 2>&1 || true
+  fi
+  exit "${rc}"
 }
 
 CMD="${1:-shell}"; shift || true

@@ -278,29 +278,68 @@ relay_to_container() {
 
   step "this needs ROS 2 — running it in the container"
 
-  # `exec` by default: the container becomes this process and there is nothing
-  # left on the host to clean up.
+  # ── Ctrl-C has to reach the hardware, and on its own it does not ───────────
   #
-  # UGV_RELAY_KEEP_SHELL=1 runs it as a CHILD instead, so the caller survives
-  # the container and can do work that outlives it. The LiDAR needs that: the
-  # sensor's ports are held by the driver until it exits, and the container is
-  # removed the moment it does — leaving no window inside for the command that
-  # stops the scan motor.
+  # `docker compose run` does not deliver an interrupt to what it started.
+  # Measured, with a real ^C through a pty: the client returned, and inside the
+  # container docker-init, the script, `ros2 launch` and capture_node were all
+  # still running — nothing had received a signal, and the webcam LED stayed on
+  # for an hour. The script's own EXIT/INT trap is correct and never ran,
+  # because nothing ever signalled the script.
+  #
+  # So the container is NAMED and removed from this side. `docker rm -f` kills
+  # every process in it, which is the one teardown that does not depend on a
+  # signal arriving somewhere. The name carries this shell's PID so it only ever
+  # removes its own.
+  #
+  # This used to be opt-in (UGV_RELAY_KEEP_SHELL=1) and only lidar.sh and
+  # fastlio2.sh opted in, so the LiDAR went to standby on Ctrl-C while cameras,
+  # rosbridge and everything else kept their devices and ports. It is the
+  # default now: a script that holds hardware is the normal case here, not the
+  # exception.
+  UGV_RUN_NAME="ugv-run-$$"
+  export UGV_RUN_NAME
+
+  # ── Why the client is a background job and not a plain call ───────────────
+  #
+  # Bash will not run a trap while it is blocked waiting on a FOREGROUND child.
+  # The signal is recorded and the handler runs after that child returns — and
+  # `docker compose run` does not return on Ctrl-C, so the handler never ran and
+  # the container outlived the terminal. Measured: host shell and compose client
+  # both gone, container still up, capture_node still holding /dev/video0.
+  #
+  # `wait` IS interruptible, so the handler runs the moment the signal lands.
+  #
+  # Backgrounding does not cost the terminal: a non-interactive shell has job
+  # control off, so `&` leaves the child in THIS process group, which is still
+  # the terminal's foreground group. It reads the keyboard exactly as before —
+  # which teleop.sh depends on.
+  local rc=0 child
+  "${UGV_REPO}/scripts/ugv.sh" "${rel}" "$@" &
+  child=$!
+
+  # Replaces whatever the caller set, which is safe only because this is the
+  # HOST side: the caller's hardware traps belong to the copy of the script
+  # running inside the container, and `docker rm -f` is what stops that one.
+  trap 'ugv_teardown_container; kill "${child}" 2>/dev/null || true' INT TERM
+
+  wait "${child}" || rc=$?
+  trap - INT TERM
+  ugv_teardown_container
+
+  # UGV_RELAY_KEEP_SHELL=1 returns instead of exiting, for a caller with work
+  # that must outlive the container — stopping the LiDAR's scan motor, which
+  # cannot be done from inside a container that has already been removed.
+  #
+  # Written as `if` and not `[ ] && return`: this file runs under `set -e`, and
+  # that shorter form has killed scripts here before.
   if [ "${UGV_RELAY_KEEP_SHELL:-0}" = "1" ]; then
-    # Name the container so it can be torn down for certain.
-    #
-    # `docker compose run` does not reliably reap what it started when the
-    # client is interrupted: the driver inside kept running after Ctrl-C, kept
-    # the sensor's ports, and the standby that followed was refused because a
-    # driver was still holding them. Removing the container by name kills
-    # everything in it, and only this shell's container.
-    UGV_RUN_NAME="ugv-run-$$"
-    export UGV_RUN_NAME
-    "${UGV_REPO}/scripts/ugv.sh" "${rel}" "$@" || true
-    ugv_teardown_container
     return 0
   fi
-  exec "${UGV_REPO}/scripts/ugv.sh" "${rel}" "$@"
+
+  # Otherwise behave as the old `exec` did: this script is finished, and the
+  # container's exit status is the one the caller should see.
+  exit "${rc}"
 }
 
 # ── Python ───────────────────────────────────────────────────────────────────
