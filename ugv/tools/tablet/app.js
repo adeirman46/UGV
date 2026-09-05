@@ -25,17 +25,27 @@ const { useState, useEffect, useRef, useCallback } = React;
  */
 const CMD_HZ    = 10;
 
-/* What the operator can be shown, and where it comes from.
+/* What the operator can be shown.
  *
- * `raw` is per-camera. The other two are NOT: one engine segments one stream at
- * a time, so they follow whichever camera camera_segmentation.sh was pointed
- * at. Pretending otherwise — indexing them by camera — would put up a topic
- * that never publishes and look like a broken link. */
+ * Six combinations — three views across the cameras — and exactly ONE at a
+ * time. `raw` comes straight off whichever camera is chosen. The other two come
+ * from the segmentation engine, and there is only one of those: it segments a
+ * single stream, so choosing a camera while `seg` or `drive` is up REPOINTS the
+ * engine rather than starting a second one.
+ *
+ * That is a real constraint, not a simplification. A second engine would be a
+ * second 6.5 ms of GPU per frame and a second JPEG encode, for a view nobody is
+ * looking at while they look at the first. */
 const VIEWS = [
-  { id: 'raw',  label: 'raw',   topic: (n) => `/ugv/cam/index_${n}/image_raw/compressed` },
-  { id: 'seg',  label: 'seg',   topic: ()  => '/ugv/segmentation/overlay/compressed' },
-  { id: 'drive',label: 'drive', topic: ()  => '/ugv/segmentation/drivable/compressed' },
+  { id: 'raw',  label: 'raw',   seg: false,
+    topic: (n) => `/ugv/cam/index_${n}/image_raw/compressed` },
+  { id: 'seg',  label: 'seg',   seg: true,
+    topic: ()  => '/ugv/segmentation/overlay/compressed' },
+  { id: 'drive',label: 'drive', seg: true,
+    topic: ()  => '/ugv/segmentation/drivable/compressed' },
 ];
+
+const CAMERAS = ['0', '1', '2', '4'];
 const MAX_V     = 1.2;   // m/s at full deflection — deliberately not the 5.0 the firmware allows
 const MAX_W     = 0.9;   // rad/s
 
@@ -108,21 +118,49 @@ function useCamera(rosRef, live, topic) {
 /* ── Position ───────────────────────────────────────────────────────────────*/
 function useFix(rosRef, live) {
   const [fix, setFix] = useState(null);
+
   useEffect(() => {
     if (!live || !rosRef.current) return;
-    const sub = new ROSLIB.Topic({
-      ros: rosRef.current, name: '/gps/filtered',
-      messageType: 'sensor_msgs/NavSatFix', throttle_rate: 500, queue_length: 1,
+
+    // Both sources, not one. /gps/filtered only exists while ekf_gps_imu.sh is
+    // running; /ugv/gnss/fix is the receiver's own position and is there
+    // whenever the board is. Subscribing to the filtered topic alone means an
+    // operator driving without the EKF sees no coordinates at all, which reads
+    // as a broken GPS rather than as a filter that was never started.
+    //
+    // Filtered wins when it is arriving. `at` is what decides that: a fix is
+    // only overwritten by a lower-priority source once the better one has gone
+    // quiet for two seconds.
+    const seen = { filtered: 0, raw: 0 };
+
+    const take = (src, prio) => (m) => {
+      const now = Date.now();
+      seen[src] = now;
+      if (!Number.isFinite(m.latitude) || !Number.isFinite(m.longitude)) return;
+      if (m.latitude === 0 && m.longitude === 0) return;
+      if (prio === 1 && now - seen.filtered < 2000) return;   // filtered still live
+      setFix({
+        lat: m.latitude, lon: m.longitude,
+        acc: Math.sqrt(Math.max(0, m.position_covariance?.[0] ?? 0)),
+        src: prio === 0 ? 'ekf' : 'gnss',
+      });
+    };
+
+    const subs = [
+      ['/gps/filtered', 'filtered', 0],
+      ['/ugv/gnss/fix', 'raw', 1],
+    ].map(([name, key, prio]) => {
+      const t = new ROSLIB.Topic({
+        ros: rosRef.current, name,
+        messageType: 'sensor_msgs/NavSatFix', throttle_rate: 500, queue_length: 1,
+      });
+      t.subscribe(take(key, prio));
+      return t;
     });
-    sub.subscribe((m) => {
-      if (Number.isFinite(m.latitude) && Number.isFinite(m.longitude) &&
-          !(m.latitude === 0 && m.longitude === 0)) {
-        setFix({ lat: m.latitude, lon: m.longitude,
-                 acc: Math.sqrt(Math.max(0, m.position_covariance?.[0] ?? 0)) });
-      }
-    });
-    return () => { try { sub.unsubscribe(); } catch {} };
+
+    return () => subs.forEach((t) => { try { t.unsubscribe(); } catch {} });
   }, [live, rosRef.current]);
+
   return fix;
 }
 
@@ -295,8 +333,43 @@ function App() {
 
   const chosen = VIEWS.find((v) => v.id === view) || VIEWS[0];
   const topic  = chosen.topic(cam);
-  const pick = (id) => { setView(id); store.set('ugv.view', id); };
-  const setCamera = (n) => { setCam(n); store.set('ugv.cam', n); };
+
+  // There is one engine. Pointing it is how seg and drive follow the camera —
+  // input_topic is a runtime parameter on segmentation_node for exactly this,
+  // and restarting the node instead would drop the costmap layer with it.
+  const aim = useCallback((n) => {
+    if (!ros.current) return;
+    new ROSLIB.Service({
+      ros: ros.current,
+      name: '/segmentation_node/set_parameters',
+      serviceType: 'rcl_interfaces/srv/SetParameters',
+    }).callService(new ROSLIB.ServiceRequest({
+      parameters: [{
+        name: 'input_topic',
+        // 4 is rcl_interfaces ParameterType.PARAMETER_STRING. Sending the wrong
+        // type is accepted and then ignored, which looks like the camera simply
+        // refusing to change.
+        value: { type: 4, string_value: `/ugv/cam/index_${n}/image_raw` },
+      }],
+    }), () => {}, () => {});
+  }, []);
+
+  // Aim on arrival too, not only on a tap. Opening straight onto a seg view —
+  // which a home-screen icon with ?view=drive does, and which is the normal way
+  // an operator starts — left the engine wherever it happened to be pointed,
+  // and the console showed an empty frame for a camera it had never asked for.
+  useEffect(() => {
+    if (live && chosen.seg) aim(cam);
+  }, [live, chosen.seg, cam, aim]);
+
+  const pick = (id) => {
+    setView(id); store.set('ugv.view', id);
+    if (VIEWS.find((v) => v.id === id)?.seg) aim(cam);
+  };
+  const setCamera = (n) => {
+    setCam(n); store.set('ugv.cam', n);
+    if (chosen.seg) aim(n);
+  };
   const { src, fps } = useCamera(ros, live, topic);
   const fix   = useFix(ros, live);
   const mcu   = useMcu(ros, live);
@@ -355,9 +428,9 @@ function App() {
                    : html`<div>
                        <div>nothing is publishing ${topic}</div>
                        <div style=${{ fontSize: 12, marginTop: 8 }}>
-                         ${chosen.id === 'raw'
-                           ? `on the vehicle: camera_segmentation.sh --devices ${cam}`
-                           : 'this view needs segmentation running on the vehicle'}
+                         ${chosen.seg
+                           ? `segmentation is not running, or not yet pointed at camera ${cam}`
+                           : `on the vehicle: camera_segmentation.sh --devices ${cam}`}
                        </div>
                      </div>`}
                </div>`}
@@ -367,12 +440,11 @@ function App() {
           <button key=${v.id}
                   className=${'chip' + (v.id === view ? ' on' : '')}
                   onClick=${() => pick(v.id)}>${v.label}</button>`)}
-        ${chosen.id === 'raw' && html`
-          <span className="sep"></span>
-          ${['0', '1', '2', '4'].map((n) => html`
-            <button key=${n}
-                    className=${'chip' + (n === cam ? ' on' : '')}
-                    onClick=${() => setCamera(n)}>${n}</button>`)}`}
+        <span className="sep"></span>
+        ${CAMERAS.map((n) => html`
+          <button key=${n}
+                  className=${'chip' + (n === cam ? ' on' : '')}
+                  onClick=${() => setCamera(n)}>${n}</button>`)}
       </div>
 
       <${MapPanel} fix=${fix} big=${big} onToggle=${() => setBig(!big)} />
@@ -383,7 +455,7 @@ function App() {
           <b>${live ? 'up' : state}</b></div>
         <div className="row"><span className="k">video</span><b>${fps} fps</b></div>
         <div className="row"><span className="k">fix</span>
-          <b>${fix ? `±${fix.acc.toFixed(1)} m` : '—'}</b></div>
+          <b>${fix ? `${fix.src} ±${fix.acc.toFixed(1)} m` : 'no gps'}</b></div>
         ${fix && html`<div className="row"><span className="k">lat</span>
           <b>${fix.lat.toFixed(6)}</b></div>
         <div className="row"><span className="k">lon</span>
