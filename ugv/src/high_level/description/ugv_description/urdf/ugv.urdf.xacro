@@ -176,7 +176,17 @@
   <joint name="livox_joint" type="fixed">
     <parent link="base_link"/>
     <child link="livox_frame"/>
-    <origin xyz="0.70 0.0 ${hull_height + 0.10}" rpy="0 0 0"/>
+    <!-- MEASURED off the CAD, not estimated. The unfiltered mesh (convert_cad.sh
+         with all parts) holds a 65 x 70 x 58 mm body at x 0.88..0.95, y +-0.03,
+         z 1.060..1.118 above ground — a MID-360 to within a millimetre. Its
+         centre is 0.915 forward, 1.089 above ground, so 0.940 above base_link.
+
+         The old 0.70 / hull_height+0.10 put it 215 mm too far back and 130 mm
+         too high — floating over a deck it is in fact bolted to. Every LiDAR
+         point was displaced by that, consistently, with nothing reporting a
+         fault. The default mesh does not show this: convert_cad.sh drops
+         solids under 200 cm3, and a MID-360 is right on that line. -->
+    <origin xyz="0.915 0.0 0.940" rpy="0 0 0"/>
   </joint>
 
   <!-- ── Front camera ────────────────────────────────────────────────────────

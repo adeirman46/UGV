@@ -42,7 +42,12 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 
 not_root
 
-SRC=""; DEFLECTION=8.0; MIN_VOLUME=200
+# 0, not 200. The committed mesh is the UNFILTERED one, and that is deliberate:
+# at 200 cm3 the Livox MID-360 is dropped — it is right on the line — and so is
+# the mast, which is an assembly of small parts rather than one solid. A viewer
+# that silently omits the sensors is worse than no viewer, because it is the
+# sensors you opened it to check.
+SRC=""; DEFLECTION=8.0; MIN_VOLUME=0
 while [ $# -gt 0 ]; do
   case "${1}" in
     --deflection) DEFLECTION="${2:?--deflection needs mm}"; shift ;;
