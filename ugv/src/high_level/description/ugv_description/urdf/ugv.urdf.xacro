@@ -221,7 +221,11 @@
          VERIFY WITH A TAPE MEASURE once the camera is mounted: ground to the
          centre of the lens. camera_height_m in ugv_segmentation/config must
          match, and test_geometry_consistency checks that it does. -->
-    <origin xyz="1.19 0.0 0.526" rpy="0 0.2094 0"/>
+    <!-- 1.25, not 1.19: the face at this height is at 1.196, so 1.19 buried the
+         frame 6 mm INSIDE the hull and the axes vanished into the bodywork. A
+         camera bolted to that face stands proud of it, and its optical centre is
+         in front of the metal, not behind it. -->
+    <origin xyz="1.25 0.0 0.526" rpy="0 0.2094 0"/>
   </joint>
 
   <!-- ── The MRA02 on the MCU. Only its yaw reaches the filter, but the frame
@@ -237,9 +241,13 @@
          antenna's phase centre; putting this frame at the box the receiver
          lives in offsets every position by the distance between them. ── -->
   <link name="gnss_link"/>
+  <!-- Beside the camera on the front face, not on the roof. Where the antenna
+       actually is decides how much of a turn the EKF has to subtract: a tracked
+       vehicle spinning in place traces the lever arm as a circle while
+       base_link does not move at all. -->
   <joint name="gnss_joint" type="fixed">
     <parent link="base_link"/>
     <child link="gnss_link"/>
-    <origin xyz="-0.80 0.0 ${hull_height + 0.05}" rpy="0 0 0"/>
+    <origin xyz="1.25 0.28 0.526" rpy="0 0 0"/>
   </joint>
 </robot>
