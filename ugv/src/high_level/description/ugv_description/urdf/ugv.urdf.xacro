@@ -139,12 +139,19 @@
          which is what stops someone planning through a gap it cannot fit. ── -->
   <xacro:macro name="track" params="side reflect">
     <link name="track_${side}">
-      <visual>
-        <geometry>
-          <box size="${track_length} ${track_width} ${sprocket_diameter}"/>
-        </geometry>
-        <material name="track_dark"/>
-      </visual>
+      <!-- Only when there is no mesh. The CAD already contains the tracks, and
+           drawing the box on top of them puts a second slab through the middle
+           of the real geometry — which reads as a modelling error in the thing
+           you opened rviz to check. The frame stays either way; it is what the
+           footprint and the gauge are measured against. -->
+      <xacro:unless value="${use_meshes}">
+        <visual>
+          <geometry>
+            <box size="${track_length} ${track_width} ${sprocket_diameter}"/>
+          </geometry>
+          <material name="track_dark"/>
+        </visual>
+      </xacro:unless>
     </link>
     <joint name="track_${side}_joint" type="fixed">
       <parent link="base_link"/>
