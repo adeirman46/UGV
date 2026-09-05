@@ -100,7 +100,7 @@ Each one flashes what it needs and then shows you the thing.
 | [`camera_segmentation.sh`](run/camera_segmentation.sh) | **Capture, segmentation and drivable space, per camera.** `--list` first; a dropdown picks the index and checkboxes pick the views. Unticking a camera *closes the device* — an idle webcam still draws power. |
 | [`lidar.sh`](run/lidar.sh) | **The driver and the point cloud in rviz2**, after checking the network — which is where it fails. |
 | [`satellite.sh`](run/satellite.sh) | **rosbridge over Starlink**, for a phone or tablet. `--topics` shows what is worth sending and what would starve the e-stop. |
-| [`tablet.sh`](run/tablet.sh) | **The operator console** — rosbridge plus the app itself, for a browser. |
+| [`tablet_teleop.sh`](run/tablet_teleop.sh) | **The operator console** — rosbridge plus the app itself, for a browser. |
 | [`rviz.sh`](run/rviz.sh) | rviz2 with the vehicle's config. On the **laptop**, not the vehicle. |
 | [`uros.sh`](run/uros.sh) | The micro-ROS agent on its own. **You should not need this** — the sensor scripts start it themselves. |
 | [`localization.sh`](run/localization.sh) | **Nodes 1-2.** FAST-LIO2 + robot_localization → the TF tree Nav2 needs. |

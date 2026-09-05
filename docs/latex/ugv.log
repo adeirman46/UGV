@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.22 (TeX Live 2022/dev/Debian) (preloaded format=pdflatex 2026.9.2)  5 SEP 2026 07:02
+This is pdfTeX, Version 3.141592653-2.6-1.40.22 (TeX Live 2022/dev/Debian) (preloaded format=pdflatex 2026.9.2)  5 SEP 2026 07:20
 entering extended mode
  restricted \write18 enabled.
  file:line:error style messages enabled.
@@ -980,12 +980,12 @@ Package pdftex.def Info: ../img/view_drivable.jpg  used on input line 866.
 (pdftex.def)             Requested size: 232.68716pt x 130.88539pt.
  [14 <../img/tablet_picker.png> <../img/view_segmentation.jpg> <../img/view_dri
 vable.jpg>] [15]
-Underfull \hbox (badness 2285) in paragraph at lines 1127--1128
+Underfull \hbox (badness 2285) in paragraph at lines 1126--1127
 []|\T1/cmr/bx/n/8 use this for LIO\T1/cmr/m/n/8 , not the
  []
 
 [16] [17] [18]
-Underfull \hbox (badness 10000) in paragraph at lines 1358--1360
+Underfull \hbox (badness 10000) in paragraph at lines 1357--1359
 []|\T1/cmtt/m/n/8 set -u \T1/cmr/m/n/8 across ROS's \T1/cmtt/m/n/8 setup.bash\T
 1/cmr/m/n/8 . Use \T1/cmtt/m/n/8 source_ros \T1/cmr/m/n/8 from
  []
@@ -995,8 +995,8 @@ Package rerunfilecheck Info: File `ugv.out' has not changed.
 (rerunfilecheck)             Checksum: C1E1E88B52B539C32C48587875EA2872;9173.
  ) 
 Here is how much of TeX's memory you used:
- 27978 strings out of 480247
- 541576 string characters out of 5896152
+ 27977 strings out of 480247
+ 541561 string characters out of 5896152
  1210065 words of memory out of 5000000
  45299 multiletter control sequences out of 15000+600000
  483095 words of font info for 54 fonts, out of 8000000 for 9000
@@ -1029,10 +1029,10 @@ msfonts/cm/cmsy10.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfont
 s/cm/cmsy5.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cm
 sy7.pfb></usr/share/texlive/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy8.pfb
 >
-Output written on ugv.pdf (19 pages, 6347018 bytes).
+Output written on ugv.pdf (19 pages, 6346987 bytes).
 PDF statistics:
- 1235 PDF objects out of 1440 (max. 8388607)
- 542 compressed objects within 6 object streams
- 199 named destinations out of 1000 (max. 500000)
+ 1233 PDF objects out of 1440 (max. 8388607)
+ 540 compressed objects within 6 object streams
+ 198 named destinations out of 1000 (max. 500000)
  13276 words of extra memory for PDF output out of 14400 (max. 10000000)
 

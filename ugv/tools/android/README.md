@@ -1,0 +1,47 @@
+# The console, as an APK
+
+`dist/ugv-console-debug.apk` is committed — 3.8 MB, `id.pindad.ugv.console`,
+`minSdk` 22, so Android 5.1 and up. Install it and it works; nothing here has to
+be built to use the vehicle.
+
+## Rebuilding it
+
+Only needed after editing `ugv/tools/tablet/`. Everything runs in `ugv:android`
+— a JDK, Node and the Android SDK — so no toolchain is installed on the machine.
+
+```bash
+cd docker && docker compose build android          # once
+docker compose run --rm \
+  -e HOST_UID=$(id -u) -e HOST_GID=$(id -g) android \
+  bash -lc 'cd /workspace/ugv/ugv/tools/android \
+    && npm install --no-audit --no-fund \
+    && npx cap sync android \
+    && cd android && ./gradlew assembleDebug'
+cp android/app/build/outputs/apk/debug/app-debug.apk ../../../dist/ugv-console-debug.apk
+```
+
+`cap sync` before gradle is not optional. Skipping it builds an APK containing
+the **previous** `app.js`, silently — the hardest kind of bug to see, because
+everything succeeds.
+
+## Three settings that matter
+
+They are in `android/app/src/main/AndroidManifest.xml` and `MainActivity.java`,
+and they are the difference between an APK that works in a field and one that
+works on a desk.
+
+| | |
+|---|---|
+| `usesCleartextTraffic` | rosbridge speaks `ws://`, and no certificate exists for a `100.x` address — the mesh is the encryption, WireGuard end to end. Without this Android blocks the socket silently. |
+| `FLAG_KEEP_SCREEN_ON` | Android's display timeout does not care that a vehicle is moving. |
+| `sensorLandscape` | Rotating mid-manoeuvre moves the joystick out from under the operator's thumb. |
+
+## Why a WebView and not native Java
+
+The APK wraps `ugv/tools/tablet/` — the same React app the browser gets. One
+codebase for browser, tablet and phone; a fix lands in all three. A native
+rewrite would have to reimplement rosbridge's protocol, a Leaflet map and a
+touch joystick to arrive back where the WebView already is.
+
+What the APK does buy is real: the assets ship inside it, so the vehicle runs
+`rosbridge` alone — nothing to load before the operator can see the camera.

@@ -703,7 +703,7 @@ is what puts them in one mesh. Then, every time:
 
 \begin{lstlisting}
 ./scripts/run/camera_segmentation.sh --devices 2 --no-gui   # the video
-./scripts/run/tablet.sh --camera 2                          # the console
+./scripts/run/tablet\_teleop.sh --camera 2                          # the console
 \end{lstlisting}
 
 \begin{warnbox}
@@ -807,23 +807,23 @@ connection from the other until both are on the same Tailscale account.
 or install the APK, which carries the whole interface inside it:
 
 \begin{lstlisting}
-./scripts/setup/android.sh             # builds in Docker -> dist/
-./scripts/setup/android.sh --install   # ...and pushes it over USB
+adb install -r dist/ugv-console-debug.apk    # or just copy it across
 \end{lstlisting}
 
-\textbf{3. On the vehicle, every time.} Two terminals. The first is the video
-and the segmentation; the second is the bridge the console talks to.
+\textbf{3. On the vehicle, every time.} One command. It starts the cameras, the
+segmentation engine, the bridge and the page, and one Ctrl-C stops all four.
 
 \begin{lstlisting}
-./scripts/run/camera_segmentation.sh --devices 0,2 --no-gui
-./scripts/run/tablet.sh
+./scripts/run/tablet_teleop.sh                # cameras 0,2
+./scripts/run/tablet_teleop.sh --devices 0    # just one
+./scripts/run/tablet_teleop.sh --no-camera    # vision already running
 \end{lstlisting}
 
 \noindent
-\code{-{}-no-gui} because nobody is looking at a window on the vehicle, and
-\code{-{}-devices 0,2} lists every camera the operator may want to switch
-between. \code{-{}-camera} on \code{tablet.sh} only picks which topic it checks
-for you at startup; it does not decide what the console shows.
+\code{-{}-devices} lists every camera the operator may want to switch between;
+it does not decide what the console shows, which is chosen on the device. If the
+cameras are already publishing, it says so and leaves them alone rather than
+fighting a second instance for the same \code{/dev/video} node.
 
 \textbf{4. On the device.} Enter the vehicle's \code{100.x} address and connect.
 It is remembered, so this is the only time it has to be typed.
@@ -956,8 +956,7 @@ is silencing an alarm without seeing what set it off.
 \subsection{The APK}
 
 \begin{lstlisting}
-./scripts/setup/android.sh             # builds in Docker -> dist/
-./scripts/setup/android.sh --install   # ...and pushes it over USB
+adb install -r dist/ugv-console-debug.apk    # or just copy it across
 \end{lstlisting}
 
 \noindent

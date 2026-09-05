@@ -79,7 +79,7 @@ Each of these starts the agent itself and opens a window. Nothing to run first.
 | [`run/lidar.sh`](scripts/run/lidar.sh) | the driver, and the MID-360 point cloud in rviz2 |
 | [`run/fastlio2.sh`](scripts/run/fastlio2.sh) | LiDAR-inertial odometry and the map it builds |
 | [`run/ekf_gps_imu.sh`](scripts/run/ekf_gps_imu.sh) | GNSS and IMU fused, on a map, with the coordinates |
-| [`run/tablet.sh`](scripts/run/tablet.sh) | the operator console, for a phone or tablet |
+| [`run/tablet_teleop.sh`](scripts/run/tablet_teleop.sh) | the operator console, for a phone or tablet |
 | [`run/rviz.sh`](scripts/run/rviz.sh) | the whole stack, in rviz2 |
 
 <div align="center">
@@ -93,7 +93,7 @@ Each of these starts the agent itself and opens a window. Nothing to run first.
 | <img src="docs/img/lidar_rviz.png" width="380"> | <img src="docs/img/fastlio2_rviz.png" width="380"> |
 | `lidar.sh` — MID-360, 20k points at 10 Hz | `fastlio2.sh` — odometry and the map |
 | <img src="docs/img/ekf_gps_imu.png" width="380"> | <img src="docs/img/tablet_console.png" width="380"> |
-| `ekf_gps_imu.sh` — GNSS + IMU fused | `tablet.sh` — the operator console |
+| `ekf_gps_imu.sh` — GNSS + IMU fused | `tablet_teleop.sh` — the operator console |
 
 </div>
 
@@ -115,15 +115,13 @@ and it runs in a container — nothing is installed on the machine.
 
 ```bash
 ./scripts/setup/starlink.sh         # once per machine: join the mesh
-./scripts/run/tablet.sh --camera 2  # the console, on the vehicle
+./scripts/run/tablet_teleop.sh --camera 2  # the console, on the vehicle
 ```
 
-Then open the printed `http://100.x:8080` on the tablet, or install the APK:
-
-```bash
-./scripts/setup/android.sh          # builds in Docker, into dist/
-./scripts/setup/android.sh --install  # ...and pushes it over USB
-```
+Then open the printed `http://100.x:8080` on the tablet — or install
+[`dist/ugv-console-debug.apk`](dist/ugv-console-debug.apk), which is committed
+and needs no toolchain to use. Rebuilding it, after editing the app, is in
+[`ugv/tools/android/`](ugv/tools/android/).
 
 > **zenoh-bridge-ros2dds is not installed and cannot be.** Every binary Eclipse
 > publish needs glibc 2.38; ROS 2 Humble is pinned to Ubuntu 22.04, which has
@@ -152,13 +150,12 @@ Every script, with what each one is for:
 </div>
 
 Camera full-bleed, the map top-left, joystick right, e-stop left. It is a React
-app — [`ugv/tools/tablet/`](ugv/tools/tablet/) — served by `tablet.sh` for a
+app — [`ugv/tools/tablet/`](ugv/tools/tablet/) — served by `tablet_teleop.sh` for a
 browser, and bundled by Capacitor into an APK for a device that should not need
 one. Same code either way, so a fix lands in all three at once.
 
 ```bash
-./scripts/run/tablet.sh --camera 2   # on the vehicle: rosbridge + the console
-./scripts/setup/android.sh           # the APK, built in Docker, into dist/
+./scripts/run/tablet_teleop.sh   # cameras, model, bridge and console — all of it
 ```
 
 There is **no build step** for the web app: React arrives through `htm` and

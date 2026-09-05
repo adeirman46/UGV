@@ -73,4 +73,8 @@ ugv/tools/android/android/build/
 ugv/tools/android/android/app/build/
 ugv/tools/android/android/.gradle/
 ugv/tools/android/android/local.properties
-dist/
+
+# dist/ is NOT ignored: the APK is committed. It is 3.8 MB, and an operator
+# should be able to clone this and install the console without a JDK, an
+# Android SDK and a Gradle download first. ugv/tools/android/README.md has the
+# rebuild, for when ugv/tools/tablet/ changes.

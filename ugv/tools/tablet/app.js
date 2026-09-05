@@ -422,7 +422,7 @@ function App() {
                        <div>can't reach ${host}</div>
                        <div style=${{ fontSize: 12, marginTop: 8, lineHeight: 1.7 }}>
                          open Tailscale on this device and check it is connected<br/>
-                         then, on the vehicle: ./scripts/run/tablet.sh
+                         then, on the vehicle: ./scripts/run/tablet_teleop.sh
                        </div>
                      </div>`
                    : html`<div>

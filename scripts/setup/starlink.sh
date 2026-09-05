@@ -24,7 +24,7 @@
 # Starlink gives you is CGNAT — no inbound connections, no port forwarding, no
 # public address — and that is precisely the problem Tailscale solves.
 #
-# Topics reach a phone or tablet over rosbridge — see scripts/run/tablet.sh.
+# Topics reach a phone or tablet over rosbridge — see scripts/run/tablet_teleop.sh.
 # There is no DDS bridge here and nothing that needs one: a tablet has no DDS
 # stack, so WebSocket is the whole transport.
 set -euo pipefail
