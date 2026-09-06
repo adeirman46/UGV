@@ -171,12 +171,29 @@ stop_tf_bridge() {
 # appended to one cloud. At 10 Hz over an hour that is real memory, so bank the
 # map every few minutes on a long drive rather than trusting one write at the
 # end of it.
-MAP_DIR="${UGV_PROJECT}/src/high_level/localization/vendor/FAST_LIO/PCD"
+MAP_DIR="${UGV_REPO}/outputs/map_pcd"
+
+# FAST_LIO writes through TWO paths and only one of them is configurable.
+#
+#   the map_save service  ->  map_file_path, a parameter, set below
+#   shutdown              ->  ROOT_DIR + "PCD/scans.pcd", compiled in
+#
+# ROOT_DIR is the vendored source directory, fixed at build time, so the second
+# path cannot be moved by any parameter. A symlink moves it instead: the node
+# writes where it always did, and the file lands in outputs/ with everything
+# else a run produces.
+VENDOR_PCD="${UGV_PROJECT}/src/high_level/localization/vendor/FAST_LIO/PCD"
 
 if [ "${SAVE_MAP}" = "1" ]; then
   mkdir -p "${MAP_DIR}"
-  args+=(-p "pcd_save.pcd_save_en:=true")
-  step "map: PCD/scans.pcd under the vendored FAST_LIO"
+  if [ ! -L "${VENDOR_PCD}" ]; then
+    rm -rf "${VENDOR_PCD}"
+    ln -s "${MAP_DIR}" "${VENDOR_PCD}" 2>/dev/null \
+      || warn "could not link ${VENDOR_PCD} — the map will land in the vendor tree"
+  fi
+  args+=(-p "pcd_save.pcd_save_en:=true"
+         -p "map_file_path:=${MAP_DIR}/scans.pcd")
+  step "map: outputs/map_pcd/scans.pcd"
   step "written when this stops CLEANLY — Ctrl-C, not kill -9"
   step "to bank it mid-drive, from another terminal:"
   step "   ./scripts/ugv.sh bash -lc \"ros2 service call /map_save std_srvs/srv/Trigger\""

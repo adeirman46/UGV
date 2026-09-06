@@ -78,3 +78,9 @@ ugv/tools/android/android/local.properties
 # should be able to clone this and install the console without a JDK, an
 # Android SDK and a Gradle download first. ugv/tools/android/README.md has the
 # rebuild, for when ugv/tools/tablet/ changes.
+
+# Run output — point clouds, voxel grids. Kept out of git by outputs/.gitignore
+# too; this is the belt to that pair of braces, because a 400 MB survey landing
+# in a commit is not something to discover after pushing.
+outputs/**/*.pcd
+outputs/**/*.vdb

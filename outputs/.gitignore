@@ -1,0 +1,8 @@
+# Run output: point clouds, voxel grids, whatever else a drive produces. Large,
+# regenerable, and not source. The directories are kept so scripts can write
+# into them without a mkdir race; their contents are not.
+*
+!.gitignore
+!README.md
+!map_pcd/
+!map_voxel/

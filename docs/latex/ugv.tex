@@ -1353,9 +1353,13 @@ match against — not a prerequisite.
 \end{lstlisting}
 
 \noindent
-Writes \code{PCD/scans.pcd} into the vendored FAST\_LIO tree, because that path
-is compiled in as \code{ROOT\_DIR}. The directory is bind-mounted, so the file
-lands on the host.
+Writes \code{outputs/map\_pcd/scans.pcd}.
+
+FAST\_LIO has two write paths and only one takes a parameter: the
+\code{map\_save} service honours \code{map\_file\_path}, while the shutdown
+write is \code{ROOT\_DIR + "PCD/scans.pcd"}, compiled in at build time and
+unmovable. A symlink moves it anyway — the node writes where it always did, and
+the file arrives in \code{outputs/} with everything else a run produces.
 
 \begin{warnbox}
 \footnotesize
@@ -1385,7 +1389,7 @@ STVL exposes a \code{save\_grid} service that writes OpenVDB. There is no
 periodic writer inside the layer, so the script calls it every
 \code{-{}-every} seconds (120 by default) and once more on the way out ---
 before the teardown, because \code{save\_grid} needs the node it is asking.
-Files land in \code{ugv/maps/}.
+Files land in \code{outputs/map\_voxel/}.
 
 \code{-{}-save-map} also turns on STVL's \code{mapping\_mode}, and that is the
 part that matters for a survey. A voxel normally decays after

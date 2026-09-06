@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Look at a map that was recorded earlier.
 #
-#   ./scripts/run/map.sh                      the newest map in ugv/maps/
+#   ./scripts/run/map.sh                      the newest map in outputs/
 #   ./scripts/run/map.sh path/to/scans.pcd
 #   ./scripts/run/map.sh --list               what has been recorded
 #   ./scripts/run/map.sh file.pcd --size 0.05
 #
 # ── The two files a survey leaves ───────────────────────────────────────────
 #
-#   PCD/scans.pcd            FAST-LIO2's registered cloud — every point the
-#                            LiDAR returned, in the odometry frame
-#   maps/voxels_*.pcd        the STVL grid, one point per occupied voxel
+#   outputs/map_pcd/scans.pcd     FAST-LIO2's registered cloud — every point
+#                                 the LiDAR returned, in the odometry frame
+#   outputs/map_voxel/*.pcd       the STVL grid, one point per occupied voxel
 #
 # Both open here, through pcl_ros's pcd_to_pointcloud, and both are drawn in
 # `map` so two of them can be loaded at once and compared.
@@ -41,8 +41,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-MAPS="${UGV_PROJECT}/maps"
-PCD_DIR="${UGV_PROJECT}/src/high_level/localization/vendor/FAST_LIO/PCD"
+MAPS="${UGV_REPO}/outputs/map_voxel"
+PCD_DIR="${UGV_REPO}/outputs/map_pcd"
 
 if [ "${LIST}" = "1" ]; then
   heading "recorded maps"
@@ -90,7 +90,7 @@ if ! in_container && [ -n "${FILE}" ]; then
   case "${FILE}" in
     "${UGV_REPO}"/*) FILE="/workspace/${FILE#"${UGV_REPO}"/}" ;;
     *) die "${FILE} is outside the repo, so the container cannot see it.
-     Copy it under ugv/maps/ first." ;;
+     Copy it under outputs/ first." ;;
   esac
   UGV_ARGV=("${FILE}")
   [ "${SIZE}" != "0.03" ] && UGV_ARGV+=(--size "${SIZE}") || true

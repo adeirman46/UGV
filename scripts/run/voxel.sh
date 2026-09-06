@@ -79,7 +79,7 @@ heading "3-D occupancy"
 #
 # The cost is memory that only grows, so this is a mode you turn on for a survey
 # and off again, not something to leave running.
-MAP_DIR="${UGV_PROJECT}/maps"
+MAP_DIR="${UGV_REPO}/outputs/map_voxel"
 MAP_PID=""
 
 save_voxels() {
@@ -263,7 +263,7 @@ if [ -n "${LC}" ]; then
     # crash, a flat battery or a kill -9 otherwise leaves nothing at all.
     ( while sleep "${MAP_EVERY}"; do save_voxels; done ) &
     MAP_PID=$!
-    step "banking the map every ${MAP_EVERY}s into ugv/maps/"
+    step "banking the map every ${MAP_EVERY}s into outputs/map_voxel/"
   fi
 else
   warn "no costmap lifecycle node appeared — it publishes nothing until activated"
