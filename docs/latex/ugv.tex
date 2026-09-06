@@ -1415,6 +1415,32 @@ not, the fault is TF or a height band --- not the sensor. That halves the
 search space at a glance, and it is the question that otherwise costs an
 afternoon.
 
+\subsection{Looking at one afterwards}
+
+\begin{lstlisting}
+./scripts/run/map.sh                     # the newest recording
+./scripts/run/map.sh --list              # what a survey left behind
+./scripts/run/map.sh path/to/scans.pcd
+\end{lstlisting}
+
+\noindent
+Opens the cloud in rviz through \code{pcl\_ros}'s \code{pcd\_to\_pointcloud}, in
+frame \code{map}, coloured by height. Flat colour makes a map a smear; Z is
+what separates a kerb from a wall from an overhang at a glance. Both files land
+in the same frame, so two can be loaded at once and compared.
+
+\begin{warnbox}
+\footnotesize
+\textbf{The \code{.vdb} cannot be opened on this machine.} The image ships
+\code{libopenvdb} but no \code{vdb\_print}, no \code{vdb\_view} and no Python
+bindings, so STVL's own format is write-only here: right for reloading a grid
+INTO STVL, useless for looking at one.
+
+\code{voxel.sh -{}-save-map} therefore writes a \code{.pcd} of the same grid
+beside it, from the marker cubes' centres. That is the file \code{map.sh} reads,
+and it is what lets the voxel grid be put next to the LiDAR cloud.
+\end{warnbox}
+
 \subsection{Which map to keep}
 
 Both, the first time.
