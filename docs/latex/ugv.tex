@@ -1318,6 +1318,117 @@ error at runtime.}
 
 % ═══════════════════════════════════════════════════════════════════════════════
 \newpage
+\section{Mapping a site}
+
+Drive the vehicle around and keep what it saw. Two maps come out, from two
+different things, and they fail differently — record both on a first survey.
+
+\subsection{No wheel odometry is needed}
+
+This is worth stating plainly, because it is the usual reason people wait.
+
+\textbf{FAST-LIO2 IS the odometry.} It is tightly-coupled LiDAR-\emph{inertial}
+odometry: the MID-360's scans against the MID-360's OWN IMU, which sits inside
+the same housing and runs at 200\,Hz.
+
+\begin{lstlisting}
+lid_topic: /livox/lidar
+imu_topic: /livox/imu        <- the sensor's own IMU, not the Yahboom
+\end{lstlisting}
+
+\noindent
+Nothing in that chain reads a wheel encoder, a GNSS fix or the hull IMU. Plug in
+the LiDAR and it produces \code{odom\,\textrightarrow\,base\_link} on its own.
+The same is true of the voxel grid: LiDAR, its IMU, and the cameras is a
+complete set.
+
+Wheel odometry, when it arrives, is a \emph{second} estimate to fuse — better
+through a turn on loose ground, where tracks slip and the LiDAR has nothing to
+match against — not a prerequisite.
+
+\subsection{The point cloud}
+
+\begin{lstlisting}
+./scripts/run/fastlio2.sh --save-map
+\end{lstlisting}
+
+\noindent
+Writes \code{PCD/scans.pcd} into the vendored FAST\_LIO tree, because that path
+is compiled in as \code{ROOT\_DIR}. The directory is bind-mounted, so the file
+lands on the host.
+
+\begin{warnbox}
+\footnotesize
+\textbf{It writes on a CLEAN shutdown only.} Ctrl-C, and let it exit.
+\code{kill -9} discards the whole drive with no message — the write happens in
+the shutdown path. The script's trap sends INT and then WAITS for exactly this
+reason.
+
+Upstream's own comment warns the accumulation ``may lead to memory crash'':
+every scan is appended to one cloud in memory. At 10\,Hz over an hour that is
+real. On a long survey, bank it without stopping:
+
+\begin{lstlisting}
+./scripts/ugv.sh bash -lc "ros2 service call /map_save std_srvs/srv/Trigger"
+\end{lstlisting}
+\end{warnbox}
+
+\subsection{The voxel grid}
+
+\begin{lstlisting}
+./scripts/run/voxel.sh --save-map --devices 2
+./scripts/run/voxel.sh --save-map --every 60
+\end{lstlisting}
+
+\noindent
+STVL exposes a \code{save\_grid} service that writes OpenVDB. There is no
+periodic writer inside the layer, so the script calls it every
+\code{-{}-every} seconds (120 by default) and once more on the way out ---
+before the teardown, because \code{save\_grid} needs the node it is asking.
+Files land in \code{ugv/maps/}.
+
+\code{-{}-save-map} also turns on STVL's \code{mapping\_mode}, and that is the
+part that matters for a survey. A voxel normally decays after
+\code{voxel\_decay} seconds of not being seen --- correct for driving, where the
+world behind you is not evidence, and exactly wrong for mapping, where a loop
+fades at its start before you close it. With decay off, memory only grows, so
+this is a mode you turn on for a survey and off again.
+
+\subsection{Watching it happen}
+
+\code{voxel.sh} without \code{-{}-no-gui} opens rviz on four layers at once:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Voxel grid (STVL)} & the marked cubes --- the point of the view \\
+\textbf{LiDAR}             & \code{/livox/lidar} raw, for comparison \\
+\textbf{Camera obstacles}  & \code{/camera\_costmap\_layer}, red boxes \\
+\textbf{Costmap 2-D}       & the flattening the planner actually reads \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The comparison is deliberate. If the LiDAR cloud is there and the voxels are
+not, the fault is TF or a height band --- not the sensor. That halves the
+search space at a glance, and it is the question that otherwise costs an
+afternoon.
+
+\subsection{Which map to keep}
+
+Both, the first time.
+
+The PCD is the evidence: every point the LiDAR returned, in the odometry frame,
+re-processable later at a different resolution. The VDB is what the planner
+actually reasoned about, at 10\,cm, after height filtering and decay.
+
+When the two disagree, the disagreement is the finding --- a cell the LiDAR
+clearly saw and the grid never marked is a height band or a transform, and it
+is far easier to see with both files in front of you than with either alone.
+
+% ═══════════════════════════════════════════════════════════════════════════════
+\newpage
 \section{Build order}
 
 \begin{center}
