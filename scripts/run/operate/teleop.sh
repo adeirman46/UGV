@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Drive the vehicle by hand.
 #
-#   ./scripts/run/operate/teleop.sh          keyboard
+#   ./scripts/run/operate/teleop.sh              WASD
+#   TWIST_KB=1 ./scripts/run/operate/teleop.sh   the old u/i/o layout          keyboard
 #   ./scripts/run/operate/teleop.sh --joy    gamepad
 #
 # Stage 1 of docs/algorithms.md, and the first thing to get working after the
@@ -48,4 +49,12 @@ ros2 pkg prefix teleop_twist_keyboard >/dev/null 2>&1 \
   || die "teleop_twist_keyboard is not installed (it is in the 'full' image profile)"
 heading "keyboard teleop — this window must keep focus"
 step "closing this window stops the vehicle (300 ms command timeout)"
-exec ros2 run teleop_twist_keyboard teleop_twist_keyboard
+# WASD by default. teleop_twist_keyboard's layout is a numeric keypad grid
+# (u i o / j k l) that nobody who has played a game will guess, and this is a
+# vehicle people drive rather than a manipulator people jog.
+#
+# --twist-keyboard keeps the old one, for anyone who prefers it.
+if [ "${TWIST_KB:-0}" = "1" ]; then
+  exec ros2 run teleop_twist_keyboard teleop_twist_keyboard
+fi
+exec python3 "${UGV_PROJECT}/tools/sim/wasd.py"

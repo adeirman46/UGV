@@ -14,6 +14,46 @@
   <xacro:arg name="use_meshes" default="false"/>
   <xacro:include filename="$(find ugv_description)/urdf/ugv.urdf.xacro"/>
 
+  <!-- ── Wheels, for the simulator only ──────────────────────────────────
+       DiffDrive actuates JOINTS, and the vehicle's track joints are `fixed` —
+       correct there, because a track does not rotate in TF and nothing
+       publishes a joint state for it. Fixed joints cannot be driven, so the
+       plugin loaded, found nothing to turn, and published no odometry at all.
+
+       Two continuous joints are added HERE rather than in ugv.urdf.xacro, so
+       the vehicle's description stays a description of the vehicle. The wheels
+       sit at the rear sprockets — which is what actually drives — and are
+       small dark cylinders inside the track line, where they are hidden. -->
+  <xacro:macro name="sim_wheel" params="side reflect">
+    <link name="sim_wheel_${side}">
+      <!-- NO visual. The vehicle has tracks, and the sprockets are already in
+           the CAD mesh — drawing a cylinder over them put a pair of cartoon
+           wheels through the hull. This link exists so DiffDrive has a joint to
+           turn; it should never be seen. -->
+      <collision>
+        <geometry><cylinder radius="0.149" length="0.12"/></geometry>
+      </collision>
+      <inertial>
+        <mass value="12.0"/>
+        <inertia ixx="0.09" ixy="0" ixz="0" iyy="0.09" iyz="0" izz="0.13"/>
+      </inertial>
+    </link>
+    <joint name="sim_wheel_${side}_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="sim_wheel_${side}"/>
+      <!-- At the REAR sprockets: that is the driven pair on this vehicle.
+           z = 0, NOT -hull_z. The wheel's CENTRE has to sit one radius above
+           the ground, and base_link is exactly one radius (0.149 m) up — so
+           centring it on base_link puts its lowest point level with the hull's.
+           At -0.149 the wheels reached 0.149 m below the tracks and the whole
+           vehicle stood on them, hovering that much above the ground. -->
+      <origin xyz="-0.95 ${reflect * 0.6665} 0" rpy="-1.5708 0 0"/>
+      <axis xyz="0 0 1"/>
+    </joint>
+  </xacro:macro>
+  <xacro:sim_wheel side="left"  reflect="1"/>
+  <xacro:sim_wheel side="right" reflect="-1"/>
+
   <!-- ── Drive ────────────────────────────────────────────────────────────
        DiffDrive, not a track model. gz has no tracked-vehicle plugin, and a
        skid-steer tracked hull IS a differential drive as far as /cmd_vel is
@@ -25,9 +65,9 @@
        dominant error on loose ground. Do not tune a controller's turning
        against this and expect the field to agree. -->
   <gazebo>
-    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
-      <left_joint>track_left_joint</left_joint>
-      <right_joint>track_right_joint</right_joint>
+    <plugin filename="ignition-gazebo-diff-drive-system" name="ignition::gazebo::systems::DiffDrive">
+      <left_joint>sim_wheel_left_joint</left_joint>
+      <right_joint>sim_wheel_right_joint</right_joint>
       <wheel_separation>1.333</wheel_separation>
       <wheel_radius>0.149</wheel_radius>
       <odom_publish_frequency>50</odom_publish_frequency>

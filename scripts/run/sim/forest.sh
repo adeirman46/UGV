@@ -62,7 +62,7 @@ fi
 
 source_ros
 
-command -v gz >/dev/null 2>&1 || die "gazebo is not in this image.
+command -v ign >/dev/null 2>&1 || die "gazebo is not in this image.
    It is development-only, so make sure WITH_SIM is not 0:
      cd docker && docker compose build dev"
 
@@ -96,7 +96,7 @@ PIDS=()
 cleanup() {
   trap - INT TERM EXIT
   for (( i=${#PIDS[@]}-1 ; i>=0 ; i-- )); do kill "${PIDS[i]}" 2>/dev/null || true; done
-  pkill -f 'gz sim' 2>/dev/null || true
+  pkill -f 'ign gazebo' 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup INT TERM EXIT

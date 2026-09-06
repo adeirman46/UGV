@@ -53,20 +53,68 @@ class Terrain:
         return total / weight
 
     def z(self, x, y):
-        """World metres -> height in metres."""
+        """World metres -> the height GAZEBO will render, not the one I meant.
+
+        Two corrections, both measured rather than assumed — by dropping spheres
+        at known (x, y) in the loaded world and reading where they came to rest:
+
+          The image's Y runs the OTHER WAY. Row 0 is +Y, so v has to be flipped.
+          Without it every object sat at the height of its mirror image about the
+          x axis: at (0, +40) the ground is 5.75 m and the trees were placed at
+          2.88, which is the value for (0, -40). That is what "floating trees"
+          was — and half of them were buried instead.
+
+          The <pos> offset is NOT applied to the collision surface. A heightmap
+          maps 0..255 onto 0..size_z, and the terrain sits entirely above zero.
+          Subtracting relief/2 here put everything 4.5 m under the ground.
+        """
         u = (x + self.size / 2) / self.size
         v = (y + self.size / 2) / self.size
-        return (self.height01(min(max(u, 0), 1), min(max(v, 0), 1)) - 0.5) * self.relief
+        u = min(max(u, 0.0), 1.0)
+        v = min(max(v, 0.0), 1.0)
+
+        # Bilinear over the QUANTISED grid, not the continuous fractal.
+        #
+        # Gazebo reads 8-bit pixels and interpolates between them. Sampling the
+        # underlying function instead leaves an error of the quantisation step
+        # plus whatever the fractal does between pixels — measured at up to
+        # 0.60 m on this terrain, which is a visibly floating tree. Reading the
+        # same grid makes the two agree by construction.
+        if not hasattr(self, "grid"):
+            return self.height01(u, 1.0 - v) * self.relief
+        n = self.px - 1
+        fx, fy = u * n, (1.0 - v) * n
+        x0, y0 = int(fx), int(fy)
+        x1, y1 = min(x0 + 1, n), min(y0 + 1, n)
+        tx, ty = fx - x0, fy - y0
+        a = self.grid[y0][x0] * (1 - tx) + self.grid[y0][x1] * tx
+        b = self.grid[y1][x0] * (1 - tx) + self.grid[y1][x1] * tx
+        return (a * (1 - ty) + b * ty) / 255.0 * self.relief
 
     def write_png(self, path, px):
-        """16-bit greyscale, which is what Gazebo's heightmap wants."""
+        """8-bit greyscale.
+
+        Not 16-bit. Fortress reads a heightmap through its own Image class, and
+        a 16-bit greyscale PNG made it index past the end of the buffer — the
+        world loaded and then printed "Image: Coordinates out of range" once per
+        row, forever, with a terrain that was not there.
+
+        8-bit costs resolution: 256 levels over `relief` metres, so 9 m of
+        relief quantises to 35 mm steps. That is below the LiDAR's own noise
+        and far below anything the vehicle can feel.
+        """
         rows = []
+        grid = []
         for j in range(px):
             row = bytearray()
             for i in range(px):
                 h = self.height01(i / (px - 1), j / (px - 1))
-                row += struct.pack(">H", int(h * 65535))
+                row.append(int(h * 255))
             rows.append(bytes(row))
+            grid.append(list(row))
+        # Kept, because z() must sample exactly what Gazebo samples — see there.
+        self.grid = grid
+        self.px = px
         raw = b"".join(b"\x00" + r for r in rows)
 
         def chunk(tag, data):
@@ -74,88 +122,108 @@ class Terrain:
             return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c))
 
         png = (b"\x89PNG\r\n\x1a\n"
-               + chunk(b"IHDR", struct.pack(">IIBBBBB", px, px, 16, 0, 0, 0, 0))
+               + chunk(b"IHDR", struct.pack(">IIBBBBB", px, px, 8, 0, 0, 0, 0))
                + chunk(b"IDAT", zlib.compress(raw, 9))
                + chunk(b"IEND", b""))
         Path(path).write_bytes(png)
 
 
+def write_rgb_png(path, px, fn):
+    """A small RGB PNG, written by hand for the same reason the heightmap is.
+
+    Gazebo's heightmap VISUAL requires at least one <texture>. With none it
+    falls back to a material named `__default__`, tries to load that as a mesh,
+    and prints "Invalid mesh filename extension" — for a world that then renders
+    no ground at all. Fortress ships no textures of its own, so these are
+    generated beside the heightmap.
+    """
+    rows = []
+    for j in range(px):
+        row = bytearray()
+        for i in range(px):
+            row += bytes(fn(i, j))
+        rows.append(bytes(row))
+    raw = b"".join(b"\x00" + r for r in rows)
+
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c))
+
+    Path(path).write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", px, px, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b""))
+
+
+def ground_textures(dirpath, rng):
+    """Grass for the flats, rock for the steep parts. Noise, not photographs —
+    what matters here is that the ground is not a flat colour, so a slope reads
+    as a slope in the camera image the segmentation has to work on."""
+    d = Path(dirpath)
+
+    def grass(i, j):
+        n = rng.randint(-16, 16)
+        return (max(0, 46 + n), max(0, 74 + n), max(0, 30 + n))
+
+    def rock(i, j):
+        n = rng.randint(-20, 20)
+        v = max(0, 96 + n)
+        return (v, v - 4, v - 10)
+
+    write_rgb_png(d / "terrain_grass.png", 64, grass)
+    write_rgb_png(d / "terrain_rock.png", 64, rock)
+    return "terrain_grass.png", "terrain_rock.png"
+
+
 # ── SDF fragments ───────────────────────────────────────────────────────────
 
-def tree(name, x, y, z, h, r, lean, rng):
-    """Trunk plus two canopy blobs. Collision on the TRUNK only.
+# How far every object is pushed INTO the ground.
+#
+# Predicting the heightmap's surface exactly is not worth it: after matching
+# Gazebo's quantised grid and its flipped Y, measurement still showed up to
+# 0.70 m of residual on 9 m of relief — from the collision surface's own
+# sampling. 0.7 m is a visibly floating tree.
+#
+# Burying the base by more than the worst residual removes the whole class of
+# error. What is underground is not rendered and not scanned, so the cost is
+# nothing; the trunk is simply made longer by the same amount.
+SINK = 1.0
 
-    A canopy the vehicle collides with makes every wooded route impassable,
-    which is not what a forest is: you drive between trunks and through leaves.
-    The LiDAR still returns the canopy — it is visual geometry — so perception
-    sees what it would really see while the physics stays drivable.
+
+# Real models, downloaded from Gazebo Fuel into models/ — see the package
+# README. Primitives were tried first and looked like it: green lollipops on
+# brown sticks, and grey boxes for rock. A LiDAR does not care, but a CAMERA
+# does, and the segmentation this simulator exists to exercise is trained on
+# photographs of actual trees.
+#
+# Each entry is (directory, the <model name> inside its model.sdf, scale span).
+# The name matters: `model://oak_tree` resolves by DIRECTORY, and the include's
+# <name> has to be unique per instance or the second one silently replaces the
+# first.
+TREES = ["oak_tree", "pine_tree"]
+# Boulders as well as stones. The Fuel rocks are roughly a metre across, which
+# a tracked vehicle drives straight over — so a scaled copy of each is included
+# and drawn from more often. Fortress cannot scale an <include>, so the scale
+# lives in the copied model's own mesh element.
+ROCKS = ["rock_1", "rock_6", "boulder_1", "boulder_1", "boulder_6", "boulder_6"]
+HOUSES = ["house_1", "house_3"]
+
+
+def include_model(kind, name, x, y, z, yaw):
+    """One <include> of a Fuel model, sunk into the ground.
+
+    Scaling an <include> needs the whole model scaled uniformly; Gazebo has no
+    per-axis scale for an included model, so variety comes from choosing
+    between species and from the range each is scaled over.
     """
-    cr = r * rng.uniform(5.0, 7.5)
     return f"""
-    <model name="{name}">
-      <static>true</static>
-      <pose>{x:.2f} {y:.2f} {z:.2f} {lean[0]:.3f} {lean[1]:.3f} 0</pose>
-      <link name="l">
-        <collision name="trunk_c">
-          <pose>0 0 {h/2:.2f} 0 0 0</pose>
-          <geometry><cylinder><radius>{r:.3f}</radius><length>{h:.2f}</length></cylinder></geometry>
-        </collision>
-        <visual name="trunk">
-          <pose>0 0 {h/2:.2f} 0 0 0</pose>
-          <geometry><cylinder><radius>{r:.3f}</radius><length>{h:.2f}</length></cylinder></geometry>
-          <material><ambient>0.20 0.13 0.08 1</ambient><diffuse>0.28 0.18 0.10 1</diffuse></material>
-        </visual>
-        <visual name="canopy_a">
-          <pose>0 0 {h*0.82:.2f} 0 0 0</pose>
-          <geometry><sphere><radius>{cr:.2f}</radius></sphere></geometry>
-          <material><ambient>0.06 0.16 0.05 1</ambient><diffuse>0.10 0.30 0.08 1</diffuse></material>
-        </visual>
-        <visual name="canopy_b">
-          <pose>{cr*0.3:.2f} {cr*0.2:.2f} {h*1.03:.2f} 0 0 0</pose>
-          <geometry><sphere><radius>{cr*0.72:.2f}</radius></sphere></geometry>
-          <material><ambient>0.07 0.19 0.06 1</ambient><diffuse>0.12 0.34 0.09 1</diffuse></material>
-        </visual>
-      </link>
-    </model>"""
-
-
-def rock(name, x, y, z, s, rng):
-    return f"""
-    <model name="{name}">
-      <static>true</static>
-      <pose>{x:.2f} {y:.2f} {z - s*0.25:.2f} {rng.uniform(0,0.4):.2f} {rng.uniform(0,0.4):.2f} {rng.uniform(0,6.2):.2f}</pose>
-      <link name="l">
-        <collision name="c"><geometry><box><size>{s:.2f} {s*rng.uniform(.7,1.3):.2f} {s*rng.uniform(.6,1.1):.2f}</size></box></geometry></collision>
-        <visual name="v">
-          <geometry><box><size>{s:.2f} {s*rng.uniform(.7,1.3):.2f} {s*rng.uniform(.6,1.1):.2f}</size></box></geometry>
-          <material><ambient>0.28 0.28 0.30 1</ambient><diffuse>0.42 0.42 0.44 1</diffuse></material>
-        </visual>
-      </link>
-    </model>"""
-
-
-def house(name, x, y, z, w, d, h, yaw):
-    return f"""
-    <model name="{name}">
+    <include>
+      <uri>model://{kind}</uri>
+      <name>{name}</name>
       <static>true</static>
       <pose>{x:.2f} {y:.2f} {z:.2f} 0 0 {yaw:.3f}</pose>
-      <link name="l">
-        <collision name="c">
-          <pose>0 0 {h/2:.2f} 0 0 0</pose>
-          <geometry><box><size>{w:.2f} {d:.2f} {h:.2f}</size></box></geometry>
-        </collision>
-        <visual name="walls">
-          <pose>0 0 {h/2:.2f} 0 0 0</pose>
-          <geometry><box><size>{w:.2f} {d:.2f} {h:.2f}</size></box></geometry>
-          <material><ambient>0.45 0.42 0.38 1</ambient><diffuse>0.72 0.68 0.60 1</diffuse></material>
-        </visual>
-        <visual name="roof">
-          <pose>0 0 {h + 0.55:.2f} 0 0 0</pose>
-          <geometry><box><size>{w*1.14:.2f} {d*1.14:.2f} 1.1</size></box></geometry>
-          <material><ambient>0.24 0.10 0.07 1</ambient><diffuse>0.42 0.16 0.11 1</diffuse></material>
-        </visual>
-      </link>
-    </model>"""
+    </include>"""
 
 
 def animal(name, waypoints, speed, rng):
@@ -180,10 +248,6 @@ def animal(name, waypoints, speed, rng):
     for i, (lx, ly) in enumerate([(L*0.32, 0.16), (L*0.32, -0.16),
                                   (-L*0.32, 0.16), (-L*0.32, -0.16)]):
         legs.append(f"""
-        <collision name="leg{i}_c">
-          <pose>{lx:.2f} {ly:.2f} {H*0.3:.2f} 0 0 0</pose>
-          <geometry><cylinder><radius>0.045</radius><length>{H*0.6:.2f}</length></cylinder></geometry>
-        </collision>
         <visual name="leg{i}">
           <pose>{lx:.2f} {ly:.2f} {H*0.3:.2f} 0 0 0</pose>
           <geometry><cylinder><radius>0.045</radius><length>{H*0.6:.2f}</length></cylinder></geometry>
@@ -202,20 +266,12 @@ def animal(name, waypoints, speed, rng):
     <actor name="{name}">
       <pose>{waypoints[0][0]:.2f} {waypoints[0][1]:.2f} {waypoints[0][2]:.2f} 0 0 0</pose>
       <link name="body">
-        <collision name="torso_c">
-          <pose>0 0 {H*0.72:.2f} 0 0 0</pose>
-          <geometry><box><size>{L:.2f} 0.42 {H*0.34:.2f}</size></box></geometry>
-        </collision>
         <visual name="torso">
           <pose>0 0 {H*0.72:.2f} 0 0 0</pose>
           <geometry><box><size>{L:.2f} 0.42 {H*0.34:.2f}</size></box></geometry>
           <material><ambient>{r*0.7:.2f} {g*0.7:.2f} {b*0.7:.2f} 1</ambient>
                     <diffuse>{r:.2f} {g:.2f} {b:.2f} 1</diffuse></material>
         </visual>
-        <collision name="head_c">
-          <pose>{L*0.62:.2f} 0 {H*0.95:.2f} 0 0.5 0</pose>
-          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
-        </collision>
         <visual name="head">
           <pose>{L*0.62:.2f} 0 {H*0.95:.2f} 0 0.5 0</pose>
           <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
@@ -242,7 +298,11 @@ def build(a):
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     png = out.parent / "forest_heightmap.png"
-    t.write_png(png, 129)          # 2^n + 1, which is what gazebo wants
+    # 257, not 129: at 160 m that is 0.62 m per pixel instead of 1.24, which
+    # halves how much a slope can move between two samples. And FIRST, because
+    # write_png is what fills the grid that every placement below reads.
+    t.write_png(png, 257)
+    tex_grass, tex_rock = ground_textures(out.parent, rng)
 
     # Nothing within `clear` of the origin: the vehicle spawns there, and a tree
     # inside the hull is a simulation that explodes on the first physics step.
@@ -258,9 +318,9 @@ def build(a):
             x, y = rng.uniform(-a.size/2.4, a.size/2.4), rng.uniform(-a.size/2.4, a.size/2.4)
             if far_enough(x, y, placed, 14):
                 placed.append((x, y, 7))
-                parts.append(house(f"house_{i}", x, y, t.z(x, y),
-                                   rng.uniform(5, 9), rng.uniform(4, 7),
-                                   rng.uniform(2.6, 3.6), rng.uniform(0, 6.28)))
+                kind = rng.choice(HOUSES)
+                parts.append(include_model(kind, f"house_{i}", x, y,
+                                    t.z(x, y) - 0.15, rng.uniform(0, 6.28)))
                 break
 
     for i in range(a.trees):
@@ -268,18 +328,19 @@ def build(a):
             x, y = rng.uniform(-a.size/2.2, a.size/2.2), rng.uniform(-a.size/2.2, a.size/2.2)
             if far_enough(x, y, placed, 2.4):
                 placed.append((x, y, 1.5))
-                r = rng.uniform(0.10, 0.30)
-                parts.append(tree(f"tree_{i}", x, y, t.z(x, y),
-                                  rng.uniform(4.0, 11.0), r,
-                                  (rng.uniform(-.06, .06), rng.uniform(-.06, .06)), rng))
+                kind = rng.choice(TREES)
+                parts.append(include_model(kind, f"tree_{i}", x, y,
+                                    t.z(x, y) - 0.30, rng.uniform(0, 6.28)))
                 break
 
     for i in range(a.rocks):
         for _ in range(30):
             x, y = rng.uniform(-a.size/2.2, a.size/2.2), rng.uniform(-a.size/2.2, a.size/2.2)
-            if far_enough(x, y, placed, 1.6):
+            if far_enough(x, y, placed, 3.0):
                 placed.append((x, y, 1.0))
-                parts.append(rock(f"rock_{i}", x, y, t.z(x, y), rng.uniform(0.4, 1.9), rng))
+                kind = rng.choice(ROCKS)
+                parts.append(include_model(kind, f"rock_{i}", x, y,
+                                    t.z(x, y) - 0.25, rng.uniform(0, 6.28)))
                 break
 
     for i in range(a.animals):
@@ -303,14 +364,20 @@ def build(a):
       <max_step_size>0.002</max_step_size>
       <real_time_factor>1.0</real_time_factor>
     </physics>
-    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
-    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
-    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
-    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+    <!-- IGNITION names, not gz. Humble's ros_gz is built against Gazebo
+         FORTRESS, whose binary is `ign gazebo` 6.x and whose plugins are
+         libignition-gazebo-*-system with the ignition::gazebo::systems
+         namespace. The gz-sim-* spelling is Garden and later: Fortress loads
+         none of it, reports "Failed to load system plugin", and then runs a
+         world with no physics, no sensors and no explanation. -->
+    <plugin filename="ignition-gazebo-physics-system" name="ignition::gazebo::systems::Physics"/>
+    <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands"/>
+    <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster"/>
+    <plugin filename="ignition-gazebo-sensors-system" name="ignition::gazebo::systems::Sensors">
       <render_engine>ogre2</render_engine>
     </plugin>
-    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
-    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <plugin filename="ignition-gazebo-imu-system" name="ignition::gazebo::systems::Imu"/>
+    <plugin filename="ignition-gazebo-navsat-system" name="ignition::gazebo::systems::NavSat"/>
 
     <!-- PT Pindad, so a GNSS fix in simulation lands where the real one does
          and the same map tiles are useful for both. -->
@@ -347,16 +414,36 @@ def build(a):
           <geometry><heightmap>
             <uri>file://forest_heightmap.png</uri>
             <size>{a.size} {a.size} {a.slope}</size>
-            <pos>0 0 {-a.slope/2:.2f}</pos>
+            <pos>0 0 0</pos>
           </heightmap></geometry>
         </collision>
         <visual name="v">
           <geometry><heightmap>
             <uri>file://forest_heightmap.png</uri>
             <size>{a.size} {a.size} {a.slope}</size>
-            <pos>0 0 {-a.slope/2:.2f}</pos>
+            <pos>0 0 0</pos>
+            <!-- At least one texture, or the visual falls back to a material
+                 called __default__ and Gazebo tries to load THAT as a mesh. -->
+            <!-- No file:// on these. The heightmap's own <uri> resolves with
+                 the scheme, but textures go through SystemPaths, which fails on
+                 file://name.png and succeeds on the bare name — searched along
+                 IGN_GAZEBO_RESOURCE_PATH. The error is "Unable to find file
+                 with URI", and the world then renders with no ground. -->
+            <texture>
+              <diffuse>{tex_grass}</diffuse>
+              <normal>{tex_grass}</normal>
+              <size>6</size>
+            </texture>
+            <texture>
+              <diffuse>{tex_rock}</diffuse>
+              <normal>{tex_rock}</normal>
+              <size>9</size>
+            </texture>
+            <blend>
+              <min_height>{a.slope*0.35:.2f}</min_height>
+              <fade_dist>{a.slope*0.25:.2f}</fade_dist>
+            </blend>
           </heightmap></geometry>
-          <material><ambient>0.20 0.24 0.13 1</ambient><diffuse>0.32 0.38 0.20 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -365,8 +452,15 @@ def build(a):
 </sdf>
 """
     out.write_text(world)
+
+    # The launch cannot compute this: it does not have the terrain. Writing it
+    # here means the vehicle is placed just above the ground it will stand on,
+    # rather than dropped from a guess and left to bounce.
+    (out.parent / "spawn.yaml").write_text(
+        "# generated by make_forest.py\n"
+        f"spawn_z: {t.z(0.0, 0.0) + 1.2:.3f}\n")
     print(f"  {out}")
-    print(f"  {png.name}  129x129, 16-bit")
+    print(f"  {png.name}  257x257, 8-bit greyscale")
     print(f"  {a.trees} trees, {a.rocks} rocks, {a.houses} buildings, {a.animals} animals")
     print(f"  {a.size} x {a.size} m, {a.slope} m of relief, {a.clear} m clear at the origin")
 

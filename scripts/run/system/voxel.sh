@@ -5,6 +5,7 @@
 #   ./scripts/run/system/voxel.sh --devices 0,2      which cameras
 #   ./scripts/run/system/voxel.sh --no-gui           headless, on the vehicle
 #   ./scripts/run/system/voxel.sh --no-lio           static test: no odometry, no motion
+#   ./scripts/run/system/voxel.sh --sim              against sim/forest.sh
 #   ./scripts/run/system/voxel.sh --save-map         survey: keep every voxel, bank it
 #   ./scripts/run/system/voxel.sh --save-map --every 60
 #
@@ -41,12 +42,13 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 
 UGV_ARGV=("$@")
 
-DEVICES="0"; GUI=1; LIO=1; SAVE_MAP=0; MAP_EVERY=120
+DEVICES="0"; GUI=1; LIO=1; SAVE_MAP=0; MAP_EVERY=120; SIM=0
 while [ $# -gt 0 ]; do
   case "${1}" in
     --devices) DEVICES="${2:?--devices needs a list, e.g. 0,2}"; shift ;;
     --no-gui)  GUI=0 ;;
     --no-lio)  LIO=0 ;;
+    --sim)     SIM=1 ;;
     --save-map) SAVE_MAP=1 ;;
     --every)    MAP_EVERY="${2:?--every needs seconds}"; shift ;;
     -h|--help) sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
@@ -120,9 +122,43 @@ trap cleanup INT TERM EXIT
 
 # ── 1-2. LiDAR and odometry ─────────────────────────────────────────────────
 if [ "${LIO}" = "1" ]; then
-  step "LiDAR and FAST-LIO2"
-  HOST=1 "${UGV_REPO}/scripts/run/system/fastlio2.sh" --no-gui &
-  PIDS+=("$!")
+  if [ "${SIM}" = "1" ]; then
+    # The simulator already publishes /livox/lidar and /livox/imu, so the
+    # driver must NOT run: ensure_lidar would go looking for a sensor on
+    # 192.168.1.125 and fail on a machine that has none.
+    step "FAST-LIO2 on the simulator's scans"
+
+    # The simulated cloud has no `time` field, and FAST-LIO2's VELO16 handler
+    # does not merely warn about that — PCL prints "Failed to find match for
+    # field 'time'" and the process dies on SIGABRT with `free(): invalid size`.
+    # This adds one, reconstructed from each point's azimuth.
+    python3 "${UGV_PROJECT}/tools/sim/add_point_time.py" --ros-args \
+      -p input:=/livox/lidar -p output:=/livox/lidar_timed \
+      -p use_sim_time:=true >/dev/null 2>&1 &
+    PIDS+=("$!")
+    for _ in $(seq 1 20); do
+      out_matches 'Publisher count: [1-9]' timeout 2 \
+        ros2 topic info /livox/lidar_timed && break
+      sleep 1
+    done
+
+    CFG="${UGV_HIGH_LEVEL}/localization/ugv_localization/config/fastlio_sim.yaml"
+    ros2 launch fast_lio mapping.launch.py \
+      config_file:="${CFG}" use_sim_time:=true &
+    PIDS+=("$!")
+    ros2 run tf2_ros static_transform_publisher \
+      --x 0 --y 0 --z 0 --qx 0 --qy 0 --qz 0 --qw 1 \
+      --frame-id odom --child-frame-id camera_init >/dev/null 2>&1 &
+    PIDS+=("$!")
+    ros2 run tf2_ros static_transform_publisher \
+      --x -0.915 --y 0 --z -0.940 --qx 0 --qy 0 --qz 0 --qw 1 \
+      --frame-id body --child-frame-id base_link >/dev/null 2>&1 &
+    PIDS+=("$!")
+  else
+    step "LiDAR and FAST-LIO2"
+    HOST=1 "${UGV_REPO}/scripts/run/system/fastlio2.sh" --no-gui &
+    PIDS+=("$!")
+  fi
   step "waiting for odom -> base_link"
   ok_tf=0
   for _ in $(seq 1 60); do
@@ -163,10 +199,19 @@ fi
 # Every ground_projection publishes to the SAME /camera_costmap_layer. Several
 # publishers on one topic is exactly what STVL wants: it does not care which
 # camera saw a cell, only that something did.
-step "cameras ${DEVICES}"
-HOST=1 "${UGV_REPO}/scripts/run/module/camera_segmentation.sh" \
-  --devices "${DEVICES}" --no-gui --no-seg &
-PIDS+=("$!")
+if [ "${SIM}" = "1" ]; then
+  # The simulated camera publishes /ugv/cam/index_0/image_raw itself. Starting
+  # capture_node here would open /dev/video0 on the developer's laptop and
+  # publish a webcam over the top of it — two publishers on one topic, and the
+  # segmentation would see whichever arrived last.
+  step "using the simulator's camera"
+  DEVICES="0"
+else
+  step "cameras ${DEVICES}"
+  HOST=1 "${UGV_REPO}/scripts/run/module/camera_segmentation.sh" \
+    --devices "${DEVICES}" --no-gui --no-seg &
+  PIDS+=("$!")
+fi
 
 MODEL="${UGV_PROJECT}/models/segformer_b0.onnx"
 [ -f "${MODEL}" ] || die "no model at ${MODEL} — ./scripts/setup/assets/fetch_models.sh"
@@ -183,8 +228,9 @@ for cam in "${CAM_LIST[@]}"; do
   # the only one that publishes. Naming them here is the whole point — one
   # engine per camera, all writing the same cloud topic.
   SEG_CFG="$(ros2 pkg prefix ugv_segmentation)/share/ugv_segmentation/config/segmentation.yaml"
+  SIM_TIME=(); [ "${SIM}" = "1" ] && SIM_TIME=(-p use_sim_time:=true) || true
   ros2 run ugv_segmentation segmentation_node.py --ros-args \
-    -r __node:="segmentation_${cam}" \
+    -r __node:="segmentation_${cam}" "${SIM_TIME[@]}" \
     --params-file "${SEG_CFG}" \
     -p engine_path:="${MODEL}" \
     -p input_topic:="/ugv/cam/index_${cam}/image_raw" \
@@ -196,7 +242,7 @@ for cam in "${CAM_LIST[@]}"; do
   # publishers on one topic is exactly what STVL wants: it does not care which
   # camera saw a cell, only that something did.
   ros2 run ugv_segmentation ground_projection_node.py --ros-args \
-    -r __node:="projection_${cam}" \
+    -r __node:="projection_${cam}" "${SIM_TIME[@]}" \
     --params-file "${SEG_CFG}" \
     -p mask_topic:="/ugv/segmentation/index_${cam}/mask" \
     -p cloud_topic:="/camera_costmap_layer" >/dev/null 2>&1 &
@@ -228,7 +274,8 @@ python3 "${UGV_PROJECT}/tools/nav/costmap_params.py" "${NAV_CFG}" local_costmap 
   > "${CM_YAML}" || die "could not re-key ${NAV_CFG}"
 step "$(grep -c . "${CM_YAML}") parameter lines for the standalone node"
 
-ros2 run nav2_costmap_2d nav2_costmap_2d --ros-args --params-file "${CM_YAML}" &
+ros2 run nav2_costmap_2d nav2_costmap_2d --ros-args --params-file "${CM_YAML}" \
+  $([ "${SIM}" = "1" ] && echo "-p use_sim_time:=true") &
 PIDS+=("$!")
 sleep 5
 

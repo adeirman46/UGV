@@ -1,0 +1,110 @@
+# GENERATED-BY-HAND copy of fastlio_mid360.yaml for the SIMULATOR.
+# The only difference is lidar_type — see the note below.
+# FAST-LIO2 — Node 1. Odometry from the LiDAR and its own IMU, at 100 Hz.
+#
+# Derived from upstream's own config/mid360.yaml. The differences from it are
+# marked CHANGED and each one has a reason; everything unmarked is upstream's
+# value and should stay that way unless there is a measurement saying otherwise.
+#
+# ── The `/**: ros__parameters:` wrapper is not decoration ───────────────────
+#
+# It is the ROS 2 parameter-file format. Without it every key below is at the
+# wrong depth, NONE of them load, and FAST-LIO2 runs happily on its compiled-in
+# defaults — with no warning, because a parameter file that declares nothing is
+# not an error. This file was written without it once, and the only symptom
+# would have been odometry that was subtly worse than it should be.
+#
+# ── The IMU is the LIVOX'S, not the MRA02 ──────────────────────────────────
+#
+# 200 Hz and hardware-synchronised to the scan. The MRA02 on the MCU is 25 Hz
+# across a UART through a bridge; using it would put a variable, unmeasured
+# delay between the rotation and the points it is supposed to de-skew.
+
+/**:
+    ros__parameters:
+        feature_extract_enable: false
+        # 1, not 3. This keeps every Nth point of each scan BEFORE the voxel
+        # filter; at 3 it throws away two thirds of a MID-360 frame that is
+        # already only ~20 000 points, and the registered cloud comes out
+        # visibly stippled. The MID-360 is sparse per frame by design — its
+        # coverage comes from the non-repetitive pattern filling in over time —
+        # so decimating it again is the wrong economy. Raise it only if the CPU
+        # cannot keep up.
+        point_filter_num: 1
+        max_iteration: 3
+        # 0.2 m, not 0.5. This is the voxel size the map is downsampled to.
+        # Half a metre is coarse enough to erase a kerb, and it is what made the
+        # registered cloud look thin: 667 points a scan out of 20 000.
+        filter_size_surf: 0.2
+        filter_size_map: 0.2
+        cube_side_length: 1000.0
+        runtime_pos_log_enable: false
+        map_file_path: "./test.pcd"
+
+        common:
+            lid_topic: "/livox/lidar_timed"
+            imu_topic: "/livox/imu"
+            time_sync_en: false          # the MID-360 timestamps both itself
+            time_offset_lidar_to_imu: 0.0
+
+        preprocess:
+            # 2 = VELO16, and NOT 1.
+            #
+            # lidar_type 1 makes FAST-LIO2 subscribe to livox_ros_driver2/CustomMsg.
+            # Gazebo publishes sensor_msgs/PointCloud2, so the node subscribed to a
+            # message nobody sends, produced no odometry, and said nothing about it.
+            #
+            # VELO16 wants x y z intensity ring TIME; the simulator supplies every
+            # field but time, which leaves per-point deskewing a no-op. At 10 Hz and
+            # the speeds this vehicle drives that is a few centimetres per scan —
+            # acceptable in simulation, and NOT how the real sensor is read.
+            lidar_type: 2
+            scan_line: 4
+            blind: 0.5                   # metres; returns from the vehicle's own body
+            timestamp_unit: 3
+            scan_rate: 10
+
+        mapping:
+            acc_cov: 0.1
+            gyr_cov: 0.1
+            b_acc_cov: 0.0001
+            b_gyr_cov: 0.0001
+            fov_degree: 360.0
+            det_range: 100.0
+
+            # CHANGED from true. The LiDAR-to-IMU extrinsic below is from the
+            # MID-360's datasheet and is exact; letting the filter re-estimate a
+            # known constant spends states on it and lets a bad initialisation
+            # move it. Turn it back on only if the mounting is genuinely unknown.
+            extrinsic_est_en: false
+
+            # LiDAR to its OWN IMU, from the datasheet. NOT the sensor's pose on
+            # the vehicle — that is base_link -> livox_frame in the URDF, so one
+            # place describes where things are bolted.
+            extrinsic_T: [-0.011, -0.02329, 0.04412]
+            extrinsic_R: [1.0, 0.0, 0.0,
+                          0.0, 1.0, 0.0,
+                          0.0, 0.0, 1.0]
+
+        publish:
+            # CHANGED from true. A Path that grows without bound is megabytes a
+            # minute on a vehicle that runs for hours, and nothing consumes it.
+            path_en: false
+            effect_map_en: false
+
+            # CHANGED from true. Nav2 gets its obstacles from the STVL layer
+            # reading /livox/lidar directly; FAST-LIO2's accumulated map is for
+            # looking at, and publishing it costs bandwidth for no consumer.
+            map_en: false
+
+            scan_publish_en: true
+            dense_publish_en: false
+            # CHANGED from true. Nothing subscribes to the body-frame scan.
+            scan_bodyframe_pub_en: false
+
+        pcd_save:
+            # CHANGED from true. Upstream defaults to writing every frame into
+            # ONE pcd file, which upstream's own comment warns "may lead to
+            # memory crash". On a vehicle that runs for hours it certainly will.
+            pcd_save_en: false
+            interval: -1

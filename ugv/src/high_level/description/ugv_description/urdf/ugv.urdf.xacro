@@ -115,8 +115,14 @@
     <!-- The box CONTAINS the vehicle: 2.442 x 1.563, the full CAD extent. Being
          too large is the safe direction — too small plans through gaps it
          cannot fit. -->
+    <!-- The box has to REACH THE GROUND. Its centre sits half a hull-height
+         above the lowest point, and the lowest point is the track underside at
+         -hull_z. With hull_z/2 the box stopped 74 mm short: in simulation the
+         vehicle rested on that gap and hovered by exactly that much, and a
+         planner asking "does the footprint clear this" got an answer 74 mm too
+         generous. -->
     <collision>
-      <origin xyz="0 0 ${hull_height/2 - hull_z/2}"/>
+      <origin xyz="0 0 ${hull_height/2 - hull_z}"/>
       <geometry><box size="${hull_length} ${hull_width} ${hull_height}"/></geometry>
     </collision>
 
