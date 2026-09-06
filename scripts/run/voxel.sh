@@ -84,9 +84,21 @@ MAP_PID=""
 
 save_voxels() {
   local out="${MAP_DIR}/voxels_$(date +%Y%m%d_%H%M%S)"
+
+  # The .vdb, for reloading a grid into STVL.
   ros2 service call /costmap/costmap/save_grid \
     spatio_temporal_voxel_layer/srv/SaveGrid "{file_name: '${out}'}" \
-    >/dev/null 2>&1 && ok "saved ${out}.vdb" || warn "save_grid did not answer"
+    >/dev/null 2>&1 && ok "saved $(basename "${out}").vdb" \
+                    || warn "save_grid did not answer"
+
+  # And a .pcd of the same grid, for LOOKING at it. This image ships libopenvdb
+  # but no vdb_print, no vdb_view and no Python bindings, so nothing here can
+  # open the .vdb. The marker cubes' centres are the occupied voxels, and a PCD
+  # of them opens in map.sh beside the LiDAR cloud — which is where the two get
+  # compared.
+  python3 "${UGV_PROJECT}/tools/nav/voxel_to_pcd.py" "${out}" --timeout 8 \
+    >/dev/null 2>&1 && ok "saved $(basename "${out}").pcd" \
+                    || warn "no voxels to write yet"
 }
 
 # Everything dies together. A costmap left running holds the LiDAR's ports and

@@ -1,0 +1,52 @@
+# A recorded map, on its own.
+#
+# Fixed frame is `map` because pcd_to_pointcloud stamps the cloud there and
+# nothing else is running — no odometry, no TF tree, no vehicle. A config
+# pointing at `odom` would show an empty screen and a red error, which reads as
+# a corrupt file rather than a missing frame.
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: map
+    Background Color: 30; 32; 36
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 60
+      Color: 74; 78; 86
+    # Coloured by height, because a map read flat is a smear. Z is what tells a
+    # kerb from a wall from an overhang at a glance.
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Map
+      Enabled: true
+      Topic:
+        Value: /map_cloud
+        Depth: 5
+        # Volatile, matching pcd_to_pointcloud. A Transient Local SUBSCRIBER
+        # never matches a Volatile publisher — rviz shows "Global Status: Warn",
+        # an empty screen, and no hint that the mismatch is the reason. The
+        # publisher instead republishes once a second, which serves the same
+        # purpose: rviz gets the cloud whenever it happens to start.
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+      Size (m): 0.03
+      Style: Points
+      Color Transformer: AxisColor
+      Axis: Z
+      Use Fixed Frame: true
+      Decay Time: 0
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 40
+      Pitch: 0.6
+      Yaw: 2.4
+      Focal Point: {X: 0, Y: 0, Z: 0}
