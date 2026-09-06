@@ -105,7 +105,7 @@ The MRA02's gyro is right-handed about a z axis that points **up**, so a right
 turn — clockwise seen from above — reads *negative*. The filter's heading is
 clockwise from north, so it needs the opposite sign.
 
-> **Verify in ten seconds, parked.** Watch the heading in `./scripts/run/imu.sh` and
+> **Verify in ten seconds, parked.** Watch the heading in `./scripts/run/module/imu.sh` and
 > rotate the vehicle **clockwise**. It must count **up**: 350 → 0 → 10.
 > If it counts down, build with `-DUGV_YAW_RATE_SIGN=1`.
 

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Fetch and build the Livox MID-360 driver.
+#
+#   ./scripts/setup/assets/vendor_livox.sh
+#
+# Two repositories, in this order, because livox_ros_driver2 links against the
+# SDK's shared library:
+#
+#   Livox-SDK2          C++ SDK. cmake + make + install into /usr/local
+#   livox_ros_driver2   the ROS 2 node. Built by colcon with the rest.
+#
+# NOT COMMITTED to this repository. They are pinned in
+# ugv/src/high_level/sensing/vendor/livox.repos and cloned here, so the pin is
+# in version control and 200 MB of vendor source is not.
+#
+# livox_ros_driver2 does not ship a normal package.xml for ROS 2 — it keeps one
+# per distribution and expects you to copy the right one into place. That step
+# is why `colcon build` on a fresh clone fails with "package.xml not found",
+# which reads like a broken checkout rather than a documented quirk.
+# ── Load the shared library ─────────────────────────────────────────────────
+_ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
+# shellcheck source=../lib/common.sh
+source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
+command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
+
+# --help prints the header above. The documentation already existed; this is a
+# way to read it without opening the file.
+case "${1:-}" in
+  -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
+esac
+
+
+not_root
+need_cmd git "install git"
+need_cmd cmake "install cmake"
+
+VENDOR="${UGV_PROJECT}/src/high_level/sensing/vendor"
+REPOS="${VENDOR}/livox.repos"
+[ -f "${REPOS}" ] || die "missing ${REPOS}"
+
+# Parse the pins without needing python or vcstool — three fields per entry.
+clone_pinned() {
+  local name="${1}" url="${2}" ref="${3}" dir="${VENDOR}/${1}"
+  if [ -d "${dir}/.git" ]; then
+    step "${name}: already cloned, checking the pin"
+    git -C "${dir}" fetch --quiet origin "${ref}" 2>/dev/null || true
+  else
+    step "${name}: cloning"
+    git clone --quiet "${url}" "${dir}" || die "clone failed: ${url}"
+  fi
+  git -C "${dir}" checkout --quiet "${ref}" || die "${name}: cannot check out ${ref}"
+  ok "${name} at ${ref:0:8}"
+}
+
+heading "Livox MID-360 driver"
+
+get() { grep -A3 "^  ${1}:" "${REPOS}" | grep "${2}:" | head -1 | sed "s/.*${2}: *//"; }
+
+clone_pinned Livox-SDK2 \
+  "$(get Livox-SDK2 url)" "$(get Livox-SDK2 version)"
+clone_pinned livox_ros_driver2 \
+  "$(get livox_ros_driver2 url)" "$(get livox_ros_driver2 version)"
+
+# ── The SDK ─────────────────────────────────────────────────────────────────
+#
+# Installed into the workspace, NOT into /usr/local.
+#
+# The upstream instructions say `sudo make install`, and that is worth not
+# doing: it needs a password in the middle of a build, it puts a pinned vendor
+# library where a system package manager will later fight it, and it makes the
+# build unreproducible — two checkouts of this repository on one machine would
+# share one SDK and could not disagree about the pin. A prefix inside vendor/
+# has none of those problems and needs no privileges at all.
+SDK="${VENDOR}/Livox-SDK2"
+PREFIX="${VENDOR}/install"
+LIB="${PREFIX}/lib/liblivox_lidar_sdk_shared.so"
+
+if [ -f "${LIB}" ] && [ "${1:-}" != "--force" ]; then
+  ok "Livox-SDK2 already built (--force to rebuild)"
+else
+  heading "building Livox-SDK2"
+  cmake -S "${SDK}" -B "${SDK}/build" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="${PREFIX}" \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON >/dev/null
+  cmake --build "${SDK}/build" -j"$(nproc)" >/dev/null 2>&1 \
+    || die "Livox-SDK2 failed to build"
+  cmake --install "${SDK}/build" >/dev/null || die "install into ${PREFIX} failed"
+  ok "Livox-SDK2 -> ${PREFIX}"
+fi
+
+# Colcon walks src/ and would otherwise detect the SDK's CMakeLists as a package
+# and build it a SECOND time, into the workspace — where it collides with the
+# copy livox_ros_driver2 links against.
+if [ ! -f "${SDK}/COLCON_IGNORE" ]; then
+  printf '%s\n' \
+    'Not a colcon package. Built by scripts/setup/assets/vendor_livox.sh into' \
+    'vendor/install, and found from there.' > "${SDK}/COLCON_IGNORE"
+  ok "COLCON_IGNORE placed in Livox-SDK2"
+fi
+
+# ── The package.xml the driver does not ship in place ───────────────────────
+DRV="${VENDOR}/livox_ros_driver2"
+if [ ! -f "${DRV}/package.xml" ]; then
+  SRC="${DRV}/package_ROS2.xml"
+  [ -f "${SRC}" ] || die "livox_ros_driver2 has no package_ROS2.xml — did the pin move?"
+  cp "${SRC}" "${DRV}/package.xml"
+  ok "package.xml put in place from package_ROS2.xml"
+fi
+
+# ── Point colcon at the local prefix ────────────────────────────────────────
+# livox_ros_driver2 does a plain find_package for the SDK, so the prefix has to
+# be on CMAKE_PREFIX_PATH. Written to a file the build script sources rather
+# than exported here, because this script's environment dies with it.
+cat > "${VENDOR}/env.sh" <<ENV
+# Generated by scripts/setup/assets/vendor_livox.sh — do not edit.
+export CMAKE_PREFIX_PATH="${PREFIX}\${CMAKE_PREFIX_PATH:+:\${CMAKE_PREFIX_PATH}}"
+export LD_LIBRARY_PATH="${PREFIX}/lib\${LD_LIBRARY_PATH:+:\${LD_LIBRARY_PATH}}"
+ENV
+ok "wrote ${VENDOR}/env.sh"
+
+heading "next"
+step "build it with the rest of the workspace:"
+step "    ./scripts/ugv.sh build"
+step "then, network first:"
+step "    ./scripts/run/module/lidar.sh --check"
+step "    ./scripts/run/module/lidar.sh             # driver + rviz"

@@ -51,7 +51,7 @@ on and does the right thing.
 ```bash
 git clone https://github.com/adeirman46/UGV UGV && cd UGV
 
-./scripts/setup/pc.sh      # once per machine: docker, gpu, udev, image
+./scripts/setup/machine/pc.sh      # once per machine: docker, gpu, udev, image
 ./scripts/ugv.sh test      # host tests — no hardware, no ROS install needed
 ./scripts/ugv.sh build     # build the ROS 2 workspace
 ./scripts/ugv.sh           # drop into a shell inside the container
@@ -61,7 +61,7 @@ With hardware attached — **one USB cable** from the Nucleo to the laptop, Jets
 or DGX does both the flashing and the ROS 2 link:
 
 ```bash
-sudo ./scripts/setup/udev.sh   # once per machine: /dev/ugv_mcu
+sudo ./scripts/setup/machine/udev.sh   # once per machine: /dev/ugv_mcu
 ./scripts/ugv.sh flash sensor_hub
 ros2 topic list
 ```
@@ -72,15 +72,15 @@ Each of these starts the agent itself and opens a window. Nothing to run first.
 
 | | |
 |---|---|
-| [`run/dashboard.sh`](scripts/run/dashboard.sh) | everything, in a terminal. No X11, so it works over ssh |
-| [`run/imu.sh`](scripts/run/imu.sh) | the readings, and a 3-D aircraft that turns with the sensor |
-| [`run/gps.sh`](scripts/run/gps.sh) | the coordinates, and the fix on a map — OSM or satellite |
-| [`run/camera_segmentation.sh`](scripts/run/camera_segmentation.sh) | any camera, raw · segmentation · drivable, per device |
-| [`run/lidar.sh`](scripts/run/lidar.sh) | the driver, and the MID-360 point cloud in rviz2 |
-| [`run/fastlio2.sh`](scripts/run/fastlio2.sh) | LiDAR-inertial odometry and the map it builds |
-| [`run/ekf_gps_imu.sh`](scripts/run/ekf_gps_imu.sh) | GNSS and IMU fused, on a map, with the coordinates |
-| [`run/tablet_teleop.sh`](scripts/run/tablet_teleop.sh) | the operator console, for a phone or tablet |
-| [`run/rviz.sh`](scripts/run/rviz.sh) | the whole stack, in rviz2 |
+| [`run/dashboard.sh`](scripts/run/inspect/dashboard.sh) | everything, in a terminal. No X11, so it works over ssh |
+| [`run/imu.sh`](scripts/run/module/imu.sh) | the readings, and a 3-D aircraft that turns with the sensor |
+| [`run/gps.sh`](scripts/run/module/gps.sh) | the coordinates, and the fix on a map — OSM or satellite |
+| [`run/camera_segmentation.sh`](scripts/run/module/camera_segmentation.sh) | any camera, raw · segmentation · drivable, per device |
+| [`run/lidar.sh`](scripts/run/module/lidar.sh) | the driver, and the MID-360 point cloud in rviz2 |
+| [`run/fastlio2.sh`](scripts/run/system/fastlio2.sh) | LiDAR-inertial odometry and the map it builds |
+| [`run/ekf_gps_imu.sh`](scripts/run/system/ekf_gps_imu.sh) | GNSS and IMU fused, on a map, with the coordinates |
+| [`run/tablet_teleop.sh`](scripts/run/operate/tablet_teleop.sh) | the operator console, for a phone or tablet |
+| [`run/rviz.sh`](scripts/run/inspect/rviz.sh) | the whole stack, in rviz2 |
 
 <div align="center">
 
@@ -100,11 +100,11 @@ Each of these starts the agent itself and opens a window. Nothing to run first.
 ### When one is not working
 
 ```bash
-./scripts/run/imu.sh --no-gui     # the numbers alone, over ssh
-./scripts/run/gps.sh --raw        # the receiver's own sentences, no ROS at all
-./scripts/run/camera_segmentation.sh --list   # which /dev/video* can capture
-./scripts/run/lidar.sh --check    # the MID-360's network, first
-./scripts/run/diagnose.sh         # when you do not know what is wrong
+./scripts/run/module/imu.sh --no-gui     # the numbers alone, over ssh
+./scripts/run/module/gps.sh --raw        # the receiver's own sentences, no ROS at all
+./scripts/run/module/camera_segmentation.sh --list   # which /dev/video* can capture
+./scripts/run/module/lidar.sh --check    # the MID-360's network, first
+./scripts/run/inspect/diagnose.sh         # when you do not know what is wrong
 ```
 
 ### Over Starlink, to a phone or tablet
@@ -114,8 +114,8 @@ address. Tailscale is what makes the vehicle and the operator adjacent anyway,
 and it runs in a container — nothing is installed on the machine.
 
 ```bash
-./scripts/setup/starlink.sh      # ONCE per machine: sign in to the mesh
-./scripts/run/tablet_teleop.sh   # every time: cameras, model, bridge, console
+./scripts/setup/machine/starlink.sh      # ONCE per machine: sign in to the mesh
+./scripts/run/operate/tablet_teleop.sh   # every time: cameras, model, bridge, console
 ```
 
 Two scripts, two lifetimes, and the split is deliberate. `starlink.sh` is the
@@ -126,7 +126,7 @@ itself** and then starts everything else. Merging them would put a login URL in
 front of an operator who is trying to start a vehicle.
 
 Then open the printed `http://100.x:8080` on the tablet — or install
-[`dist/ugv-console-debug.apk`](dist/ugv-console-debug.apk), which is committed
+[`dist/pindad_ugv_v1.apk`](dist/pindad_ugv_v1.apk), which is committed
 and needs no toolchain to use. Rebuilding it, after editing the app, is in
 [`ugv/tools/android/`](ugv/tools/android/).
 
@@ -139,8 +139,8 @@ and needs no toolchain to use. Rebuilding it, after editing the app, is in
 ### Driving it
 
 ```bash
-./scripts/run/teleop.sh       # keyboard; --joy for a gamepad
-./scripts/run/vehicle.sh      # flash if needed, then the agent
+./scripts/run/operate/teleop.sh       # keyboard; --joy for a gamepad
+./scripts/run/operate/vehicle.sh      # flash if needed, then the agent
 ```
 
 > Closing the teleop window **stops the vehicle**. The firmware brakes after
@@ -162,7 +162,7 @@ browser, and bundled by Capacitor into an APK for a device that should not need
 one. Same code either way, so a fix lands in all three at once.
 
 ```bash
-./scripts/run/tablet_teleop.sh   # cameras, model, bridge and console — all of it
+./scripts/run/operate/tablet_teleop.sh   # cameras, model, bridge and console — all of it
 ```
 
 There is **no build step** for the web app: React arrives through `htm` and
@@ -188,12 +188,12 @@ Eight nodes. Bring them up one at a time on a new vehicle — a fault in an
 eight-node launch has eight suspects.
 
 ```bash
-./scripts/run/localization.sh   # 1 FAST-LIO2 + 2 robot_localization
-./scripts/run/segmentation.sh   # 4 SegFormer + 5 ground projection
-./scripts/run/navigation.sh     # 3 STVL + 6 costmap + 7 Smac + 8 MPPI
-./scripts/run/autonomy.sh       # all of it
-./scripts/run/autonomy.sh --check     # what is missing, then stop
-./scripts/run/can.sh            # chassis telemetry: battery, motors, faults
+./scripts/run/system/localization.sh   # 1 FAST-LIO2 + 2 robot_localization
+./scripts/run/module/camera_segmentation.sh   # 4 SegFormer + 5 ground projection
+./scripts/run/system/navigation.sh     # 3 STVL + 6 costmap + 7 Smac + 8 MPPI
+./scripts/run/system/autonomy.sh       # all of it
+./scripts/run/system/autonomy.sh --check     # what is missing, then stop
+./scripts/run/module/can.sh            # chassis telemetry: battery, motors, faults
 ```
 
 Explained node by node in [docs/autonomy.md](docs/autonomy.md).
@@ -201,8 +201,8 @@ Explained node by node in [docs/autonomy.md](docs/autonomy.md).
 ### The vehicle's own geometry
 
 ```bash
-./scripts/setup/convert_cad.sh    # cad/ugv_pindad.step → a mesh in the URDF's frame
-./scripts/run/model.sh --mesh     # look at it before anything depends on it
+./scripts/setup/assets/convert_cad.sh    # cad/ugv_pindad.step → a mesh in the URDF's frame
+./scripts/run/module/model.sh --mesh     # look at it before anything depends on it
 ```
 
 Measured, not estimated: 2.450 × 1.587 × 1.119 m, track gauge 1.333 m. Those
@@ -220,8 +220,8 @@ position error in a direction that looks entirely plausible. [`cad/`](cad/)
 ### The neural networks
 
 ```bash
-./scripts/setup/fetch_models.sh          # SegFormer-B0 → ONNX (committed, 1.3 MB)
-./scripts/setup/fetch_models.sh --engine # ...and TensorRT engines
+./scripts/setup/assets/fetch_models.sh          # SegFormer-B0 → ONNX (committed, 1.3 MB)
+./scripts/setup/assets/fetch_models.sh --engine # ...and TensorRT engines
 ```
 
 Runs **in the container** — torch, transformers, onnx and trtexec are all in the
@@ -230,9 +230,9 @@ image, so it behaves identically on the laptop, the Jetson and the DGX.
 ### Before you go somewhere without signal
 
 ```bash
-./scripts/setup/vendor_livox.sh              # once: the LiDAR driver
-./scripts/setup/map_download.sh "Bandung"    # map tiles for offline use
-./scripts/run/gps.sh --offline
+./scripts/setup/assets/vendor_livox.sh              # once: the LiDAR driver
+./scripts/setup/assets/map_download.sh "Bandung"    # map tiles for offline use
+./scripts/run/module/gps.sh --offline
 ```
 
 Nothing but **Docker** needs to be installed on the host. Not ROS, not

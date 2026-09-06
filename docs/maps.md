@@ -7,16 +7,16 @@ with no network at all, which is the case that matters on a vehicle.
 To prepare an area **before** you go:
 
 ```bash
-./scripts/setup/map_download.sh "Bandung"
-./scripts/setup/map_download.sh "Jawa Barat" --zoom 10-15
-./scripts/setup/map_download.sh "Cimahi" --layer satellite
-./scripts/setup/map_download.sh --bbox -6.99,107.55,-6.87,107.72 --zoom 12-17
+./scripts/setup/assets/map_download.sh "Bandung"
+./scripts/setup/assets/map_download.sh "Jawa Barat" --zoom 10-15
+./scripts/setup/assets/map_download.sh "Cimahi" --layer satellite
+./scripts/setup/assets/map_download.sh --bbox -6.99,107.55,-6.87,107.72 --zoom 12-17
 ```
 
 Then:
 
 ```bash
-./scripts/run/gps.sh --offline
+./scripts/run/module/gps.sh --offline
 ```
 
 `--offline` never reaches for the network at all. A tile that is not cached is

@@ -1,6 +1,6 @@
 # The console, as an APK
 
-`dist/ugv-console-debug.apk` is committed — 3.8 MB, `id.pindad.ugv.console`,
+`dist/pindad_ugv_v1.apk` is committed — 3.8 MB, `id.pindad.ugv.console`,
 `minSdk` 22, so Android 5.1 and up. Install it and it works; nothing here has to
 be built to use the vehicle.
 
@@ -17,7 +17,7 @@ docker compose run --rm \
     && npm install --no-audit --no-fund \
     && npx cap sync android \
     && cd android && ./gradlew assembleDebug'
-cp android/app/build/outputs/apk/debug/app-debug.apk ../../../dist/ugv-console-debug.apk
+cp android/app/build/outputs/apk/debug/app-debug.apk ../../../dist/pindad_ugv_v1.apk
 ```
 
 `cap sync` before gradle is not optional. Skipping it builds an APK containing

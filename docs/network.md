@@ -31,9 +31,9 @@ up *is* the host's — every other container, and the host itself, reach the mes
 through it. Moving to the Jetson is `docker compose up -d tailscale`.
 
 ```bash
-./scripts/setup/starlink.sh            # join the mesh; prints a login URL
-./scripts/setup/starlink.sh --status   # who is on it, and this machine's 100.x
-./scripts/run/tablet_teleop.sh --camera 2     # rosbridge + the console
+./scripts/setup/machine/starlink.sh            # join the mesh; prints a login URL
+./scripts/setup/machine/starlink.sh --status   # who is on it, and this machine's 100.x
+./scripts/run/operate/tablet_teleop.sh --camera 2     # rosbridge + the console
 ```
 
 Log in with the **same account** on the vehicle and on the tablet. That is what

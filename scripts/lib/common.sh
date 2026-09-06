@@ -145,7 +145,7 @@ ugv_multicast_hint() {
   out_matches 'MULTICAST' ip link show lo && return 0
   warn "loopback has no MULTICAST — ROS 2 discovery falls back to unicast,"
   warn "which finds only the first few nodes. Fix it for good:"
-  step "  sudo ./scripts/setup/udev.sh        # makes it survive a reboot"
+  step "  sudo ./scripts/setup/machine/udev.sh        # makes it survive a reboot"
   step "  sudo ip link set lo multicast on    # just for now"
 }
 
@@ -506,7 +506,7 @@ ensure_agent() {
   rmdir "${lock}" 2>/dev/null || true
   warn "the agent started but the board never appeared on the graph"
   step "its log: /tmp/ugv_agent.log"
-  step "check the board is talking:  ./scripts/run/diagnose.sh"
+  step "check the board is talking:  ./scripts/run/inspect/diagnose.sh"
   return 1
 }
 
@@ -546,7 +546,7 @@ ugv_release() {
     case "${mod}" in
       lidar)
         ugv_lidar_standby && ok "the scan motor is stopped" \
-          || warn "the scan motor may still be spinning — ./scripts/run/lidar.sh --standby"
+          || warn "the scan motor may still be spinning — ./scripts/run/module/lidar.sh --standby"
         ;;
       camera)
         # V4L2 devices free themselves when the process that opened them dies,
@@ -611,7 +611,7 @@ stop_lidar() {
   if ugv_lidar_standby; then
     ok "the scan motor is stopped"
   else
-    warn "the scan motor may still be spinning — ./scripts/run/lidar.sh --standby"
+    warn "the scan motor may still be spinning — ./scripts/run/module/lidar.sh --standby"
   fi
 }
 
@@ -657,11 +657,11 @@ ensure_lidar() {
 
   if [ "${rc}" = "2" ]; then
     step "the sensor is in standby — starting the scan motor"
-    "${UGV_REPO}/scripts/run/lidar.sh" --spin >/dev/null 2>&1 || true
+    "${UGV_REPO}/scripts/run/module/lidar.sh" --spin >/dev/null 2>&1 || true
     sleep 6
   elif [ "${rc}" != "0" ] && [ -n "${py}" ]; then
     warn "the sensor reports a fault — rebooting its firmware before starting"
-    "${UGV_REPO}/scripts/run/lidar.sh" --reboot >/dev/null 2>&1 || true
+    "${UGV_REPO}/scripts/run/module/lidar.sh" --reboot >/dev/null 2>&1 || true
     step "waiting for it to come back"
     local w
     for w in $(seq 1 40); do
@@ -671,12 +671,12 @@ ensure_lidar() {
     if "${py}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 6 >/dev/null 2>&1; then
       ok "the sensor recovered"
     else
-      warn "still faulted — see:  ./scripts/run/lidar.sh --status"
+      warn "still faulted — see:  ./scripts/run/module/lidar.sh --status"
     fi
   fi
 
   step "starting the LiDAR driver (${want})"
-  "${UGV_REPO}/scripts/run/lidar.sh" --headless ${flag} \
+  "${UGV_REPO}/scripts/run/module/lidar.sh" --headless ${flag} \
     >/tmp/ugv_lidar.log 2>&1 &
   UGV_LIDAR_PID=$!
   trap stop_lidar EXIT INT TERM
@@ -692,7 +692,7 @@ ensure_lidar() {
 
   warn "the driver started but /livox/lidar never carried ${want}"
   step "its log: /tmp/ugv_lidar.log"
-  step "is the sensor healthy?  ./scripts/run/lidar.sh --status"
+  step "is the sensor healthy?  ./scripts/run/module/lidar.sh --status"
   return 1
 }
 
@@ -714,7 +714,7 @@ ensure_lio() {
     return 0
   fi
   step "starting FAST-LIO2"
-  "${UGV_REPO}/scripts/run/fastlio2.sh" >/tmp/ugv_lio.log 2>&1 &
+  "${UGV_REPO}/scripts/run/system/fastlio2.sh" >/tmp/ugv_lio.log 2>&1 &
   UGV_LIO_PID=$!
   trap 'stop_lio; stop_lidar' EXIT INT TERM
   local i
@@ -737,7 +737,7 @@ find_mcu() {
   local d
   # /dev/ugv_mcu FIRST — the udev symlink, which follows the board whatever
   # number the kernel gave it. The ttyACM fallbacks are for a machine where
-  # scripts/setup/udev.sh has not been run; they are a convenience, not the
+  # scripts/setup/machine/udev.sh has not been run; they are a convenience, not the
   # answer, because ttyACM0 is whichever USB serial device enumerated first.
   for d in "${UGV_DEVICE:-}" /dev/ugv_mcu /dev/ttyACM0 /dev/ttyACM1 \
            /dev/ttyACM2 /dev/ttyACM3; do

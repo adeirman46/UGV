@@ -6,7 +6,7 @@ Everything starts with the agent. The board is a ROS 2 node and the agent is wha
 puts it on the graph:
 
 ```bash
-./scripts/run/uros.sh
+./scripts/run/module/uros.sh
 ```
 
 | | | Needs |
@@ -23,7 +23,7 @@ All four subscribe to the same topics. None of them talks to a serial port.
 ## 1. The dashboard — start here
 
 ```bash
-./scripts/run/dashboard.sh
+./scripts/run/inspect/dashboard.sh
 ```
 
 No ROS, no workspace, no X11 — Python's standard library and a serial port. It
@@ -74,21 +74,21 @@ running something else, starts the micro-ROS agent itself, prints the readings
 **and** opens the window. There is nothing to start first.
 
 ```bash
-./scripts/run/imu.sh          # the numbers + artificial horizon and heading rose
-./scripts/run/gps.sh          # the coordinates + the fix on an OpenStreetMap
-./scripts/run/camera_segmentation.sh       # capture + a window showing it
-./scripts/run/lidar.sh        # the driver + the point cloud in rviz2
-./scripts/run/lidar.sh --status   # what the SENSOR says: work state and HMS faults
+./scripts/run/module/imu.sh          # the numbers + artificial horizon and heading rose
+./scripts/run/module/gps.sh          # the coordinates + the fix on an OpenStreetMap
+./scripts/run/module/camera_segmentation.sh       # capture + a window showing it
+./scripts/run/module/lidar.sh        # the driver + the point cloud in rviz2
+./scripts/run/module/lidar.sh --status   # what the SENSOR says: work state and HMS faults
 ```
 
 Over ssh, where there is no display, they fall back to the readings on their own
 — or ask for that explicitly:
 
 ```bash
-./scripts/run/imu.sh --no-gui
-./scripts/run/gps.sh --no-gui
-./scripts/run/gps.sh --offline    # tile cache only, no network
-./scripts/run/gps.sh --raw        # the receiver's own sentences, no ROS at all
+./scripts/run/module/imu.sh --no-gui
+./scripts/run/module/gps.sh --no-gui
+./scripts/run/module/gps.sh --offline    # tile cache only, no network
+./scripts/run/module/gps.sh --raw        # the receiver's own sentences, no ROS at all
 ```
 
 **The IMU window** is the ten-second check with a picture: start it and **turn
@@ -115,9 +115,9 @@ thing. Bring the sensors up individually before `sensor_hub` on a new vehicle:
 a fault found in `run/imu.sh` has exactly one suspect.
 
 ```bash
-./scripts/run/imu.sh          # then TURN THE MODULE IN YOUR HAND
-./scripts/run/gps.sh          # indoors, expect quality=0 — read the link= field
-./scripts/run/diagnose.sh     # when something is wrong and you do not know what
+./scripts/run/module/imu.sh          # then TURN THE MODULE IN YOUR HAND
+./scripts/run/module/gps.sh          # indoors, expect quality=0 — read the link= field
+./scripts/run/inspect/diagnose.sh     # when something is wrong and you do not know what
 ```
 
 **The ten-second IMU check needs no software.** Run `run/imu.sh`, pick the module
@@ -143,7 +143,7 @@ antenna having no sky view. What matters indoors is whether the rover is
 
 ```bash
 ./scripts/ugv.sh build            # once, after a clone
-./scripts/run/vehicle.sh          # flashes sensor_hub if needed, then the bridge
+./scripts/run/operate/vehicle.sh          # flashes sensor_hub if needed, then the bridge
 ```
 
 That publishes:
@@ -167,7 +167,7 @@ In another shell:
 ### Visualise it
 
 ```bash
-./scripts/run/rviz.sh
+./scripts/run/inspect/rviz.sh
 ```
 
 **On the laptop, not the vehicle.** The Jetson image is headless on purpose —
@@ -189,13 +189,13 @@ the Displays panel, switched **off** — turn each on as that stage comes up.
 ## 4. LiDAR and cameras
 
 ```bash
-./scripts/setup/vendor_livox.sh    # once: clone and build the Livox driver
-./scripts/run/lidar.sh --check     # the NETWORK first — the usual fault
-./scripts/run/lidar.sh             # driver + rviz
+./scripts/setup/assets/vendor_livox.sh    # once: clone and build the Livox driver
+./scripts/run/module/lidar.sh --check     # the NETWORK first — the usual fault
+./scripts/run/module/lidar.sh             # driver + rviz
 
-./scripts/run/camera_segmentation.sh --list     # which /dev/video* can actually capture
-./scripts/run/camera_segmentation.sh            # /dev/video0
-./scripts/run/camera_segmentation.sh --devices 0,2,4
+./scripts/run/module/camera_segmentation.sh --list     # which /dev/video* can actually capture
+./scripts/run/module/camera_segmentation.sh            # /dev/video0
+./scripts/run/module/camera_segmentation.sh --devices 0,2,4
 ```
 
 **The LiDAR driver is vendored, not committed.** `vendor_livox.sh` clones
@@ -232,8 +232,8 @@ an error anywhere. Both are one line in `ros2 topic echo /diagnostics`.
 ## 5. Driving it
 
 ```bash
-./scripts/run/teleop.sh              # keyboard
-./scripts/run/teleop.sh --joy        # gamepad
+./scripts/run/operate/teleop.sh              # keyboard
+./scripts/run/operate/teleop.sh --joy        # gamepad
 ```
 
 The e-stop is separate and always available:
@@ -258,9 +258,9 @@ ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: false}"   # release
 
 | Symptom | Start with |
 |---|---|
-| Nothing works, no idea why | `./scripts/run/diagnose.sh` |
-| A sensor is silent | `./scripts/run/diagnose.sh --wiring` |
-| "Is the board alive?" | `./scripts/run/dashboard.sh` |
+| Nothing works, no idea why | `./scripts/run/inspect/diagnose.sh` |
+| A sensor is silent | `./scripts/run/inspect/diagnose.sh --wiring` |
+| "Is the board alive?" | `./scripts/run/inspect/dashboard.sh` |
 | "Is the position sane?" | dashboard — read `accuracy σ` |
-| `ros2 topic list` shows nothing | `./scripts/run/dashboard.sh` first: is the *board* talking? |
-| "Where is it on a map?" | `./scripts/run/rviz.sh`, on the laptop |
+| `ros2 topic list` shows nothing | `./scripts/run/inspect/dashboard.sh` first: is the *board* talking? |
+| "Where is it on a map?" | `./scripts/run/inspect/rviz.sh`, on the laptop |

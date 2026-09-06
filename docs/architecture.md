@@ -166,7 +166,7 @@ It also means every ROS 2 tool works with no adapter: `ros2 topic echo`,
 
 **The cost, stated plainly.** The board's data now requires the micro-ROS agent
 to be running. `cat /dev/ttyACM0` shows binary XRCE-DDS frames, not something a
-human reads, so bring-up goes through `./scripts/run/uros.sh` rather than through
+human reads, so bring-up goes through `./scripts/run/module/uros.sh` rather than through
 a terminal. The bring-up firmwares (`imu`, `gnss_rtk`, `diag_uart_probe`) exist
 for exactly that gap: they print plain lines for a human and need nothing at all.
 

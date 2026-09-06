@@ -25,7 +25,7 @@ first thing to check when nothing appears.
 
 ```bash
 ./scripts/ugv.sh flash sensor_hub
-./scripts/run/uros.sh                     # the agent
+./scripts/run/module/uros.sh                     # the agent
 ros2 topic list
 ```
 
@@ -137,4 +137,4 @@ which takes a few minutes — it is running colcon inside the PlatformIO build.
 | Topics listed but `echo` shows nothing | **QoS mismatch.** The sensor topics are best-effort; a reliable subscriber never connects to them, and ROS 2 reports no error. `ros2 topic echo --qos-reliability best_effort`. |
 | Topics appear then vanish | The agent was restarted. A reconnect takes about a second; the board rediscovers it on its own. |
 | Some topics missing after several restarts | Entities leaked across a reconnect — the pool is full. Reset the board. |
-| Nothing at all | Start at the bottom: `./scripts/run/diagnose.sh`. |
+| Nothing at all | Start at the bottom: `./scripts/run/inspect/diagnose.sh`. |

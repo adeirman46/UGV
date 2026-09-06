@@ -37,7 +37,7 @@ _in_build_ros() {
   [ $# -gt 0 ] && args=(--packages-up-to "$@") || true
   # The vendored Livox SDK lives in the workspace, not in /usr/local, so its
   # prefix has to be on CMAKE_PREFIX_PATH for livox_ros_driver2 to find it.
-  # Written by scripts/setup/vendor_livox.sh; absent until the LiDAR is vendored,
+  # Written by scripts/setup/assets/vendor_livox.sh; absent until the LiDAR is vendored,
   # which is fine — every other package builds without it.
   local livox_env="${UGV_PROJECT}/src/high_level/sensing/vendor/env.sh"
   if [ -f "${livox_env}" ]; then
@@ -133,7 +133,7 @@ _in_lint() {
 
 # ── Outside the container: hand the work to it ───────────────────────────────
 _compose() {
-  need_cmd docker "See scripts/setup/pc.sh"
+  need_cmd docker "See scripts/setup/machine/pc.sh"
   docker compose version >/dev/null 2>&1 || die "the docker compose plugin is missing"
   source "${UGV_REPO}/scripts/lib/platform.sh"
   UGV_SERVICE="${UGV_SERVICE:-${UGV_PLATFORM}}"

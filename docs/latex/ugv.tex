@@ -301,20 +301,20 @@ be built on a machine with no Java on it.
 \subsection{Once per machine}
 
 \begin{lstlisting}
-./scripts/setup/pc.sh          # laptop / workstation
-./scripts/setup/jetson.sh      # Jetson Xavier NX
-./scripts/setup/dgx.sh         # DGX Spark
-sudo ./scripts/setup/udev.sh   # /dev/ugv_mcu, a name that survives a reboot
+./scripts/setup/machine/pc.sh          # laptop / workstation
+./scripts/setup/machine/jetson.sh      # Jetson Xavier NX
+./scripts/setup/machine/dgx.sh         # DGX Spark
+sudo ./scripts/setup/machine/udev.sh   # /dev/ugv_mcu, a name that survives a reboot
 \end{lstlisting}
 
 \subsection{Once per vehicle}
 
 \begin{lstlisting}
-./scripts/setup/vendor_livox.sh    # the MID-360 driver, pinned
-./scripts/setup/vendor_fastlio.sh  # FAST-LIO2 -- the ROS2 branch, not master
-./scripts/setup/convert_cad.sh     # STEP -> a mesh in the URDF's frame
-./scripts/setup/fetch_models.sh    # SegFormer-B0 and YOLO11n -> ONNX
-./scripts/setup/map_download.sh "Bandung"   # tiles for offline use
+./scripts/setup/assets/vendor_livox.sh    # the MID-360 driver, pinned
+./scripts/setup/assets/vendor_fastlio.sh  # FAST-LIO2 -- the ROS2 branch, not master
+./scripts/setup/assets/convert_cad.sh     # STEP -> a mesh in the URDF's frame
+./scripts/setup/assets/fetch_models.sh    # SegFormer-B0 and YOLO11n -> ONNX
+./scripts/setup/assets/map_download.sh "Bandung"   # tiles for offline use
 \end{lstlisting}
 
 \begin{warnbox}
@@ -408,18 +408,18 @@ Anything else runs inside the container: \code{./scripts/ugv.sh ros2 topic list}
 
 \begin{lstlisting}
 # First bring-up of a new board
-./scripts/run/diagnose.sh          # 7 checks, bottom of the stack up
-./scripts/run/imu.sh               # flashes `imu`, then turn the module
-./scripts/run/gps.sh               # flashes `gnss_rtk`, wait for sats
-./scripts/run/vehicle.sh           # flashes `sensor_hub`, ROS topics flow
+./scripts/run/inspect/diagnose.sh          # 7 checks, bottom of the stack up
+./scripts/run/module/imu.sh               # flashes `imu`, then turn the module
+./scripts/run/module/gps.sh               # flashes `gnss_rtk`, wait for sats
+./scripts/run/operate/vehicle.sh           # flashes `sensor_hub`, ROS topics flow
 
 # Day to day
-./scripts/run/dashboard.sh         # is it alive and sane?
-./scripts/ugv.sh build && ./scripts/run/vehicle.sh
-./scripts/run/rviz.sh              # on the laptop
+./scripts/run/inspect/dashboard.sh         # is it alive and sane?
+./scripts/ugv.sh build && ./scripts/run/operate/vehicle.sh
+./scripts/run/inspect/rviz.sh              # on the laptop
 
 # When a sensor is silent
-./scripts/run/diagnose.sh --wiring # repeats every 5 s; move a wire, watch it change
+./scripts/run/inspect/diagnose.sh --wiring # repeats every 5 s; move a wire, watch it change
 \end{lstlisting}
 
 \subsection{E-stop}
@@ -441,7 +441,7 @@ but does \textbf{not} re-arm: motion resumes only when a fresh command arrives.
 \section{The viewers}
 
 Four windows and a terminal. All of them read the same ROS 2 topics, so all of
-them need the agent (\code{./scripts/run/uros.sh}) and none of them talks to a
+them need the agent (\code{./scripts/run/module/uros.sh}) and none of them talks to a
 serial port.
 
 \subsection{\texorpdfstring{\code{run/imu.sh}}{run/imu.sh} --- attitude}
@@ -491,8 +491,8 @@ Tiles are fetched once and cached in \code{\textasciitilde/.cache/ugv/tiles}, so
 route driven before works with no network at all. To prepare an area in advance:
 
 \begin{lstlisting}
-./scripts/setup/map_download.sh "Bandung" --zoom 10-16
-./scripts/run/gps.sh --offline
+./scripts/setup/assets/map_download.sh "Bandung" --zoom 10-16
+./scripts/run/module/gps.sh --offline
 \end{lstlisting}
 
 \begin{warnbox}
@@ -525,9 +525,9 @@ output, not a re-trained head, with the class palette in the legend. On CUDA
 through onnxruntime it costs \textbf{6.5\,ms}.
 
 \begin{lstlisting}
-./scripts/run/camera_segmentation.sh --list        # which nodes can capture
-./scripts/run/camera_segmentation.sh --devices 2
-./scripts/run/camera_segmentation.sh --no-gui      # publish only, over ssh
+./scripts/run/module/camera_segmentation.sh --list        # which nodes can capture
+./scripts/run/module/camera_segmentation.sh --devices 2
+./scripts/run/module/camera_segmentation.sh --no-gui      # publish only, over ssh
 \end{lstlisting}
 
 \begin{warnbox}
@@ -693,8 +693,8 @@ Once per machine. Tailscale runs \emph{in a container}, so nothing is installed
 on the host, and moving to the Jetson is one \code{compose up}:
 
 \begin{lstlisting}
-./scripts/setup/starlink.sh          # joins the mesh, prints a login URL
-./scripts/setup/starlink.sh --status # who is on it, and this machine's 100.x
+./scripts/setup/machine/starlink.sh          # joins the mesh, prints a login URL
+./scripts/setup/machine/starlink.sh --status # who is on it, and this machine's 100.x
 \end{lstlisting}
 
 \noindent
@@ -702,7 +702,7 @@ Log in with the \textbf{same account} on the vehicle and on the tablet --- that
 is what puts them in one mesh. Then, every time:
 
 \begin{lstlisting}
-./scripts/run/camera_segmentation.sh --devices 2 --no-gui   # the video
+./scripts/run/module/camera_segmentation.sh --devices 2 --no-gui   # the video
 ./scripts/run/tablet\_teleop.sh --camera 2                          # the console
 \end{lstlisting}
 
@@ -765,7 +765,7 @@ to \code{ROS\_LOCALHOST\_ONLY=1}; crossing machines is the bridge's job.
 \subsection{When the vehicle is out of range}
 
 None of this is required to drive. Autonomy runs entirely on the vehicle ---
-\code{./scripts/run/autonomy.sh} needs no operator and no link. The satellite
+\code{./scripts/run/system/autonomy.sh} needs no operator and no link. The satellite
 path is for watching, re-tasking and stopping it; the vehicle does not stop
 working when the sky does.
 
@@ -803,9 +803,9 @@ brings the mesh \emph{up} on its own every time it runs. Merging the two would
 put a login URL in front of an operator trying to start a vehicle.
 
 \begin{lstlisting}
-./scripts/setup/starlink.sh            # prints a login URL; use the SAME
+./scripts/setup/machine/starlink.sh            # prints a login URL; use the SAME
                                        # account on vehicle and tablet
-./scripts/setup/starlink.sh --status   # this machine's 100.x address
+./scripts/setup/machine/starlink.sh --status   # this machine's 100.x address
 \end{lstlisting}
 
 \textbf{2. Install the console on the device.} Once. Either open the printed
@@ -813,16 +813,16 @@ put a login URL in front of an operator trying to start a vehicle.
 or install the APK, which carries the whole interface inside it:
 
 \begin{lstlisting}
-adb install -r dist/ugv-console-debug.apk    # or just copy it across
+adb install -r dist/pindad_ugv_v1.apk    # or just copy it across
 \end{lstlisting}
 
 \textbf{3. On the vehicle, every time.} One command. It starts the cameras, the
 segmentation engine, the bridge and the page, and one Ctrl-C stops all four.
 
 \begin{lstlisting}
-./scripts/run/tablet_teleop.sh                # cameras 0,2
-./scripts/run/tablet_teleop.sh --devices 0    # just one
-./scripts/run/tablet_teleop.sh --no-camera    # vision already running
+./scripts/run/operate/tablet_teleop.sh                # cameras 0,2
+./scripts/run/operate/tablet_teleop.sh --devices 0    # just one
+./scripts/run/operate/tablet_teleop.sh --no-camera    # vision already running
 \end{lstlisting}
 
 \noindent
@@ -962,7 +962,7 @@ is silencing an alarm without seeing what set it off.
 \subsection{The APK}
 
 \begin{lstlisting}
-adb install -r dist/ugv-console-debug.apk    # or just copy it across
+adb install -r dist/pindad_ugv_v1.apk    # or just copy it across
 \end{lstlisting}
 
 \noindent
@@ -1096,7 +1096,7 @@ COM port, and the agent puts them on DDS.
 
 \begin{lstlisting}
 ./scripts/ugv.sh flash sensor_hub     # once
-./scripts/run/uros.sh                 # the agent
+./scripts/run/module/uros.sh                 # the agent
 ros2 topic list
 \end{lstlisting}
 
@@ -1244,13 +1244,13 @@ an eight-node launch has eight suspects.
 \subsection{Bring it up in this order}
 
 \begin{lstlisting}
-./scripts/run/uros.sh              # the board: IMU, GNSS, the command path
-./scripts/run/lidar.sh --headless  # /livox/lidar and /livox/imu
-./scripts/run/localization.sh      # 1, 2   <- does the TF tree resolve?
-./scripts/run/segmentation.sh --engine seg.engine    # 4, 5
-./scripts/run/navigation.sh        # 3, 6, 7, 8      <- does it plan?
-./scripts/run/autonomy.sh          # all of it
-./scripts/run/autonomy.sh --check  # what is missing, then stop
+./scripts/run/module/uros.sh              # the board: IMU, GNSS, the command path
+./scripts/run/module/lidar.sh --headless  # /livox/lidar and /livox/imu
+./scripts/run/system/localization.sh      # 1, 2   <- does the TF tree resolve?
+./scripts/run/module/camera_segmentation.sh --engine seg.engine    # 4, 5
+./scripts/run/system/navigation.sh        # 3, 6, 7, 8      <- does it plan?
+./scripts/run/system/autonomy.sh          # all of it
+./scripts/run/system/autonomy.sh --check  # what is missing, then stop
 \end{lstlisting}
 
 \subsection{The decisions inside it}
@@ -1286,8 +1286,8 @@ an eight-node launch has eight suspects.
 \subsection{The vehicle's numbers come from the CAD}
 
 \begin{lstlisting}
-./scripts/setup/convert_cad.sh    # STEP -> mesh, and prints the bbox
-./scripts/run/model.sh --mesh     # look at it before trusting it
+./scripts/setup/assets/convert_cad.sh    # STEP -> mesh, and prints the bbox
+./scripts/run/module/model.sh --mesh     # look at it before trusting it
 \end{lstlisting}
 
 \begin{center}
@@ -1349,7 +1349,7 @@ match against — not a prerequisite.
 \subsection{The point cloud}
 
 \begin{lstlisting}
-./scripts/run/fastlio2.sh --save-map
+./scripts/run/system/fastlio2.sh --save-map
 \end{lstlisting}
 
 \noindent
@@ -1380,8 +1380,8 @@ real. On a long survey, bank it without stopping:
 \subsection{The voxel grid}
 
 \begin{lstlisting}
-./scripts/run/voxel.sh --save-map --devices 2
-./scripts/run/voxel.sh --save-map --every 60
+./scripts/run/system/voxel.sh --save-map --devices 2
+./scripts/run/system/voxel.sh --save-map --every 60
 \end{lstlisting}
 
 \noindent
@@ -1422,9 +1422,9 @@ afternoon.
 \subsection{Looking at one afterwards}
 
 \begin{lstlisting}
-./scripts/run/map.sh                     # the newest recording
-./scripts/run/map.sh --list              # what a survey left behind
-./scripts/run/map.sh path/to/scans.pcd
+./scripts/run/inspect/map.sh                     # the newest recording
+./scripts/run/inspect/map.sh --list              # what a survey left behind
+./scripts/run/inspect/map.sh path/to/scans.pcd
 \end{lstlisting}
 
 \noindent
@@ -1490,9 +1490,9 @@ is far easier to see with both files in front of you than with either alone.
 \toprule
 \textbf{Symptom} & \textbf{Do this} \\
 \midrule
-Nothing works, no idea why & \code{./scripts/run/diagnose.sh} \\
-A sensor is silent & \code{./scripts/run/diagnose.sh -{}-wiring} \\
-``Is the board alive?'' & \code{./scripts/run/dashboard.sh} \\
+Nothing works, no idea why & \code{./scripts/run/inspect/diagnose.sh} \\
+A sensor is silent & \code{./scripts/run/inspect/diagnose.sh -{}-wiring} \\
+``Is the board alive?'' & \code{./scripts/run/inspect/dashboard.sh} \\
 \code{ros2 topic list} is empty & Dashboard first: is the \emph{board} talking?
   Then check \code{network\_mode: host} and \code{ROS\_DOMAIN\_ID}. \\
 \code{filter=degraded} & The IMU is not decoding. Position is still correct but

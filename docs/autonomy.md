@@ -46,15 +46,15 @@ in an eight-node launch has eight suspects.
 Each stage checks its own inputs and says which one is missing.
 
 ```bash
-./scripts/run/uros.sh              # the board: IMU, GNSS, the command path
-./scripts/run/lidar.sh --headless  # /livox/lidar and /livox/imu
-./scripts/run/localization.sh      # 1, 2   ← does the TF tree resolve?
-./scripts/run/segmentation.sh --engine seg.engine   # 4, 5
-./scripts/run/navigation.sh        # 3, 6, 7, 8     ← does it plan?
-./scripts/run/autonomy.sh          # all of it
+./scripts/run/module/uros.sh              # the board: IMU, GNSS, the command path
+./scripts/run/module/lidar.sh --headless  # /livox/lidar and /livox/imu
+./scripts/run/system/localization.sh      # 1, 2   ← does the TF tree resolve?
+./scripts/run/module/camera_segmentation.sh --engine seg.engine   # 4, 5
+./scripts/run/system/navigation.sh        # 3, 6, 7, 8     ← does it plan?
+./scripts/run/system/autonomy.sh          # all of it
 ```
 
-`./scripts/run/autonomy.sh --check` lists what is built and what is publishing,
+`./scripts/run/system/autonomy.sh --check` lists what is built and what is publishing,
 and stops.
 
 ---
@@ -71,7 +71,7 @@ and the points it de-skews.
 Publishes `odom → base_link`. **Nothing else may publish that edge.**
 
 ```bash
-./scripts/setup/vendor_fastlio.sh    # once
+./scripts/setup/assets/vendor_fastlio.sh    # once
 ```
 
 ## 2 — robot_localization
@@ -111,7 +111,7 @@ stop the vehicle, not be driven over.
 ```bash
 # TensorRT, on the vehicle
 trtexec --onnx=segformer_b0.onnx --saveEngine=segformer_b0.engine --fp16
-./scripts/run/segmentation.sh --engine segformer_b0.engine
+./scripts/run/module/camera_segmentation.sh --engine segformer_b0.engine
 ```
 
 Without a model it publishes an **all-obstacle** mask and says so on
@@ -178,8 +178,8 @@ step.
 The vehicle's dimensions are **measured from the CAD**, not estimated:
 
 ```bash
-./scripts/setup/convert_cad.sh      # STEP → mesh, and prints the bbox
-./scripts/run/model.sh --mesh       # look at it before trusting it
+./scripts/setup/assets/convert_cad.sh      # STEP → mesh, and prints the bbox
+./scripts/run/module/model.sh --mesh       # look at it before trusting it
 ```
 
 | | |

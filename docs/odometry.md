@@ -161,7 +161,7 @@ If it does not, raise `icr_factor` until `slip_rate()` is **minimised**. Tuning 
 to zero is exactly tuning the model to the vehicle.
 
 ```bash
-./scripts/run/dashboard.sh     # watch it while you drive the circle
+./scripts/run/inspect/dashboard.sh     # watch it while you drive the circle
 ```
 
 Do it on the surface you care about, and do not expect the value to hold on a
