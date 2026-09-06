@@ -158,28 +158,77 @@ def house(name, x, y, z, w, d, h, yaw):
     </model>"""
 
 
-def animal(name, waypoints, speed, colour):
-    """A gz <actor> walking a closed loop.
+def animal(name, waypoints, speed, rng):
+    """A quadruped walking a closed loop, with geometry the LiDAR can return.
 
-    Moving obstacles are the case a static world never tests: a costmap that
-    only ever grows is indistinguishable from a correct one until something
-    walks out of it and has to be cleared.
+    An <actor> with only a <skin> is a mesh reference and nothing else: no link,
+    no collision, and — the part that matters — nothing for a range sensor to
+    hit. The whole reason for putting animals in a forest is to test a costmap
+    against something that MOVES and then has to be cleared, and an obstacle no
+    sensor can see tests none of that.
+
+    So this is an explicit link: a body, a head and four legs, sized like a deer.
+    Gazebo animates the actor's pose along the trajectory and the geometry goes
+    with it.
     """
+    L = rng.uniform(1.1, 1.6)          # body length
+    H = rng.uniform(0.75, 1.05)        # shoulder height
+    hue = rng.choice([(0.30, 0.20, 0.12), (0.22, 0.16, 0.12), (0.38, 0.28, 0.18)])
+    r, g, b = hue
+
+    legs = []
+    for i, (lx, ly) in enumerate([(L*0.32, 0.16), (L*0.32, -0.16),
+                                  (-L*0.32, 0.16), (-L*0.32, -0.16)]):
+        legs.append(f"""
+        <collision name="leg{i}_c">
+          <pose>{lx:.2f} {ly:.2f} {H*0.3:.2f} 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>{H*0.6:.2f}</length></cylinder></geometry>
+        </collision>
+        <visual name="leg{i}">
+          <pose>{lx:.2f} {ly:.2f} {H*0.3:.2f} 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>{H*0.6:.2f}</length></cylinder></geometry>
+          <material><ambient>{r*0.7:.2f} {g*0.7:.2f} {b*0.7:.2f} 1</ambient>
+                    <diffuse>{r:.2f} {g:.2f} {b:.2f} 1</diffuse></material>
+        </visual>""")
+
     pts, t = [], 0.0
     for (x, y, z) in waypoints + [waypoints[0]]:
         pts.append(f'          <waypoint><time>{t:.1f}</time>'
                    f'<pose>{x:.2f} {y:.2f} {z:.2f} 0 0 0</pose></waypoint>')
         t += speed
-    body = "\n".join(pts)
+    traj = "\n".join(pts)
+
     return f"""
     <actor name="{name}">
-      <skin><filename>Walk.dae</filename></skin>
       <pose>{waypoints[0][0]:.2f} {waypoints[0][1]:.2f} {waypoints[0][2]:.2f} 0 0 0</pose>
+      <link name="body">
+        <collision name="torso_c">
+          <pose>0 0 {H*0.72:.2f} 0 0 0</pose>
+          <geometry><box><size>{L:.2f} 0.42 {H*0.34:.2f}</size></box></geometry>
+        </collision>
+        <visual name="torso">
+          <pose>0 0 {H*0.72:.2f} 0 0 0</pose>
+          <geometry><box><size>{L:.2f} 0.42 {H*0.34:.2f}</size></box></geometry>
+          <material><ambient>{r*0.7:.2f} {g*0.7:.2f} {b*0.7:.2f} 1</ambient>
+                    <diffuse>{r:.2f} {g:.2f} {b:.2f} 1</diffuse></material>
+        </visual>
+        <collision name="head_c">
+          <pose>{L*0.62:.2f} 0 {H*0.95:.2f} 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+        </collision>
+        <visual name="head">
+          <pose>{L*0.62:.2f} 0 {H*0.95:.2f} 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+          <material><ambient>{r*0.7:.2f} {g*0.7:.2f} {b*0.7:.2f} 1</ambient>
+                    <diffuse>{r:.2f} {g:.2f} {b:.2f} 1</diffuse></material>
+        </visual>{"".join(legs)}
+      </link>
       <script>
         <loop>true</loop>
         <auto_start>true</auto_start>
+        <delay_start>{rng.uniform(0, 4):.1f}</delay_start>
         <trajectory id="0" type="walk">
-{body}
+{traj}
         </trajectory>
       </script>
     </actor>"""
@@ -241,7 +290,7 @@ def build(a):
             ang = k / 6 * 6.283
             x, y = cx + rad * math.cos(ang), cy + rad * math.sin(ang)
             wp.append((x, y, t.z(x, y)))
-        parts.append(animal(f"animal_{i}", wp, rng.uniform(4.0, 9.0), i))
+        parts.append(animal(f"animal_{i}", wp, rng.uniform(4.0, 9.0), rng))
 
     half = a.size / 2
     world = f"""<?xml version="1.0"?>

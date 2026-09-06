@@ -7437,11 +7437,73 @@
       </link>
     </model>
     <actor name="animal_0">
-      <skin><filename>Walk.dae</filename></skin>
       <pose>-18.35 -5.68 -0.73 0 0 0</pose>
+      <link name="body">
+        <collision name="torso_c">
+          <pose>0 0 0.54 0 0 0</pose>
+          <geometry><box><size>1.16 0.42 0.26</size></box></geometry>
+        </collision>
+        <visual name="torso">
+          <pose>0 0 0.54 0 0 0</pose>
+          <geometry><box><size>1.16 0.42 0.26</size></box></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="head_c">
+          <pose>0.72 0 0.72 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+        </collision>
+        <visual name="head">
+          <pose>0.72 0 0.72 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg0_c">
+          <pose>0.37 0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+        </collision>
+        <visual name="leg0">
+          <pose>0.37 0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg1_c">
+          <pose>0.37 -0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+        </collision>
+        <visual name="leg1">
+          <pose>0.37 -0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg2_c">
+          <pose>-0.37 0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+        </collision>
+        <visual name="leg2">
+          <pose>-0.37 0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg3_c">
+          <pose>-0.37 -0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+        </collision>
+        <visual name="leg3">
+          <pose>-0.37 -0.16 0.23 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.45</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+      </link>
       <script>
         <loop>true</loop>
         <auto_start>true</auto_start>
+        <delay_start>0.3</delay_start>
         <trajectory id="0" type="walk">
           <waypoint><time>0.0</time><pose>-18.35 -5.68 -0.73 0 0 0</pose></waypoint>
           <waypoint><time>6.9</time><pose>-25.54 6.78 -0.58 0 0 0</pose></waypoint>
@@ -7454,53 +7516,239 @@
       </script>
     </actor>
     <actor name="animal_1">
-      <skin><filename>Walk.dae</filename></skin>
-      <pose>-34.11 -51.10 -1.90 0 0 0</pose>
+      <pose>-10.46 -37.31 -0.23 0 0 0</pose>
+      <link name="body">
+        <collision name="torso_c">
+          <pose>0 0 0.72 0 0 0</pose>
+          <geometry><box><size>1.43 0.42 0.34</size></box></geometry>
+        </collision>
+        <visual name="torso">
+          <pose>0 0 0.72 0 0 0</pose>
+          <geometry><box><size>1.43 0.42 0.34</size></box></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="head_c">
+          <pose>0.89 0 0.95 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+        </collision>
+        <visual name="head">
+          <pose>0.89 0 0.95 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg0_c">
+          <pose>0.46 0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+        </collision>
+        <visual name="leg0">
+          <pose>0.46 0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg1_c">
+          <pose>0.46 -0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+        </collision>
+        <visual name="leg1">
+          <pose>0.46 -0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg2_c">
+          <pose>-0.46 0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+        </collision>
+        <visual name="leg2">
+          <pose>-0.46 0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg3_c">
+          <pose>-0.46 -0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+        </collision>
+        <visual name="leg3">
+          <pose>-0.46 -0.16 0.30 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.60</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+      </link>
       <script>
         <loop>true</loop>
         <auto_start>true</auto_start>
+        <delay_start>3.5</delay_start>
         <trajectory id="0" type="walk">
-          <waypoint><time>0.0</time><pose>-34.11 -51.10 -1.90 0 0 0</pose></waypoint>
-          <waypoint><time>8.0</time><pose>-37.67 -44.95 -1.95 0 0 0</pose></waypoint>
-          <waypoint><time>16.0</time><pose>-44.77 -44.95 -1.98 0 0 0</pose></waypoint>
-          <waypoint><time>24.0</time><pose>-48.32 -51.10 -1.60 0 0 0</pose></waypoint>
-          <waypoint><time>32.0</time><pose>-44.77 -57.25 -1.12 0 0 0</pose></waypoint>
-          <waypoint><time>40.0</time><pose>-37.67 -57.25 -1.61 0 0 0</pose></waypoint>
-          <waypoint><time>48.0</time><pose>-34.11 -51.10 -1.90 0 0 0</pose></waypoint>
+          <waypoint><time>0.0</time><pose>-10.46 -37.31 -0.23 0 0 0</pose></waypoint>
+          <waypoint><time>8.4</time><pose>-18.11 -24.05 -0.75 0 0 0</pose></waypoint>
+          <waypoint><time>16.7</time><pose>-33.42 -24.05 -2.32 0 0 0</pose></waypoint>
+          <waypoint><time>25.1</time><pose>-41.08 -37.31 -2.15 0 0 0</pose></waypoint>
+          <waypoint><time>33.5</time><pose>-33.43 -50.57 -1.89 0 0 0</pose></waypoint>
+          <waypoint><time>41.8</time><pose>-18.11 -50.57 -1.07 0 0 0</pose></waypoint>
+          <waypoint><time>50.2</time><pose>-10.46 -37.31 -0.23 0 0 0</pose></waypoint>
         </trajectory>
       </script>
     </actor>
     <actor name="animal_2">
-      <skin><filename>Walk.dae</filename></skin>
-      <pose>-24.67 5.79 -0.68 0 0 0</pose>
+      <pose>18.18 20.22 0.80 0 0 0</pose>
+      <link name="body">
+        <collision name="torso_c">
+          <pose>0 0 0.61 0 0 0</pose>
+          <geometry><box><size>1.11 0.42 0.29</size></box></geometry>
+        </collision>
+        <visual name="torso">
+          <pose>0 0 0.61 0 0 0</pose>
+          <geometry><box><size>1.11 0.42 0.29</size></box></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="head_c">
+          <pose>0.69 0 0.81 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+        </collision>
+        <visual name="head">
+          <pose>0.69 0 0.81 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg0_c">
+          <pose>0.35 0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+        </collision>
+        <visual name="leg0">
+          <pose>0.35 0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg1_c">
+          <pose>0.35 -0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+        </collision>
+        <visual name="leg1">
+          <pose>0.35 -0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg2_c">
+          <pose>-0.35 0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+        </collision>
+        <visual name="leg2">
+          <pose>-0.35 0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+        <collision name="leg3_c">
+          <pose>-0.35 -0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+        </collision>
+        <visual name="leg3">
+          <pose>-0.35 -0.16 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.51</length></cylinder></geometry>
+          <material><ambient>0.21 0.14 0.08 1</ambient>
+                    <diffuse>0.30 0.20 0.12 1</diffuse></material>
+        </visual>
+      </link>
       <script>
         <loop>true</loop>
         <auto_start>true</auto_start>
+        <delay_start>1.9</delay_start>
         <trajectory id="0" type="walk">
-          <waypoint><time>0.0</time><pose>-24.67 5.79 -0.68 0 0 0</pose></waypoint>
-          <waypoint><time>7.4</time><pose>-29.12 13.49 -0.18 0 0 0</pose></waypoint>
-          <waypoint><time>14.9</time><pose>-38.02 13.49 -1.00 0 0 0</pose></waypoint>
-          <waypoint><time>22.3</time><pose>-42.47 5.79 -1.58 0 0 0</pose></waypoint>
-          <waypoint><time>29.7</time><pose>-38.02 -1.92 -1.57 0 0 0</pose></waypoint>
-          <waypoint><time>37.2</time><pose>-29.12 -1.92 -0.92 0 0 0</pose></waypoint>
-          <waypoint><time>44.6</time><pose>-24.67 5.79 -0.68 0 0 0</pose></waypoint>
+          <waypoint><time>0.0</time><pose>18.18 20.22 0.80 0 0 0</pose></waypoint>
+          <waypoint><time>8.7</time><pose>11.14 32.41 1.61 0 0 0</pose></waypoint>
+          <waypoint><time>17.5</time><pose>-2.94 32.41 2.61 0 0 0</pose></waypoint>
+          <waypoint><time>26.2</time><pose>-9.98 20.22 2.14 0 0 0</pose></waypoint>
+          <waypoint><time>35.0</time><pose>-2.94 8.02 0.18 0 0 0</pose></waypoint>
+          <waypoint><time>43.7</time><pose>11.14 8.02 0.37 0 0 0</pose></waypoint>
+          <waypoint><time>52.5</time><pose>18.18 20.22 0.80 0 0 0</pose></waypoint>
         </trajectory>
       </script>
     </actor>
     <actor name="animal_3">
-      <skin><filename>Walk.dae</filename></skin>
-      <pose>2.04 -37.95 0.73 0 0 0</pose>
+      <pose>12.66 -49.96 -0.15 0 0 0</pose>
+      <link name="body">
+        <collision name="torso_c">
+          <pose>0 0 0.68 0 0 0</pose>
+          <geometry><box><size>1.41 0.42 0.32</size></box></geometry>
+        </collision>
+        <visual name="torso">
+          <pose>0 0 0.68 0 0 0</pose>
+          <geometry><box><size>1.41 0.42 0.32</size></box></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="head_c">
+          <pose>0.87 0 0.90 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+        </collision>
+        <visual name="head">
+          <pose>0.87 0 0.90 0 0.5 0</pose>
+          <geometry><box><size>0.34 0.20 0.22</size></box></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg0_c">
+          <pose>0.45 0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+        </collision>
+        <visual name="leg0">
+          <pose>0.45 0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg1_c">
+          <pose>0.45 -0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+        </collision>
+        <visual name="leg1">
+          <pose>0.45 -0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg2_c">
+          <pose>-0.45 0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+        </collision>
+        <visual name="leg2">
+          <pose>-0.45 0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+        <collision name="leg3_c">
+          <pose>-0.45 -0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+        </collision>
+        <visual name="leg3">
+          <pose>-0.45 -0.16 0.28 0 0 0</pose>
+          <geometry><cylinder><radius>0.045</radius><length>0.57</length></cylinder></geometry>
+          <material><ambient>0.27 0.20 0.13 1</ambient>
+                    <diffuse>0.38 0.28 0.18 1</diffuse></material>
+        </visual>
+      </link>
       <script>
         <loop>true</loop>
         <auto_start>true</auto_start>
+        <delay_start>1.6</delay_start>
         <trajectory id="0" type="walk">
-          <waypoint><time>0.0</time><pose>2.04 -37.95 0.73 0 0 0</pose></waypoint>
-          <waypoint><time>6.7</time><pose>-5.34 -25.17 -0.65 0 0 0</pose></waypoint>
-          <waypoint><time>13.4</time><pose>-20.09 -25.17 -0.73 0 0 0</pose></waypoint>
-          <waypoint><time>20.1</time><pose>-27.47 -37.95 -2.03 0 0 0</pose></waypoint>
-          <waypoint><time>26.8</time><pose>-20.09 -50.72 -1.35 0 0 0</pose></waypoint>
-          <waypoint><time>33.5</time><pose>-5.34 -50.73 0.07 0 0 0</pose></waypoint>
-          <waypoint><time>40.2</time><pose>2.04 -37.95 0.73 0 0 0</pose></waypoint>
+          <waypoint><time>0.0</time><pose>12.66 -49.96 -0.15 0 0 0</pose></waypoint>
+          <waypoint><time>4.4</time><pose>5.48 -37.51 0.58 0 0 0</pose></waypoint>
+          <waypoint><time>8.7</time><pose>-8.89 -37.51 -0.06 0 0 0</pose></waypoint>
+          <waypoint><time>13.1</time><pose>-16.08 -49.96 -0.71 0 0 0</pose></waypoint>
+          <waypoint><time>17.5</time><pose>-8.90 -62.40 -0.63 0 0 0</pose></waypoint>
+          <waypoint><time>21.9</time><pose>5.47 -62.41 -0.39 0 0 0</pose></waypoint>
+          <waypoint><time>26.2</time><pose>12.66 -49.96 -0.15 0 0 0</pose></waypoint>
         </trajectory>
       </script>
     </actor>
