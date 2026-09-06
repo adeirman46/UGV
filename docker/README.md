@@ -3,9 +3,9 @@
 Three images, one compose file, one command.
 
 ```bash
-./scripts/setup/pc.sh        # laptop / workstation
-./scripts/setup/jetson.sh    # Jetson Xavier NX
-./scripts/setup/dgx.sh       # DGX Spark
+./scripts/setup/machine/pc.sh        # laptop / workstation
+./scripts/setup/machine/jetson.sh    # Jetson Xavier NX
+./scripts/setup/machine/dgx.sh       # DGX Spark
 
 ./scripts/ugv.sh             # then, every day: a shell in the right one
 ```
@@ -25,7 +25,7 @@ from it, its dependency is missing from the image.
 |---|---|---|---|---|
 | **STM32 Nucleo-G474RE** | USB (ST-LINK V3E, `0483:374e`) | PlatformIO + arm-none-eabi | all three | venv at `/opt/pio-venv` |
 | | | `stlink-tools`, `libusb-1.0-0`, `udev` | dev | apt |
-| | | `/dev/ugv_mcu` + `dialout` | host | `scripts/setup/udev.sh` |
+| | | `/dev/ugv_mcu` + `dialout` | host | `scripts/setup/machine/udev.sh` |
 | **Yahboom MRA02 IMU** | USART3 → the MCU | none on the host | — | decoded in firmware |
 | **DFRobot GNSS-RTK rover** | USART1 → the MCU | `DFRobot_RTK_LoRa` | — | PlatformIO `lib_deps` |
 | **Livox MID-360** | Ethernet | **Livox-SDK2** | all three | `deps/install_livox_sdk.sh` |

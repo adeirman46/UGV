@@ -1,0 +1,182 @@
+<?xml version="1.0"?>
+<!-- Gazebo sensors and drive, bolted onto the SAME URDF the vehicle uses.
+
+     Not a copy. ugv.urdf.xacro is included, so the sim's LiDAR sits exactly
+     where the real one does and a extrinsic fixed here is fixed everywhere. A
+     simulation with its own geometry is a simulation of a different vehicle,
+     and every hour spent tuning against it is spent on the wrong problem.
+
+     The topics match the real ones too — /livox/lidar, /livox/imu,
+     /ugv/cam/index_0/image_raw, /ugv/gnss/fix — so fastlio2.sh, voxel.sh and
+     the costmap run against the simulator with no change at all. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="ugv_sim">
+
+  <xacro:arg name="use_meshes" default="false"/>
+  <xacro:include filename="$(find ugv_description)/urdf/ugv.urdf.xacro"/>
+
+  <!-- ── Drive ────────────────────────────────────────────────────────────
+       DiffDrive, not a track model. gz has no tracked-vehicle plugin, and a
+       skid-steer tracked hull IS a differential drive as far as /cmd_vel is
+       concerned: two sides, two speeds. The track gauge is the wheel
+       separation, which is why it comes from the URDF rather than a number
+       typed here.
+
+       What this does NOT reproduce is track slip in a turn, which is the
+       dominant error on loose ground. Do not tune a controller's turning
+       against this and expect the field to agree. -->
+  <gazebo>
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+      <left_joint>track_left_joint</left_joint>
+      <right_joint>track_right_joint</right_joint>
+      <wheel_separation>1.333</wheel_separation>
+      <wheel_radius>0.149</wheel_radius>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <topic>/cmd_vel</topic>
+      <odom_topic>/sim/odom</odom_topic>
+      <frame_id>odom</frame_id>
+      <child_frame_id>base_link</child_frame_id>
+      <max_linear_acceleration>1.5</max_linear_acceleration>
+    </plugin>
+  </gazebo>
+
+  <!-- ── Livox MID-360 ────────────────────────────────────────────────────
+       A gpu_lidar standing in for the real one. The MID-360 scans a
+       non-repetitive rosette, which gz cannot reproduce; this is a uniform
+       59-degree band at the same range and rate.
+
+       That difference matters in one specific way: the real sensor fills in
+       detail over several scans, so a single frame is SPARSER than this and a
+       one-second accumulation is DENSER. Judge coverage over a second, not a
+       frame. -->
+  <gazebo reference="livox_frame">
+    <sensor name="livox_mid360" type="gpu_lidar">
+      <topic>/livox/lidar</topic>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <visualize>false</visualize>
+      <lidar>
+        <scan>
+          <horizontal>
+            <samples>900</samples>
+            <resolution>1</resolution>
+            <min_angle>-3.14159</min_angle>
+            <max_angle>3.14159</max_angle>
+          </horizontal>
+          <vertical>
+            <samples>40</samples>
+            <resolution>1</resolution>
+            <!-- -7 to +52 degrees, the MID-360's actual vertical field. It
+                 sees well above the horizon, which is how the vehicle's own
+                 mast ends up in the cloud. -->
+            <min_angle>-0.1222</min_angle>
+            <max_angle>0.9076</max_angle>
+          </vertical>
+        </scan>
+        <range>
+          <min>0.10</min>
+          <max>40.0</max>
+          <resolution>0.01</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.02</stddev>
+        </noise>
+      </lidar>
+    </sensor>
+  </gazebo>
+
+  <!-- The sensor's own IMU, at 200 Hz, which is what FAST-LIO2 integrates.
+       Same frame as the LiDAR: in the real MID-360 they are millimetres
+       apart, and the extrinsic for that is in fastlio_mid360.yaml. -->
+  <gazebo reference="livox_frame">
+    <sensor name="livox_imu" type="imu">
+      <topic>/livox/imu</topic>
+      <update_rate>200</update_rate>
+      <always_on>true</always_on>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><stddev>0.0015</stddev></noise></x>
+          <y><noise type="gaussian"><stddev>0.0015</stddev></noise></y>
+          <z><noise type="gaussian"><stddev>0.0015</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><stddev>0.018</stddev></noise></x>
+          <y><noise type="gaussian"><stddev>0.018</stddev></noise></y>
+          <z><noise type="gaussian"><stddev>0.018</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+
+  <!-- ── Camera ───────────────────────────────────────────────────────────
+       640x360 at 30 Hz, which is what segmentation_node resizes to anyway —
+       rendering 640x480 and then throwing rows away costs GPU for nothing.
+       The 12-degree downward pitch comes from the URDF joint, so the ground
+       projection's geometry is the same here as on the vehicle. -->
+  <gazebo reference="front_camera_optical_frame">
+    <sensor name="front_camera" type="camera">
+      <topic>/ugv/cam/index_0/image_raw</topic>
+      <update_rate>30</update_rate>
+      <always_on>true</always_on>
+      <camera>
+        <horizontal_fov>1.204</horizontal_fov>   <!-- 69 degrees, a typical UVC lens -->
+        <image>
+          <width>640</width>
+          <height>360</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip><near>0.1</near><far>120.0</far></clip>
+        <noise><type>gaussian</type><mean>0.0</mean><stddev>0.006</stddev></noise>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <!-- ── GNSS ─────────────────────────────────────────────────────────────
+       The world's spherical_coordinates put the origin at PT Pindad, so a fix
+       here lands where the real one does and the same offline map tiles are
+       useful for both. -->
+  <gazebo reference="gnss_link">
+    <sensor name="gnss" type="navsat">
+      <topic>/ugv/gnss/fix</topic>
+      <update_rate>1</update_rate>
+      <always_on>true</always_on>
+    </sensor>
+  </gazebo>
+
+  <!-- The hull IMU, the Yahboom's stand-in. Noisier than the LiDAR's on
+       purpose: it is a cheaper part, and ekf_gps_imu.sh is tuned against what
+       it actually delivers. -->
+  <gazebo reference="imu_link">
+    <sensor name="hull_imu" type="imu">
+      <topic>/ugv/imu/data</topic>
+      <update_rate>25</update_rate>
+      <always_on>true</always_on>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><stddev>0.004</stddev></noise></x>
+          <y><noise type="gaussian"><stddev>0.004</stddev></noise></y>
+          <z><noise type="gaussian"><stddev>0.004</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><stddev>0.05</stddev></noise></x>
+          <y><noise type="gaussian"><stddev>0.05</stddev></noise></y>
+          <z><noise type="gaussian"><stddev>0.05</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+
+  <!-- Tracks need friction to steer. The default is glass. -->
+  <xacro:macro name="track_surface" params="link">
+    <gazebo reference="${link}">
+      <mu1>1.1</mu1>
+      <mu2>0.9</mu2>
+      <kp>1e6</kp>
+      <kd>50.0</kd>
+    </gazebo>
+  </xacro:macro>
+  <xacro:track_surface link="track_left"/>
+  <xacro:track_surface link="track_right"/>
+
+</robot>

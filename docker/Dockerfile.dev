@@ -65,6 +65,7 @@ ARG WITH_TORCH=1
 ARG TORCH_VARIANT=cu126
 ARG WITH_MICROROS=1
 ARG WITH_LIVOX=1
+ARG WITH_SIM=1
 
 ENV ROS_DISTRO=${ROS_DISTRO} \
     UGV_USER=${UGV_USER} \
@@ -195,6 +196,17 @@ RUN if [ "${WITH_TENSORRT}" = "1" ]; then \
         /tmp/deps/install_inference.sh gpu ; \
     else \
         /tmp/deps/install_inference.sh cpu ; \
+    fi
+
+# ── 7b. Gazebo ───────────────────────────────────────────────────────────────
+# Development only. The Jetson and the DGX carry a vehicle, not a simulation of
+# one, and this is ~1.5 GB of renderer they would never open — so compose passes
+# WITH_SIM=0 for those.
+COPY deps/install_sim.sh /tmp/deps/
+RUN if [ "${WITH_SIM}" = "1" ]; then \
+        /tmp/deps/install_sim.sh ; \
+    else \
+        echo "skipping gazebo (WITH_SIM=0)" ; \
     fi
 
 # ── 8. PyTorch ───────────────────────────────────────────────────────────────

@@ -165,6 +165,8 @@ services:
         #     ./scripts/ugv.sh pip install torch \
         #         --index-url https://download.pytorch.org/whl/cu126
         WITH_TORCH: "${WITH_TORCH:-1}"
+        # Gazebo. Development only: a vehicle carries sensors, not a renderer.
+        WITH_SIM: "${WITH_SIM:-1}"
         TORCH_VARIANT: cu126 # MUST match CUDA_TAG — a mismatched wheel imports
                              # fine and fails at the first kernel launch
         WITH_MICROROS: "1"   # the agent — the firmware speaks micro-ROS, so this

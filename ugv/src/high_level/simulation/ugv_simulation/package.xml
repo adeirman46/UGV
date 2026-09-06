@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ugv_simulation</name>
+  <version>1.0.0</version>
+  <description>
+    The vehicle in Gazebo: a forest with real terrain, on the SAME URDF and the
+    SAME topics the hardware uses, so fastlio2, voxel and the costmaps run
+    against it unchanged.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">irman</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>ugv_description</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>ros_gz_image</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

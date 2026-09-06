@@ -20,7 +20,7 @@
 # Flash the micro-ROS firmware with:
 #     ./scripts/ugv.sh flash sensor_hub_uros
 #
-# Then start the agent — or just use ./scripts/run/uros.sh, which checks the port
+# Then start the agent — or just use ./scripts/run/module/uros.sh, which checks the port
 # and the firmware first:
 #     ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200
 #
