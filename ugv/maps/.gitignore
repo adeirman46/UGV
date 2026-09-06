@@ -1,0 +1,5 @@
+# Survey output. Each .vdb is a drive; they are data, not source, and they are
+# large. Keep the directory so scripts can write into it, keep nothing in it.
+*
+!.gitignore
+!README.md

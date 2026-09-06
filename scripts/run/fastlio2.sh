@@ -2,6 +2,7 @@
 # FAST-LIO2 — LiDAR-inertial odometry. Node 1.
 #
 #   ./scripts/run/fastlio2.sh                 odom -> base_link, and the map
+#   ./scripts/run/fastlio2.sh --save-map      ...and write PCD/scans.pcd on exit
 #   ./scripts/run/fastlio2.sh --decimate 2    keep 1 point in 2 (a Jetson budget)
 #   ./scripts/run/fastlio2.sh --voxel 0.3     coarser map, less CPU
 #   ./scripts/run/fastlio2.sh --no-gui        no rviz, for a vehicle  
@@ -54,7 +55,7 @@ case "${1:-}" in
   -h|--help) sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
 esac
 
-DECIMATE=""; VOXEL=""; HOST=0; RVIZ=1; prev=""
+DECIMATE=""; VOXEL=""; HOST=0; RVIZ=1; SAVE_MAP=0; prev=""
 for a in "$@"; do
   case "${prev}" in
     --decimate) DECIMATE="${a}"; prev=""; continue ;;
@@ -64,6 +65,7 @@ for a in "$@"; do
     --decimate) prev="--decimate" ;;
     --voxel)    prev="--voxel" ;;
     --host)     HOST=1 ;;
+    --save-map) SAVE_MAP=1 ;;
     --no-gui)   RVIZ=0 ;;
     --rviz)     RVIZ=1 ;;
     *)          die "unknown option: ${a}" ;;
@@ -155,6 +157,31 @@ stop_tf_bridge() {
   kill ${TF_ODOM_PID:-} ${TF_BASE_PID:-} 2>/dev/null || true
 }
 
+# ── Saving the map ──────────────────────────────────────────────────────────
+#
+# FAST-LIO2 accumulates the registered cloud in memory and writes it to
+# ${ROOT_DIR}/PCD/scans.pcd — ROOT_DIR being the vendored source directory,
+# fixed at compile time. That path is inside the repo and bind-mounted, so the
+# file lands on the host where you can reach it.
+#
+# It writes ONLY on a clean shutdown, or when the map_save service is called.
+# SIGKILL loses the whole drive. The trap below therefore sends INT and waits.
+#
+# Upstream's own comment warns this "may lead to memory crash": every scan is
+# appended to one cloud. At 10 Hz over an hour that is real memory, so bank the
+# map every few minutes on a long drive rather than trusting one write at the
+# end of it.
+MAP_DIR="${UGV_PROJECT}/src/high_level/localization/vendor/FAST_LIO/PCD"
+
+if [ "${SAVE_MAP}" = "1" ]; then
+  mkdir -p "${MAP_DIR}"
+  args+=(-p "pcd_save.pcd_save_en:=true")
+  step "map: PCD/scans.pcd under the vendored FAST_LIO"
+  step "written when this stops CLEANLY — Ctrl-C, not kill -9"
+  step "to bank it mid-drive, from another terminal:"
+  step "   ./scripts/ugv.sh bash -lc \"ros2 service call /map_save std_srvs/srv/Trigger\""
+fi
+
 if [ "${RVIZ}" = "1" ]; then
   # FAST-LIO2's own config, NOT the sensor's. Its map lives in camera_init, a
   # frame that exists only while this node runs; the standalone lidar config is
@@ -167,7 +194,9 @@ if [ "${RVIZ}" = "1" ]; then
   # ugv_release LAST, always. A later `trap` REPLACES an earlier one — it does
 # not add to it — so every trap in this file has to carry it, or the module
 # this script powered up keeps drawing current after the program is gone.
-trap 'kill ${LIO_PID} 2>/dev/null || true; stop_tf_bridge; stop_lidar; ugv_release' EXIT INT TERM
+# INT and a wait, not a bare kill: FAST-LIO2 writes the map in its shutdown
+# path, and killing it outright discards the entire drive silently.
+trap 'kill -INT ${LIO_PID} 2>/dev/null || true; wait ${LIO_PID} 2>/dev/null || true; stop_tf_bridge; stop_lidar; ugv_release' EXIT INT TERM
   step "waiting for the first odometry"
   for _ in $(seq 1 40); do
     sleep 1

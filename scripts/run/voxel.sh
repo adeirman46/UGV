@@ -5,6 +5,8 @@
 #   ./scripts/run/voxel.sh --devices 0,2      which cameras
 #   ./scripts/run/voxel.sh --no-gui           headless, on the vehicle
 #   ./scripts/run/voxel.sh --no-lio           static test: no odometry, no motion
+#   ./scripts/run/voxel.sh --save-map         survey: keep every voxel, bank it
+#   ./scripts/run/voxel.sh --save-map --every 60
 #
 # ── What this actually is ───────────────────────────────────────────────────
 #
@@ -39,12 +41,14 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 
 UGV_ARGV=("$@")
 
-DEVICES="0"; GUI=1; LIO=1
+DEVICES="0"; GUI=1; LIO=1; SAVE_MAP=0; MAP_EVERY=120
 while [ $# -gt 0 ]; do
   case "${1}" in
     --devices) DEVICES="${2:?--devices needs a list, e.g. 0,2}"; shift ;;
     --no-gui)  GUI=0 ;;
     --no-lio)  LIO=0 ;;
+    --save-map) SAVE_MAP=1 ;;
+    --every)    MAP_EVERY="${2:?--every needs seconds}"; shift ;;
     -h|--help) sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *) die "unknown option: ${1}" ;;
   esac
@@ -63,12 +67,38 @@ NAV_CFG="$(ros2 pkg prefix ugv_navigation 2>/dev/null)/share/ugv_navigation/conf
 
 heading "3-D occupancy"
 
+# ── Saving the voxel map ────────────────────────────────────────────────────
+#
+# STVL exposes a `save_grid` service: a file name in, an OpenVDB .vdb out. That
+# is the whole mechanism — there is no periodic writer inside the layer.
+#
+# mapping_mode goes with it. Normally a voxel decays after voxel_decay seconds
+# of not being seen, which is right for driving: the world behind you is not
+# evidence. While MAPPING that is exactly wrong — drive a loop and the start of
+# it has already faded before you return. mapping_mode keeps every voxel.
+#
+# The cost is memory that only grows, so this is a mode you turn on for a survey
+# and off again, not something to leave running.
+MAP_DIR="${UGV_PROJECT}/maps"
+MAP_PID=""
+
+save_voxels() {
+  local out="${MAP_DIR}/voxels_$(date +%Y%m%d_%H%M%S)"
+  ros2 service call /costmap/costmap/save_grid \
+    spatio_temporal_voxel_layer/srv/SaveGrid "{file_name: '${out}'}" \
+    >/dev/null 2>&1 && ok "saved ${out}.vdb" || warn "save_grid did not answer"
+}
+
 # Everything dies together. A costmap left running holds the LiDAR's ports and
 # the cameras, and the next run then fights it for both.
 PIDS=()
 cleanup() {
   trap - INT TERM EXIT
   for (( i=${#PIDS[@]}-1 ; i>=0 ; i-- )); do kill "${PIDS[i]}" 2>/dev/null || true; done
+  # Bank the map BEFORE tearing anything down: save_grid needs the costmap node
+  # it is asking, and by the time the kills have run there is nobody to ask.
+  [ "${SAVE_MAP:-0}" = "1" ] && save_voxels || true
+  kill "${MAP_PID:-}" 2>/dev/null || true
   wait 2>/dev/null || true
   rm -f "${CM_YAML:-}" 2>/dev/null || true
   stop_lidar 2>/dev/null || true
@@ -211,6 +241,18 @@ if [ -n "${LC}" ]; then
     sleep 1
   done
   ok "costmap is $(ros2 lifecycle get "${LC}" 2>/dev/null || echo unknown)"
+
+  if [ "${SAVE_MAP}" = "1" ]; then
+    mkdir -p "${MAP_DIR}"
+    ros2 param set "${LC}" stvl_layer.mapping_mode true >/dev/null 2>&1 \
+      && ok "mapping_mode on — voxels no longer decay" \
+      || warn "could not set mapping_mode; the map will fade behind you"
+    # Every MAP_EVERY seconds, not only at the end. A drive that ends in a
+    # crash, a flat battery or a kill -9 otherwise leaves nothing at all.
+    ( while sleep "${MAP_EVERY}"; do save_voxels; done ) &
+    MAP_PID=$!
+    step "banking the map every ${MAP_EVERY}s into ugv/maps/"
+  fi
 else
   warn "no costmap lifecycle node appeared — it publishes nothing until activated"
 fi
