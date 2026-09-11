@@ -68,12 +68,6 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 # `malformed launch argument 'engine:='` rather than as a lost flag.
 UGV_ARGV=("$@")
 
-# What this script powers up, and therefore owns turning off. ugv_release runs
-# from the exit trap below: nothing here should keep drawing power once the
-# program is gone.
-ugv_claim lidar
-trap ugv_release EXIT INT TERM
-
 # --help prints the header above. The documentation already existed; this is a
 # way to read it without opening the file.
 case "${1:-}" in
@@ -104,6 +98,26 @@ livox_candidate_iface() {
     fi
   done
   return 1
+}
+
+# Every wired interface, whether or not it has a link. `livox_candidate_iface`
+# above only walks interfaces that are administratively UP and unconfigured,
+# which is the right set once a link exists — but the fault below is that no
+# link exists, and that set is the one that has to include a dead port.
+# Asked of sysfs rather than by name. A blocklist of prefixes is what the rest
+# of this file uses, and it is wrong here: it let `tailscale0` through — a tun
+# device that reports carrier 1 and speed -1 forever, which is enough to make a
+# "is any wire live?" test answer yes on a machine with nothing plugged in.
+# Real hardware is the thing with a device symlink; wifi is the thing with a
+# phy. Neither is a naming convention, so neither can be missed by a new one.
+livox_wired_ifaces() {
+  local path iface
+  for path in /sys/class/net/*; do
+    if [ ! -e "${path}/device" ]; then continue; fi        # lo, br-*, veth*, tun
+    if [ -e "${path}/phy80211" ] || [ -e "${path}/wireless" ]; then continue; fi
+    iface="${path##*/}"
+    echo "${iface}"
+  done
 }
 
 # This vehicle's sensor. The address ends in the LAST TWO DIGITS OF THE SERIAL,
@@ -161,7 +175,7 @@ livox_mode() {   # $1 = sleep | normal
   local sdk="${UGV_HIGH_LEVEL}/sensing/vendor/install"
   [ -x "${bin}" ] || return 1
   # The SDK needs the ports the driver holds; it has to be gone first.
-  pgrep -f livox_ros_driver2_node >/dev/null 2>&1 && return 1
+  livox_driver_running && return 1
   LD_LIBRARY_PATH="${sdk}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
     timeout 40 "${bin}" \
       "${UGV_HIGH_LEVEL}/sensing/ugv_lidar/config/MID360_config.json" 20 \
@@ -178,7 +192,7 @@ standby_lidar() {
   # reason, half a second too early.
   local i
   for i in $(seq 1 20); do
-    pgrep -f livox_ros_driver2_node >/dev/null 2>&1 || break
+    livox_driver_running || break
     sleep 0.5
   done
 
@@ -194,7 +208,7 @@ standby_lidar() {
 if [ "${1:-}" = "--standby" ] || [ "${1:-}" = "--spin" ]; then
   want="normal"; [ "${1}" = "--standby" ] && want="standby"
   heading "scan motor: ${want}"
-  if pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+  if livox_driver_running; then
     warn "the driver is running and holds the sensor's ports — stop it first:"
     step "  pkill -f livox_ros_driver2_node"
     exit 1
@@ -227,10 +241,10 @@ if [ "${1:-}" = "--reboot" ]; then
       || die "could not build ${BIN}.cpp"
   fi
 
-  if pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+  if livox_driver_running; then
     warn "stopping the driver first — it holds the ports the SDK needs"
-    pkill -f livox_ros_driver2_node 2>/dev/null || true
-    pkill -f lidar_health 2>/dev/null || true
+    pkill -f "/livox_ros_driver2_node( |$)" 2>/dev/null || true
+    pkill -f "/lidar_health_node( |$)" 2>/dev/null || true
     sleep 3
   fi
 
@@ -246,7 +260,7 @@ fi
 if [ "${1:-}" = "--status" ]; then
   heading "what the sensor says about itself"
   PY="$(find_python socket)" || die "no usable python3"
-  if pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+  if livox_driver_running; then
     warn "the driver is running and holds UDP 56201 — stop it first:"
     step "  pkill -f livox_ros_driver2_node"
     exit 1
@@ -256,6 +270,88 @@ fi
 
 if [ "${1:-}" = "--check" ]; then
   heading "MID-360 network check"
+
+  # ── Layer 1, before anything above it ──────────────────────────────────────
+  #
+  # Carrier is the bottom of the stack and the one fault that makes every check
+  # above it LIE. With no link partner NetworkManager holds the interface
+  # "unavailable" and refuses to activate a profile on it, so the static
+  # 192.168.1.5 never appears — and the subnet test below then reports a missing
+  # address and sends you to --setup-net. That advice is wrong in this case: the
+  # profile is already there, correct, and autoconnect is on. Recreating it
+  # changes nothing while carrier is 0, which is how a dead cable reads as a
+  # configuration problem and costs an afternoon.
+  #
+  # Carrier comes from the FAR end's PHY, so it is a statement about the SENSOR,
+  # not about this computer. On a MID-360 that means POWER first: the cable is a
+  # breakout — RJ45 plus a 9-27 V lead — and the unit is not PoE. An unpowered
+  # sensor is a dead PHY and the RJ45 can be seated perfectly.
+  step "wired links:"
+  _linked=""
+  for _if in $(livox_wired_ifaces); do
+    _carrier="$(cat "/sys/class/net/${_if}/carrier" 2>/dev/null || echo 0)"
+    if [ "${_carrier}" = "1" ]; then
+      _speed="$(cat "/sys/class/net/${_if}/speed" 2>/dev/null || echo '?')"
+      ok "${_if}: link up, ${_speed} Mb/s"
+      _linked="${_linked} ${_if}"
+    else
+      warn "${_if}: NO CARRIER — nothing is answering on the other end"
+    fi
+  done
+
+  if [ -z "${_linked# }" ]; then
+    echo
+    warn "no wired interface has a link, so nothing here is a network setting"
+    step "the cable is connected to something that is not powered up, or not"
+    step "connected at all. In order of how often it is each one:"
+    echo
+    step "  1. the sensor has no POWER. The MID-360 cable is a breakout: RJ45"
+    step "     plus a 9-27 V lead, ~6.5 W. It is NOT PoE, so the ethernet plug"
+    step "     alone leaves the PHY dead and the link down. Check the supply"
+    step "     and that the barrel/JST lead is seated, not just the RJ45."
+    step "  2. the RJ45 is not fully in — at either end. It should click."
+    step "  3. an EXTENSION or coupler is in the line. Measured here: the"
+    step "     sensor's own cable links at 100 Mbit/s full duplex, and a"
+    step "     female-to-male extension took carrier to 0 and speed to -1 —"
+    step "     no negotiation at all, and zero rx_err, so nothing was even"
+    step "     attempted. A marginal cable links and then loses frames; this"
+    step "     is an open circuit or a mis-wire."
+    step "     Rule out first, in this order:"
+    step "       - count the contacts in the socket. 8 is RJ45; 4 or 6 is a"
+    step "         telephone coupler, which an RJ45 plug still fits, and it"
+    step "         leaves pins 1 and 6 unconnected — both used by 100BASE-TX."
+    step "       - is the plug fully seated? A moulded sensor plug can bottom"
+    step "         out in a recessed socket and click without contacting."
+    step "       - a split pair: pins straight through but 3 and 6 taken from"
+    step "         different twisted pairs. Continuous to a meter, dead to a PHY."
+    step "     NOT the cause, so do not spend time on them: a crossover cable"
+    step "     (auto-MDI-X handles it), or a thin 28 AWG conductor over a few"
+    step "     metres (100BASE-TX budgets 100 m of 24 AWG; 28 AWG is roughly"
+    step "     twice the loss, still far inside it)."
+    step "     The one test that settles it: put the extension between this"
+    step "     laptop and any router LAN port. Still no carrier — the"
+    step "     extension is faulty, and the sensor is not involved."
+    step "     On a vehicle, prefer ONE continuous cable over any extension:"
+    step "     a spring-contact joint in a machine that vibrates goes"
+    step "     intermittent long before it goes open, and what you see then"
+    step "     is a point cloud that drops out while driving."
+    step "  4. the cable or the port is damaged. Try the other end, or a"
+    step "     known-good cable into a laptop: a live MID-360 lights the port."
+    echo
+    step "the host side is already correct and does not need touching:"
+    if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "ugv-lidar"; then
+      step "  profile 'ugv-lidar' exists, autoconnect on. NetworkManager will"
+      step "  bring 192.168.1.5 up BY ITSELF the moment a link appears."
+    else
+      step "  no 'ugv-lidar' profile yet — after the link is up, run:"
+      step "    ./scripts/run/module/lidar.sh --setup-net <iface>"
+    fi
+    echo
+    step "watch for the link while you work on it:"
+    step "  ./scripts/run/module/lidar.sh --check    # or:"
+    step "  cat /sys/class/net/<iface>/carrier       # 1 = the sensor is alive"
+    exit 1
+  fi
 
   step "host addresses:"
   ip -4 addr show 2>/dev/null | grep -E "inet " | sed 's/^/     /'
@@ -271,10 +367,19 @@ if [ "${1:-}" = "--check" ]; then
       step "'${IFACE}' is a wired interface that is ${LINK} with no IPv4 —"
       step "on a machine with a LiDAR plugged in, that is almost always it."
       echo
-      step "make it permanent — a plain 'ip addr add' is undone the next time"
-      step "NetworkManager renews DHCP on this interface, which is what keeps"
-      step "taking the address away between one run and the next:"
-      printf '        ./scripts/run/module/lidar.sh --setup-net %s\n' "${IFACE}"
+      # The link is up by now — that was checked above — so this really is a
+      # host-side address problem, and --setup-net is the right answer. Unless
+      # the profile already exists and simply is not active, in which case
+      # recreating it is noise and `up` is the one command that is needed.
+      if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "ugv-lidar"; then
+        step "profile 'ugv-lidar' already exists but is not active. Bring it up:"
+        printf '        sudo nmcli connection up ugv-lidar\n'
+      else
+        step "make it permanent — a plain 'ip addr add' is undone the next time"
+        step "NetworkManager renews DHCP on this interface, which is what keeps"
+        step "taking the address away between one run and the next:"
+        printf '        ./scripts/run/module/lidar.sh --setup-net %s\n' "${IFACE}"
+      fi
     else
       step "no unconfigured wired interface found. Is the cable in?"
       step "  ip -brief link show    # look for a wired one that is UP"
@@ -318,7 +423,7 @@ if [ "${1:-}" = "--check" ]; then
   PY="$(find_python socket 2>/dev/null || true)"
   if [ -z "${PY}" ]; then
     warn "no usable python3 — skipping the sensor's own report"
-  elif pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+  elif livox_driver_running; then
     step "the driver holds UDP 56201; stop it and re-run for the sensor report"
   elif "${PY}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 8; then
     ok "the sensor reports itself healthy"
@@ -330,6 +435,79 @@ if [ "${1:-}" = "--check" ]; then
   exit 0
 fi
 
+
+# ── From here down, the driver actually runs ────────────────────────────────
+#
+# The claim belongs HERE, not at the top of the file, because it is a statement
+# about the motor and only this path starts it. Claiming on entry meant every
+# subcommand above inherited an exit trap that stops the scan:
+#
+#   --spin      set the mode to normal, exited, and the trap put it straight
+#               back into standby. The one command whose entire purpose is to
+#               leave the sensor spinning was the one command that could not.
+#   --check     a read-only network test on an unreachable sensor ended with
+#               "the scan motor may still be spinning", which is not something
+#               it is in any position to know — and reads as a second fault on
+#               top of the one being diagnosed.
+#   --help      printed the header, then warned about a motor.
+#
+# Each of those subcommands owns the mode itself and exits before this line.
+
+# ── Is this machine on the network at all? ─────────────────────────────────
+#
+# Asked here, on the HOST, before the motor is claimed and before anything is
+# relayed into a container. Two reasons for the position:
+#
+#   * the claim below makes the exit trap say "the scan motor may still be
+#     spinning" — which, on a machine that never reached the sensor, is a
+#     second fault invented on top of the real one. The comment above says
+#     exactly this about --check; it is just as true here.
+#   * starting a container to discover that a cable is unplugged costs ten
+#     seconds and tells you nothing the host did not already know.
+#
+# Asked BEFORE the sensor is pinged, too, because when the answer is no the
+# ping's answer is no as well — for a different reason, and it is the ping's
+# answer you then go and investigate.
+#
+# What happened without this check: the cable had no link, so NetworkManager
+# never applied the profile, so ${HOST_IP} was on no interface. The script
+# reported "no reply from 192.168.1.125" and started the driver anyway, which
+# tried to bind a UDP socket to an address this machine does not have:
+#
+#   bind failed
+#   [ERROR] Init lds lidar fail!
+#
+# Three messages, none of them the fact that the cable is dead.
+#
+# The SDK binds to ${HOST_IP} specifically, so this is not a heuristic: no
+# address, no driver. Nothing downstream can recover from it, which is why this
+# stops rather than warning.
+LIDAR_IFACE="$(ip -4 -o addr show 2>/dev/null \
+  | awk -v a="${HOST_IP}/" '$4 == a || index($4, a) == 1 {print $2; exit}')"
+if [ -z "${LIDAR_IFACE}" ]; then
+  warn "${HOST_IP} is not on any interface — the driver would exit with 'bind failed'"
+  # carrier is the kernel's own answer to "is anything at the other end of this
+  # cable". It is 0 for a cable that is plugged in at both ends but whose far
+  # side has no power — which is exactly what an unpowered MID-360 looks like,
+  # and is why "the ethernet is connected" and "there is no link" are both true
+  # at once.
+  for _if in /sys/class/net/*; do
+    _n="$(basename "${_if}")"
+    case "${_n}" in lo|docker*|br-*|veth*|tailscale*|wl*|virbr*) continue ;; esac
+    if [ "$(cat "${_if}/carrier" 2>/dev/null || echo 0)" = "1" ]; then
+      step "${_n}: link is UP but carries no ${HOST_IP}"
+    else
+      warn "${_n}: NO CARRIER — the kernel sees nothing at the far end"
+    fi
+  done
+  step "the MID-360's RJ45 is dead until the sensor has its 9-27 V lead; it is"
+  step "not PoE, so the ethernet plug alone leaves the link down."
+  step "the full checklist:  ./scripts/run/module/lidar.sh --check"
+  exit 1
+fi
+
+ugv_claim lidar
+trap ugv_release EXIT INT TERM
 
 # ── In the container, on the GPU ────────────────────────────────────────────
 # Not a preference. The Livox SDK2 is installed and on the loader path in the image, and
@@ -377,7 +555,7 @@ fi
 #   [ERROR] Init lds lidar fail!
 #
 # which says nothing about the cause. Name it instead.
-if pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+if livox_driver_running; then
   warn "a Livox driver is already running — the UDP ports it holds are exclusive"
   step "stop it first:"
   step "  pkill -f livox_ros_driver2_node"
@@ -400,7 +578,7 @@ fi
 # up clean and rviz shows an empty grid, which reads as a driver bug. Say what
 # it actually is, up front, and still start: the state can clear on its own.
 PY="$(find_python socket 2>/dev/null || true)"
-if [ -n "${PY}" ] && ! pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+if [ -n "${PY}" ] && ! livox_driver_running; then
   if ! "${PY}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 5 >/dev/null 2>&1; then
     warn "the sensor reports a fault — expect an empty cloud"
     step "what it says:  ./scripts/run/module/lidar.sh --status"

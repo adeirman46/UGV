@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The IMU's numbers, one line per sample, in the terminal.
 
-    ./scripts/run/imu.sh --no-gui
+    ./scripts/run/module/imu.sh --no-gui
 
 The same columns the bring-up firmware used to print, taken from the ROS 2 topic
 instead — so the vehicle keeps its flight firmware and nothing has to be

@@ -12,7 +12,7 @@ One firmware, both links, at the same time, on different wires.
 
 ```bash
 ./scripts/ugv.sh flash sensor_hub_uros     # micro-ROS build
-./scripts/run/uros.sh                      # start the agent
+./scripts/run/module/uros.sh                      # start the agent
 ```
 
 ## Why both
@@ -24,7 +24,7 @@ a microcontroller is involved.
 The ASCII line is what you debug the integration **with**. micro-ROS needs an
 *agent* on the host; with no agent the board publishes nothing and offers no way
 to ask why. `cat /dev/ttyACM0` needs no agent, no discovery and no ROS at all —
-which is why [`dashboard.sh`](../../../../../scripts/run/dashboard.sh),
+which is why [`dashboard.sh`](../../../../../scripts/run/inspect/dashboard.sh),
 `imu.sh --no-gui` and `gps.sh --raw` keep working on a machine where ROS is broken,
 absent, or simply not started yet.
 

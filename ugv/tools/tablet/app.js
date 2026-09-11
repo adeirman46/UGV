@@ -87,32 +87,136 @@ function useRos(url, wanted) {
 }
 
 /* ── Camera ─────────────────────────────────────────────────────────────────*/
+//
+// The transport is TCP, and that is the whole problem being solved here.
+//
+// rosbridge drops correctly at the ROS boundary: queue_length: 1 gives it a
+// deque(maxlen=1), so a frame waiting there is replaced by the next one. But
+// websocket_handler.send_message then does, once per message and with no bound,
+//
+//     asyncio.run_coroutine_threadsafe(self.prewrite_message(...), loop)
+//
+// When the uplink slows, write_message awaits and every frame after it becomes
+// another pending coroutine. From that point nothing is dropped — TCP delivers
+// all of them, in order, late — and the operator steers by where the vehicle
+// WAS. Losing frames is fine; showing old ones is not.
+//
+// UDP would fix it at the root, and for browser video that means WebRTC: a
+// signalling server, a media pipeline and a build step, against a console whose
+// entire virtue is three static files served by python -m http.server. So the
+// flow is controlled from this end, which is also the end that can see the
+// damage:
+//
+//   1. measure the queueing delay
+//   2. ask for fewer frames when it grows — rosbridge then drops them at the
+//      deque, BEFORE the socket, which is the one place dropping is free
+//   3. refuse to draw a frame that is too old
+//   4. resubscribe when it is past what throttling can recover
+//
+// MEASURING THE DELAY WITHOUT A SHARED CLOCK. A tablet's clock and the
+// vehicle's disagree by an unknown offset, so `now - stamp` is not a latency —
+// it is a latency plus that offset. The offset is constant over a drive and
+// queueing is not, so: track the SMALLEST `arrival - stamp` seen, treat it as
+// the offset, and the excess over it is the queue. No NTP, no sync, correct
+// from the second frame. The slow upward leak covers a stepped clock on the
+// vehicle; a clock that jumps the other way is picked up at once by the min.
+const STALE_HIDE = 0.60;   // s queued: stop drawing — the picture is a lie
+const BACK_OFF   = 0.35;   // s queued: ask for fewer frames
+const RECOVER    = 0.15;   // s queued: it is keeping up, ask for more
+const FLUSH_AT   = 1.20;   // s queued: resubscribe, to dump what is already sent
+
 function useCamera(rosRef, live, topic) {
   const [src, setSrc]   = useState(null);
   const [fps, setFps]   = useState(0);
-  const seen = useRef([]);
+  const [lag, setLag]   = useState(0);
+  const [rate, setRate] = useState(0);      // throttle_rate, ms. 0 = every frame
+  const [flush, setFlush] = useState(0);
+  const seen  = useRef([]);
+  const base  = useRef(Infinity);
+  const lastChange = useRef(0);
+  const lastFlush  = useRef(0);
+  const lastPush   = useRef(0);
 
   useEffect(() => {
     if (!live || !rosRef.current || !topic) return;
+    // One Topic per rate, and the previous one unsubscribed first (the cleanup
+    // below runs before this effect re-runs). rosbridge merges a client's
+    // subscriptions to a topic by taking the SMALLEST throttle_rate, so leaving
+    // the old registration in place would make every new rate a no-op.
     const sub = new ROSLIB.Topic({
       ros: rosRef.current, name: topic,
       messageType: 'sensor_msgs/CompressedImage',
-      // Drop rather than queue. A stale frame is worse than no frame when you
-      // are steering by it — the operator would be reacting to where the
-      // vehicle was, not where it is.
-      throttle_rate: 0, queue_length: 1, compression: 'none',
+      throttle_rate: rate, queue_length: 1, compression: 'none',
     });
-    sub.subscribe((m) => {
-      setSrc('data:image/jpeg;base64,' + m.data);
-      const t = performance.now();
-      seen.current = seen.current.filter((x) => t - x < 1000);
-      seen.current.push(t);
-      setFps(seen.current.length);
-    });
-    return () => { try { sub.unsubscribe(); } catch {} };
-  }, [live, topic, rosRef.current]);
 
-  return { src, fps };
+    sub.subscribe((m) => {
+      const nowS = Date.now() / 1000;
+      const st = m.header && m.header.stamp;
+      // ROS 2 spells it nanosec. Older bridges say nsec; accept both rather
+      // than silently reading undefined and calling the lag zero.
+      const stamp = st ? st.sec + (st.nanosec != null ? st.nanosec : (st.nsec || 0)) * 1e-9 : null;
+
+      let excess = 0;
+      if (stamp) {
+        const off = nowS - stamp;
+        if (off < base.current) base.current = off;
+        else base.current += 0.001;          // leak ~1 ms/frame, for a clock step
+        excess = off - base.current;
+      }
+
+      const now = Date.now();
+      // Pushed to React at 5 Hz, not per frame: this is a number a human reads,
+      // and re-rendering the whole console 25 times a second to move it costs
+      // battery on the device that can least afford it.
+      if (now - lastPush.current > 200) { lastPush.current = now; setLag(excess); }
+
+      // 3. A stale frame is not drawn at all. Leaving the last good one on
+      //    screen would be worse than a blank: it still looks live.
+      if (excess < STALE_HIDE) {
+        setSrc('data:image/jpeg;base64,' + m.data);
+        const t = performance.now();
+        seen.current = seen.current.filter((x) => t - x < 1000);
+        seen.current.push(t);
+        setFps(seen.current.length);
+      } else {
+        setFps(0);
+      }
+
+      // 4. Past what throttling can undo: the backlog is already in the socket,
+      //    and only dropping the subscription clears it.
+      if (excess > FLUSH_AT && now - lastFlush.current > 4000) {
+        lastFlush.current = now;
+        lastChange.current = now;
+        base.current = Infinity;
+        setFlush((n) => n + 1);
+        return;
+      }
+
+      // 2. AIMD: back off by doubling, recover in steps. The same shape
+      //    congestion control has had for forty years, for the same reason —
+      //    overshoot is cheap to cause and expensive to drain.
+      //
+      //    One second between changes, not two. Measured against a deliberately
+      //    slow reader: at two seconds the first correction landed at t=6 s with
+      //    3.25 s already queued, which is a long way for a moving vehicle to
+      //    travel behind its own picture. Each change costs an unsubscribe and a
+      //    resubscribe, so this is not free — see the re-measurement in the
+      //    commit that set it.
+      if (now - lastChange.current > 1000) {
+        if (excess > BACK_OFF) {
+          lastChange.current = now;
+          setRate((r) => Math.min(r === 0 ? 100 : r * 2, 1000));
+        } else if (excess < RECOVER && rate > 0) {
+          lastChange.current = now;
+          setRate((r) => (r <= 100 ? 0 : r - 100));
+        }
+      }
+    });
+
+    return () => { try { sub.unsubscribe(); } catch {} };
+  }, [live, topic, rate, flush, rosRef.current]);
+
+  return { src, fps, lag, rate };
 }
 
 /* ── Position ───────────────────────────────────────────────────────────────*/
@@ -370,7 +474,7 @@ function App() {
     setCam(n); store.set('ugv.cam', n);
     if (chosen.seg) aim(n);
   };
-  const { src, fps } = useCamera(ros, live, topic);
+  const { src, fps, lag, rate } = useCamera(ros, live, topic);
   const fix   = useFix(ros, live);
   const mcu   = useMcu(ros, live);
   const drive = useDriver(ros, live);
@@ -453,7 +557,9 @@ function App() {
         <div className="row"><span className="k">
           <span className="dot" style=${{ background: dot }}></span>link</span>
           <b>${live ? 'up' : state}</b></div>
-        <div className="row"><span className="k">video</span><b>${fps} fps</b></div>
+        <div className="row"><span className="k">video</span>
+            <b>${fps} fps${rate ? ` · ${1000 / rate | 0}/s cap` : ''}${
+              lag > 0.15 ? ` · +${lag.toFixed(1)}s` : ''}</b></div>
         <div className="row"><span className="k">fix</span>
           <b>${fix ? `${fix.src} ±${fix.acc.toFixed(1)} m` : 'no gps'}</b></div>
         ${fix && html`<div className="row"><span className="k">lat</span>

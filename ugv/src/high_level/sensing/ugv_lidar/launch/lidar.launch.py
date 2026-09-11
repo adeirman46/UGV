@@ -36,7 +36,7 @@ gain. Two commands:
 then rebuild:  ./scripts/ugv.sh build
 
 Check the network first — it is the more common fault:
-    ./scripts/run/lidar.sh --check
+    ./scripts/run/module/lidar.sh --check
 """
 
 
@@ -64,13 +64,13 @@ def _setup(context, *args, **kwargs):
                 # 0 = sensor_msgs/PointCloud2, 1 = livox_ros_driver2/CustomMsg.
                 # FAST-LIO2 with lidar_type 1 accepts ONLY CustomMsg; given a
                 # PointCloud2 topic it subscribes, says nothing, and emits no
-                # odometry. ./scripts/run/lidar.sh --for-lio sets this to 1.
+                # odometry. ./scripts/run/module/lidar.sh --for-lio sets this to 1.
                 'xfer_format': ParameterValue(
                     LaunchConfiguration('xfer_format'), value_type=int),
                 # How the sensor's fixed ~200 000 points/s are cut into
                 # messages. 10 Hz is ~20 000 a message; 5 Hz is ~40 000 and
                 # twice the latency. It does not change how much the sensor
-                # sees. ./scripts/run/lidar.sh --hz N sets this.
+                # sees. ./scripts/run/module/lidar.sh --hz N sets this.
                 'publish_freq': ParameterValue(
                     LaunchConfiguration('publish_freq'), value_type=float),
             }],

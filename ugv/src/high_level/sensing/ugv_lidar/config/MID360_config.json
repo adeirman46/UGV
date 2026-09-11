@@ -34,7 +34,7 @@
     "",
     "THE HOST IP MUST MATCH A REAL INTERFACE:  sudo ip addr add 192.168.1.5/24 dev eno1",
     "THE SENSOR'S ADDRESS ends in the last two digits of its serial number.",
-    "./scripts/run/lidar.sh --check verifies both ends.",
+    "./scripts/run/module/lidar.sh --check verifies both ends.",
     "",
     "host_net_info[].lidar_ip is not decoration. parse_cfg_file.cpp routes an entry WITHOUT it into lidars_cfg (set up only when detection fires) and an entry WITH it into custom_lidars_cfg, where DeviceManager::CreateChannel binds the data and command sockets at startup. Without it the command channel came up (56101/56201) but the point and IMU sockets (56301/56401) never did, so the sensor streamed into a socket nobody had opened."
   ],

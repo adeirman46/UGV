@@ -178,7 +178,7 @@ def main():
 
     if info["standby"]:
         print(f"  {Y}the scan motor is stopped — this is standby, not a fault{OFF}")
-        print(f"  start it:  ./scripts/run/lidar.sh --spin")
+        print(f"  start it:  ./scripts/run/module/lidar.sh --spin")
     if not info["faults"]:
         print(f"  {G}no HMS faults{OFF}")
     else:
@@ -197,7 +197,7 @@ def main():
               "error through four,")
         print("  and a firmware reboot cleared it on the first try:")
         print()
-        print("      ./scripts/run/lidar.sh --reboot")
+        print("      ./scripts/run/module/lidar.sh --reboot")
         print()
         print("  If it survives that too, the unit needs service.")
     return 0 if info["scanning"] else (2 if info["standby"] else 1)

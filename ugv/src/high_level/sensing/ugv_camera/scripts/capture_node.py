@@ -47,9 +47,9 @@ except ImportError as exc:
         f"If those differ, that is the problem — conda or pyenv is ahead of\n"
         f"/usr/bin on PATH. Inside the container they cannot differ, which is\n"
         f"where this is meant to run:\n"
-        f"    ./scripts/ugv.sh run/camera.sh\n\n"
+        f"    ./scripts/ugv.sh run/module/camera_segmentation.sh\n\n"
         f"To list cameras without ROS at all:\n"
-        f"    ./scripts/run/camera.sh --list\n")
+        f"    ./scripts/run/module/camera_segmentation.sh --list\n")
     sys.exit(1)
 
 # Same directory, whether run from the source tree or from lib/ugv_camera after
@@ -122,7 +122,8 @@ class CaptureNode(Node):
         #
         # This is what crosses the satellite link. image_raw is 640x480x3 at
         # 30 fps = 220 Mbit/s against a 1.5-2.5 Mbit/s uplink; forwarding it
-        # would saturate the link and starve the estop. See scripts/run/satellite.sh.
+        # would saturate the link and starve the estop.
+        # See scripts/run/operate/tablet_teleop.sh.
         self.jpeg_quality = int(self.declare_parameter(
             "jpeg_quality", 30).value)
         self.publish_compressed = bool(self.declare_parameter(
@@ -140,8 +141,13 @@ class CaptureNode(Node):
         self.opened_at = 0.0
         self.last_ok = 0.0
         self.rate_window: list[float] = []
+        # Backoff between OPEN ATTEMPTS. See try_open().
+        self.open_backoff = 1.0
+        self.next_open_at = 0.0
+        self.max_open_backoff = float(self.declare_parameter(
+            "reopen_max_seconds", 30.0).value)
 
-        self.open_camera()
+        self.try_open()
 
         # Poll a little faster than the frame rate. V4L2 read() blocks until a
         # frame is ready, so this does not spin — it just avoids adding latency
@@ -232,7 +238,9 @@ class CaptureNode(Node):
             # The common one, and worth naming exactly.
             reason = (f"{path} is a METADATA node, not a video one. UVC cameras "
                       f"register two devices and only the capture one produces "
-                      f"frames. Run  ./scripts/run/camera.sh --list  to see which.")
+                      f"frames. Run  "
+                      f"./scripts/run/module/camera_segmentation.sh --list  "
+                      f"to see which.")
         elif not info[1]:
             reason = f"{path} ({info[0]}) does not support video capture."
         else:
@@ -243,11 +251,50 @@ class CaptureNode(Node):
             self.get_logger().error(reason)
             self._last_failure_reason = reason
 
+    def try_open(self) -> bool:
+        """open_camera(), but no more often than the backoff allows.
+
+        tick() runs half again as fast as the frame rate — about 45 Hz at 30 fps
+        — and when the device is gone, every one of those ticks used to call
+        cv2.VideoCapture(). OpenCV logs two lines from its own C++ side on each
+        failed open, BEFORE any Python here can decide not to, so
+        explain_open_failure()'s careful "say it once" did nothing about the
+        flood: it was never the source.
+
+        Measured on this vehicle, one camera unplugged while running:
+
+            594,606 lines of "can't open camera by index"
+            154 MB of log in four hours, about 80 lines a second
+
+        and the console's rosbridge, the segmentation engine and the other
+        camera were all killed with SIGKILL in the end.
+
+        A device that has gone does not come back sooner for being asked more
+        often. Doubling from one second to a thirty-second ceiling still notices
+        a genuine hot-plug within half a minute, and turns the flood into two
+        lines a minute.
+        """
+        now = time.monotonic()
+        if now < self.next_open_at:
+            return False
+        if self.open_camera():
+            self.open_backoff = 1.0
+            self.next_open_at = 0.0
+            return True
+        self.next_open_at = now + self.open_backoff
+        # Said at info, once per attempt rather than once per tick, so the log
+        # shows the retry slowing down instead of a wall of identical lines.
+        self.get_logger().info(
+            f"{self.name}: retrying {self.device_str} in "
+            f"{self.open_backoff:.0f} s")
+        self.open_backoff = min(self.open_backoff * 2.0, self.max_open_backoff)
+        return False
+
     # ── Capture ────────────────────────────────────────────────────────────
 
     def tick(self) -> None:
         if self.cap is None:
-            self.open_camera()
+            self.try_open()
             return
 
         # Read here, in the timer, NOT in a background thread.
@@ -266,11 +313,16 @@ class CaptureNode(Node):
         if not ok or frame is None:
             self.consecutive_failures += 1
             if self.consecutive_failures >= self.reopen_after:
-                self.get_logger().warn(
-                    f"{self.consecutive_failures} failed reads — reopening "
-                    f"'{self.device_str}'"
-                )
-                self.open_camera()
+                # try_open, not open_camera: a failed reopen leaves
+                # consecutive_failures above the threshold, so this branch is
+                # taken on EVERY tick from then on. That is the second half of
+                # the flood — the first is the cold-start path in tick().
+                if self.next_open_at == 0.0:
+                    self.get_logger().warn(
+                        f"{self.consecutive_failures} failed reads — reopening "
+                        f"'{self.device_str}'"
+                    )
+                self.try_open()
             return
 
         self.consecutive_failures = 0
@@ -296,9 +348,29 @@ class CaptureNode(Node):
         self.last_digest = digest
 
         stamp = self.get_clock().now().to_msg()
-        self.pub_image.publish(self.to_image_msg(frame, stamp))
 
-        if self.pub_compressed is not None:
+        # ── Published only while something is subscribed ─────────────────────
+        #
+        # Every publisher below is created unconditionally in __init__ — that is
+        # what puts the topic in the graph, and a topic that appears only after
+        # someone subscribes cannot be subscribed to. What is skipped here is
+        # the WORK: building the message and handing it to DDS.
+        #
+        # image_raw is the expensive one. 640x480x3 is 921 kB per frame, and
+        # serialising that at 15 Hz is 13 MB/s per camera whether or not
+        # anything reads it. On this vehicle the segmentation engine subscribes
+        # to one camera's raw topic and nothing subscribes to the other's, so
+        # the second camera was paying full price to publish into a void.
+        #
+        # Measured, two USB cameras at 640x480: each capture_node sat at 100% of
+        # a core, and the frame rate came out at 15 Hz against a requested 30 —
+        # the node was the bottleneck, not the camera. The JPEG encode is a
+        # small part of that; the raw publish is most of it.
+        if self.pub_image.get_subscription_count() > 0:
+            self.pub_image.publish(self.to_image_msg(frame, stamp))
+
+        if self.pub_compressed is not None and \
+                self.pub_compressed.get_subscription_count() > 0:
             ok, buf = cv2.imencode(
                 ".jpg", frame,
                 [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality])
@@ -309,7 +381,14 @@ class CaptureNode(Node):
                 cm.format = "jpeg"
                 cm.data = buf.tobytes()
                 self.pub_compressed.publish(cm)
-        self.pub_info.publish(self.to_info_msg(stamp))
+        # camera_info is small, but it is pointless without the image it
+        # describes, and its subscriber is normally the same node.
+        if self.pub_info.get_subscription_count() > 0:
+            self.pub_info.publish(self.to_info_msg(stamp))
+        # Counted whether or not anything was published: this is "frames read
+        # from the camera", which is what the diagnostic is for. Counting
+        # published messages instead would report a dead camera whenever the
+        # operator is looking at a different one.
         self.frames_published += 1
 
     def to_image_msg(self, frame: np.ndarray, stamp) -> Image:

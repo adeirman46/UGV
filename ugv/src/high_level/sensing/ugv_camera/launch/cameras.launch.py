@@ -87,10 +87,22 @@ def make_nodes(context, *args, **kwargs):
                 "height": height,
                 "fps": fps,
                 "fourcc": fourcc,
-                # Only the first camera gets a compressed copy: the operator
-                # drives from the front view, and four compressed streams put
-                # us back over the uplink budget.
-                "compressed": compressed and i == 0,
+                # EVERY camera gets one, not just the first.
+                #
+                # It used to be `compressed and i == 0`, to keep four JPEG
+                # encoders off the uplink budget. But the console offers a raw
+                # view PER CAMERA — /ugv/cam/index_<n>/image_raw/compressed —
+                # so on a two-camera vehicle picking the second one showed a
+                # black panel and no error anywhere: the topic simply did not
+                # exist, and `ros2 topic list` is not the first place an
+                # operator looks.
+                #
+                # The budget is still respected, one level down: capture_node
+                # encodes only while something is subscribed, so a camera
+                # nobody is watching costs a topic in the graph and no bytes on
+                # the link. It still costs the capture itself — see the note on
+                # subscription counts in capture_node.py.
+                "compressed": compressed,
                 "jpeg_quality": jpeg_quality,
             }],
         ))
@@ -115,9 +127,9 @@ def generate_launch_description():
         DeclareLaunchArgument("namespace", default_value="/ugv/cam"),
         DeclareLaunchArgument(
             "compressed", default_value="true",
-            description="Also publish a compressed copy of the first camera. "
-                        "This is what crosses the satellite link; raw never "
-                        "does. See scripts/run/satellite.sh."),
+            description="Publish a compressed copy of every camera, encoded "
+                        "only while someone is subscribed. This is what "
+                        "crosses the satellite link; raw never does."),
         DeclareLaunchArgument(
             "jpeg_quality", default_value="30",
             description="1-100. 30 is watchable and ~8x smaller than 90."),

@@ -169,7 +169,7 @@ def _logits_to_classes(out):
     reducing those here costs 185 ms for 150 channels at 640x360, six times the
     28 ms the network itself takes. Both are accepted; only one is fast, and
     re-exporting is the fix:
-        ./scripts/setup/fetch_models.sh --segformer
+        ./scripts/setup/assets/fetch_models.sh --segformer
     """
     arr = np.squeeze(out, 0) if out.ndim == 4 else out
     # Already reduced: [1, h, w] or [h, w].

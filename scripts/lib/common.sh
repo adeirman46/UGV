@@ -249,6 +249,39 @@ source_ros() {
     step "build it when you need ugv_lidar or ugv_camera: ./scripts/ugv.sh build"
   fi
 
+  # ── Packages that live in the volume rather than in the image ────────────
+  #
+  # rosbridge_server belongs in the image, and Dockerfile.dev stage 7c installs
+  # it. The image ON THIS MACHINE predates that stage: an earlier ugv:dev had
+  # rosbridge, a rebuild replaced it, and the stage that puts it back had been
+  # written but never wired in — so tablet_teleop.sh started failing on a
+  # machine where it used to work.
+  #
+  # Rebuilding to add 13 MB re-runs every stage above it, PyTorch included. So
+  # the packages are unpacked into install/_link instead, which is inside the
+  # SAME named volume as the workspace overlay and is therefore already mounted
+  # by every service. One image still — camera, imu, gnss, fastlio2, voxel and
+  # the console all run from ugv:dev and all see this.
+  #
+  # It is a bridge, not a design. After the next image rebuild, delete the
+  # directory and this block does nothing:
+  #
+  #   ./scripts/setup/machine/link_packages.sh --remove
+  local link="${ws}/install/_link" pydir
+  if [ -d "${link}/opt/ros/${distro}" ]; then
+    export AMENT_PREFIX_PATH="${link}/opt/ros/${distro}${AMENT_PREFIX_PATH:+:${AMENT_PREFIX_PATH}}"
+    export LD_LIBRARY_PATH="${link}/opt/ros/${distro}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+    # Two python trees: the ROS packages' own, and the plain Debian ones
+    # (tornado, bson, cbor2) that rosbridge imports at start.
+    for pydir in "${link}/opt/ros/${distro}"/local/lib/python3.*/dist-packages \
+                 "${link}/usr/lib/python3/dist-packages"; do
+      if [ -d "${pydir}" ]; then
+        export PYTHONPATH="${pydir}${PYTHONPATH:+:${PYTHONPATH}}"
+      fi
+    done
+    export PATH="${link}/usr/bin:${link}/usr/sbin:${PATH}"
+  fi
+
   # Last: `ros2` has to be on PATH before the daemon can be restarted.
   ugv_daemon_guard
 }
@@ -552,7 +585,7 @@ ugv_release() {
         # V4L2 devices free themselves when the process that opened them dies,
         # so the work here is making sure it did. An orphaned capture node keeps
         # the LED on and the device busy for the next run.
-        pkill -f capture_node.py 2>/dev/null || true
+        pkill -f "/capture_node[.]py( |$)" 2>/dev/null || true
         ;;
       agent)
         stop_agent
@@ -581,6 +614,47 @@ ugv_teardown_container() {
 # them must leave it stopped — not just lidar.sh. Killing the driver alone left
 # the scan module turning after fastlio2.sh, ekf.sh and anything else exited,
 # which is how the sensor sat at 68 C with nothing using it.
+# ── Is a Livox driver holding the sensor? ───────────────────────────────────
+#
+# Asked from an exit trap, from --standby, and from ensure_lidar, and the naive
+# answer is wrong in two different directions.
+#
+#   pgrep -f livox_ros_driver2_node
+#
+# matches ANY process whose command line contains that string — including the
+# `pkill -f livox_ros_driver2_node` this script prints as the remedy, and any
+# shell that ran a command mentioning it. Measured: --standby refused to run,
+# reporting "the driver is running and holds the sensor's ports", when the only
+# match on the machine was another shell that had the words in its argv.
+#
+# The [l]ivox bracket trick does NOT fix this. That trick is for `ps | grep`,
+# where grep would match its own command line; pgrep already excludes itself,
+# and a bracketed pattern still matches every OTHER process that mentions the
+# name. What discriminates is the SLASH: the real node is executed by path,
+# .../lib/livox_ros_driver2/livox_ros_driver2_node, while a shell that merely
+# talks about it has a space in front of the word.
+#
+# The other direction is the container. docker-compose gives each service its
+# own PID NAMESPACE, so a driver started by lidar.sh — which relays into a
+# container — is invisible to pgrep on the host, whatever the pattern. The host
+# then believed the driver was gone the instant it asked, sent the standby
+# command into ports the driver still held, and printed "could not stop the
+# motor" for a motor that was still spinning.
+#
+# What crosses that boundary is the SOCKET. network_mode: host puts the
+# container's sockets in the host's network namespace — the same reason
+# rosbridge in a container shows up in `ss -ltn` on the host — and the Livox SDK
+# binds fixed UDP ports. So the ports are the reliable question, and pgrep is
+# only a fallback for a driver started outside a container.
+livox_driver_running() {
+  pgrep -f "/livox_ros_driver2_node( |$)" >/dev/null 2>&1 && return 0
+  # 56000 is the command port; 56101/56201/56301/56401 carry point, IMU and
+  # status data. Any one of them held means a driver has the sensor.
+  ss -lun 2>/dev/null \
+    | grep -qE '[:.](56000|56101|56201|56301|56401)([^0-9]|$)' && return 0
+  return 1
+}
+
 ugv_lidar_standby() {
   [ "${UGV_NO_STANDBY:-0}" = "1" ] && return 0
   local bin="${UGV_PROJECT}/tools/livox/livox_reboot"
@@ -591,10 +665,10 @@ ugv_lidar_standby() {
   # SDK needs them. A command sent while it is still shutting down is refused.
   local i
   for i in $(seq 1 20); do
-    pgrep -f livox_ros_driver2_node >/dev/null 2>&1 || break
+    livox_driver_running || break
     sleep 0.5
   done
-  pgrep -f livox_ros_driver2_node >/dev/null 2>&1 && return 1
+  livox_driver_running && return 1
 
   LD_LIBRARY_PATH="${sdk}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
     timeout 40 "${bin}" \
@@ -633,10 +707,10 @@ ensure_lidar() {
 
   # Wrong format is not "not running" — it means a driver IS holding the
   # sensor's ports in the other mode, and it has to go first.
-  if pgrep -f livox_ros_driver2_node >/dev/null 2>&1; then
+  if livox_driver_running; then
     warn "a driver is running in the wrong format — restarting it as ${want}"
-    pkill -f livox_ros_driver2_node 2>/dev/null || true
-    pkill -f lidar_health 2>/dev/null || true
+    pkill -f "/livox_ros_driver2_node( |$)" 2>/dev/null || true
+    pkill -f "/lidar_health_node( |$)" 2>/dev/null || true
     sleep 4
   fi
 

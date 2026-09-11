@@ -6,7 +6,7 @@
 
 Two things, and only one of them is cosmetic.
 
-**The mesh.** `scripts/setup/convert_cad.sh` turns it into
+**The mesh.** `scripts/setup/assets/convert_cad.sh` turns it into
 `ugv_description/meshes/base_link.stl`, which is what RViz draws. Purely
 visual — delete it and the vehicle still drives.
 
@@ -39,6 +39,6 @@ keep the file here, back it up somewhere that is not a git remote.
 
 ## Regenerating the mesh
 
-    ./scripts/setup/convert_cad.sh
-    ./scripts/setup/convert_cad.sh --deflection 8      coarser, smaller STL
-    ./scripts/setup/convert_cad.sh --all-parts         every bolt
+    ./scripts/setup/assets/convert_cad.sh
+    ./scripts/setup/assets/convert_cad.sh --deflection 8      coarser, smaller STL
+    ./scripts/setup/assets/convert_cad.sh --all-parts         every bolt

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What is each /dev/video* actually, according to the kernel?
 
-    ./scripts/run/camera.sh --list
+    ./scripts/run/module/camera_segmentation.sh --list
     python3 v4l2_devices.py
 
 STANDARD LIBRARY ONLY — no ROS, no OpenCV, no numpy. That is the entire point:
@@ -100,7 +100,7 @@ def list_devices() -> int:
         else:
             idx = ",".join("".join(c for c in p if c.isdigit()) for p in usable)
             print(f"start them with:  ros2 launch ugv_camera cameras.launch.py devices:={idx}")
-            print("  for names that survive a replug:  sudo scripts/setup/udev.sh")
+            print("  for names that survive a replug:  sudo scripts/setup/machine/udev.sh")
     else:
         print("nothing here can capture video.")
     return 0

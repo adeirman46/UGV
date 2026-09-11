@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The IMU, as an attitude display.
 
-    ./scripts/run/imu.sh
+    ./scripts/run/module/imu.sh
 
 An artificial horizon driven by the module's own quaternion, a heading rose, and
 the three checks that say whether the attitude can be believed at all.
@@ -9,7 +9,7 @@ the three checks that say whether the attitude can be believed at all.
 Subscribes to /ugv/imu/data and /ugv/odom/fused, which the board publishes
 itself over micro-ROS. The agent must be running:
 
-    ./scripts/run/uros.sh
+    ./scripts/run/module/uros.sh
 
 THE TEN-SECOND CHECK: start this and turn the module in your hand. The horizon
 must follow, immediately and in the right direction. If it does, the wiring, the
@@ -482,7 +482,7 @@ class ImuWindow(QWidget):
             self.r_rate.set("—", BAD)
             self.r_filter.set("—", BAD)
             self.hint.setText(
-                "is the micro-ROS agent running?   ./scripts/run/uros.sh")
+                "is the micro-ROS agent running?   ./scripts/run/module/uros.sh")
             return
 
         self.scene.live = True

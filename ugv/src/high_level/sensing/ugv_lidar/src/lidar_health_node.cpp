@@ -122,7 +122,7 @@ void LidarHealthNode::diagnose(diagnostic_updater::DiagnosticStatusWrapper & sta
     stat.summary(
       DiagnosticStatus::ERROR,
       "no point cloud at all. Is the driver running, and is the host on the "
-      "sensor's subnet? ./scripts/run/lidar.sh --check");
+      "sensor's subnet? ./scripts/run/module/lidar.sh --check");
     return;
   }
   if (chz < min_cloud_hz_ * 0.5) {

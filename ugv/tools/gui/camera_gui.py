@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A camera, with detections drawn on it.
 
-    ./scripts/run/camera.sh
-    ./scripts/run/camera.sh --device 2
-    ./scripts/run/camera_segmentation.sh --seg-camera 2
+    ./scripts/run/module/camera_segmentation.sh
+    ./scripts/run/module/camera_segmentation.sh --devices 2
+    ./scripts/run/module/camera_segmentation.sh --seg-camera 2
 
 Captures with `cv2.VideoCapture` and, when a model is given, runs it with
 onnxruntime and draws the boxes. With no model it still shows the picture and
@@ -143,7 +143,7 @@ class VideoWidget(QWidget):
         self.detections = []
         self.setMinimumSize(640, 480)
 
-    placeholder = "no frames\n\n./scripts/run/camera.sh --list"
+    placeholder = "no frames\n\n./scripts/run/module/camera_segmentation.sh --list"
 
     def set_frame(self, frame, detections, placeholder=None):
         if placeholder is not None:
@@ -830,9 +830,10 @@ class CameraWindow(QWidget):
             src = str(self.device)
             if src.startswith("/") and not src.startswith("/dev/"):
                 hint = ("nothing published there yet. Is the capture node "
-                        "running?  ./scripts/run/camera.sh")
+                        "running?  ./scripts/run/module/camera_segmentation.sh")
             else:
-                hint = ("which ones can capture?  ./scripts/run/camera.sh --list")
+                hint = ("which ones can capture?  "
+                        "./scripts/run/module/camera_segmentation.sh --list")
             self.status.setText(
                 f'<span style="color:#f87171;font-weight:600">NO FRAMES</span>'
                 f' — {src} — {hint}')

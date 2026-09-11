@@ -277,10 +277,67 @@ services:
       # The node's identity. On a named volume so a `down` does not log the
       # vehicle out of the mesh and make someone re-authenticate it in the field.
       - ugv-tailscale:/var/lib/tailscale
-    command: >
-      tailscaled
-        --state=/var/lib/tailscale/tailscaled.state
-        --socket=/var/run/tailscale/tailscaled.sock
+      # The workspace volume, read-only, for its _link prefix.
+      #
+      # An image built from the current Dockerfile has tailscaled of its own and
+      # never looks here. An image built BEFORE stage 7c existed does not — and
+      # this machine is running one: the mesh survives only because the container
+      # predates the rebuild and still holds the old image's layers. Recreate it
+      # without this mount and the mesh goes down with "executable file not
+      # found", in a field, on the one service that has to keep working.
+      #
+      # scripts/setup/machine/link_packages.sh puts tailscaled there.
+      - ugv-install:/workspace/ugv/install:ro
+    environment:
+      # PATH as container CONFIG rather than an export inside the command, so
+      # that `docker exec ugv-tailscale tailscale status` — which is how
+      # starlink.sh talks to this — resolves the CLI as well as the daemon.
+      #
+      # The image's own directories come FIRST: where the image has tailscaled,
+      # that is the one that runs, and _link is dead weight nobody reads.
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/ugv/install/_link/usr/sbin:/workspace/ugv/install/_link/usr/bin
+      # tailscaled shells out to iptables for kernel-mode routing, and iptables
+      # from the same prefix needs its own libraries. Both architectures are
+      # listed because the vehicle's image is arm64 and the laptop's is amd64;
+      # the directory that does not exist is ignored.
+      LD_LIBRARY_PATH: /workspace/ugv/install/_link/usr/lib/x86_64-linux-gnu:/workspace/ugv/install/_link/usr/lib/aarch64-linux-gnu
+      # iptables loads its targets and matches as separate .so files, and it
+      # finds them at a path compiled in at build time — LD_LIBRARY_PATH does
+      # not apply. Without this, `-j ACCEPT` is not recognised as a target, so
+      # iptables assumes it is a chain name and reports
+      #
+      #   Chain 'ACCEPT' does not exist
+      #
+      # which tailscale surfaces as a health warning and which reads as a
+      # firewall problem rather than a missing file.
+      XTABLES_LIBDIR: /workspace/ugv/install/_link/usr/lib/x86_64-linux-gnu/xtables:/workspace/ugv/install/_link/usr/lib/aarch64-linux-gnu/xtables
+    command:
+      - bash
+      - -c
+      - |
+        # Doubled dollars throughout: compose expands variables in a command
+        # before the shell ever sees it, so a single one becomes an empty
+        # string here and every path in this block turns into /etc/ or /.
+        L=/workspace/ugv/install/_link
+        # netbase's tables — the ones that turn `udp` into 17. This image has
+        # neither, and iptables fails on any rule naming a protocol. They are in
+        # the prefix, where nothing looks for them; copied rather than symlinked
+        # because the prefix is mounted read-only and /etc here is the
+        # container's own writable layer, thrown away on every restart.
+        for f in protocols services; do
+          if [ ! -f /etc/$$f ] && [ -f $$L/etc/$$f ]; then cp $$L/etc/$$f /etc/$$f; fi
+        done
+        # Rules and routes left behind by a daemon that is no longer running —
+        # a previous container, or a host tailscaled. They live in the HOST's
+        # netfilter tables, because this container shares its network namespace,
+        # so nothing about starting a new container clears them. A half-written
+        # ts-input chain from a crashed predecessor makes every rule after it
+        # fail. The official tailscale image does this at start for the same
+        # reason.
+        tailscaled --cleanup || true
+        exec tailscaled \
+          --state=/var/lib/tailscale/tailscaled.state \
+          --socket=/var/run/tailscale/tailscaled.sock
     restart: unless-stopped
 
   # ── 5. Android: building the operator console into an APK ──────────────────

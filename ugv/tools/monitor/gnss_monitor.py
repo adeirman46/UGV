@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The receiver's fixes, one line per update, in the terminal.
 
-    ./scripts/run/gps.sh --no-gui
+    ./scripts/run/module/gps.sh --no-gui
 
     05:13:22.00   -6.9147832   107.6098201    768.4m    33  GPS       1.15 m
 

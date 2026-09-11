@@ -6,7 +6,7 @@ topic moves, and the copy that does not get updated is the one that silently
 reports a stale field as a live one.
 
 The board publishes these directly over micro-ROS; there is no bridge node in
-between. `./scripts/run/uros.sh` runs the agent that puts them on the graph.
+between. `./scripts/run/module/uros.sh` runs the agent that puts them on the graph.
 """
 
 import math

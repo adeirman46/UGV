@@ -10,16 +10,16 @@ outputs/map_voxel/   occupancy grids from STVL
 ## Recording
 
 ```bash
-./scripts/run/fastlio2.sh --save-map              # -> map_pcd/scans.pcd
-./scripts/run/voxel.sh    --save-map --devices 2  # -> map_voxel/voxels_*.{vdb,pcd}
-./scripts/run/voxel.sh    --save-map --every 60
+./scripts/run/system/fastlio2.sh --save-map              # -> map_pcd/scans.pcd
+./scripts/run/system/voxel.sh    --save-map --devices 2  # -> map_voxel/voxels_*.{vdb,pcd}
+./scripts/run/system/voxel.sh    --save-map --every 60
 ```
 
 ## Looking
 
 ```bash
-./scripts/run/map.sh          # the newest recording
-./scripts/run/map.sh --list   # everything recorded
+./scripts/run/inspect/map.sh          # the newest recording
+./scripts/run/inspect/map.sh --list   # everything recorded
 ```
 
 ## The two formats, and why both

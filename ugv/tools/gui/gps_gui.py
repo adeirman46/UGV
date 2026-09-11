@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The GNSS fix, on an OpenStreetMap.
 
-    ./scripts/run/gps.sh
-    ./scripts/run/gps.sh --offline        never fetch; cache only
+    ./scripts/run/module/gps.sh
+    ./scripts/run/module/gps.sh --offline        never fetch; cache only
 
 Where the vehicle is, where it has been, and how much of that to believe.
 
 Subscribes to /ugv/gnss/fix and /ugv/odom/fused, which the board publishes itself
-over micro-ROS — the agent must be running (`./scripts/run/uros.sh`).
+over micro-ROS — the agent must be running (`./scripts/run/module/uros.sh`).
 
 Tiles are fetched once and cached on disk, so a route driven before goes on
 working with no network at all, which is the case that matters on a vehicle.
@@ -667,7 +667,7 @@ class GpsWindow(QWidget):
             self.status.setText(
                 '<span style="color:#f87171;font-weight:600">NO DATA</span> — '
                 'no messages on /ugv/gnss/fix. Is the micro-ROS agent running? '
-                './scripts/run/uros.sh')
+                './scripts/run/module/uros.sh')
             self.map.update()
             return
 

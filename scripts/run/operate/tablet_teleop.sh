@@ -2,9 +2,10 @@
 # Teleoperation from a phone or tablet: the cameras, the segmentation, the
 # bridge and the console, from ONE command.
 #
-#   ./scripts/run/operate/tablet_teleop.sh                   cameras 0,2
-#   ./scripts/run/operate/tablet_teleop.sh --devices 0       just one
+#   ./scripts/run/operate/tablet_teleop.sh                   every camera found
+#   ./scripts/run/operate/tablet_teleop.sh --devices 3       just one
 #   ./scripts/run/operate/tablet_teleop.sh --no-camera       vision already running
+#   ./scripts/run/operate/tablet_teleop.sh --no-board        no Nucleo attached
 #   ./scripts/run/operate/tablet_teleop.sh --port 8081
 #
 # It starts camera_segmentation.sh itself. Nothing else has to be running first,
@@ -49,18 +50,44 @@ mesh_ip() {
   ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1
 }
 
-DEVICES="0,2"; PORT=8080; CAMERA=""; START_CAM=1
+DEVICES=""; PORT=8080; CAMERA=""; START_CAM=1; START_BOARD=1
 while [ $# -gt 0 ]; do
   case "${1}" in
     --devices)   DEVICES="${2:?--devices needs a list, e.g. 0,2}"; shift ;;
     --camera)    CAMERA="${2:?--camera needs an index}"; shift ;;
     --no-camera) START_CAM=0 ;;
+    --no-board)  START_BOARD=0 ;;
     --port)      PORT="${2:?--port needs a number}"; shift ;;
     -h|--help)   sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *) die "unknown option: ${1}" ;;
   esac
   shift
 done
+
+# ── Which cameras ───────────────────────────────────────────────────────────
+#
+# Detected, not assumed. This used to default to "0,2", and on a machine where
+# /dev/video2 does not exist the capture node retries it forever — a screenful
+# of "can't open camera by index" per second, from a script the operator ran
+# with no arguments at all. The C920 on this vehicle is video3; on the next one
+# it will be something else, because /dev/videoN is assigned in the order the
+# kernel enumerated, which is not a property of the vehicle.
+#
+# camera_segmentation.sh already does exactly this. The list is worked out here
+# too rather than left to it because the console needs to know WHICH camera to
+# open first, and "the first one that can capture" is only knowable by asking.
+if [ -z "${DEVICES}" ]; then
+  PY_LIST="$(find_python sys 2>/dev/null || true)"
+  if [ -n "${PY_LIST}" ]; then
+    # A UVC webcam registers two nodes and only one of them yields frames;
+    # v4l2_devices.py marks that one YES. Its index is what --devices wants.
+    DEVICES="$("${PY_LIST}" \
+      "${UGV_PROJECT}/src/high_level/sensing/ugv_camera/scripts/v4l2_devices.py" \
+      2>/dev/null | awk '$1 ~ /^\/dev\/video[0-9]+$/ && $2 == "YES" {
+        gsub(/[^0-9]/, "", $1); print $1 }' | paste -sd, -)"
+  fi
+  [ -n "${DEVICES}" ] || DEVICES="0"
+fi
 
 # --camera is the console's starting view; the cameras themselves come from
 # --devices. Naming one without the other almost always means both.
@@ -129,6 +156,68 @@ cleanup() {
   wait 2>/dev/null || true
 }
 trap cleanup INT TERM EXIT
+
+# ── The board ───────────────────────────────────────────────────────────────
+#
+# The micro-ROS agent, started here for exactly the reason the cameras are: the
+# console is not usable without it, and running it in a second terminal is the
+# thing this script exists to remove.
+#
+# What crosses this link is not a detail. The STM32 publishes gnss/fix,
+# imu/data, odom and odom/fused, and it SUBSCRIBES to /cmd_vel. With no agent,
+# the board is plugged in, powered, flashed — and absent from the ROS graph. The
+# map has no position and the joystick moves nothing.
+#
+# Both halves fail SILENTLY, which is why this went unnoticed: the console
+# subscribing to a topic creates it, so the names are all present and the
+# counters are the only tell. Measured on this vehicle before the block below
+# existed, with the Nucleo connected the whole time:
+#
+#   /ugv/gnss/fix   Publisher count: 0   Subscription count: 1
+#   /cmd_vel        Publisher count: 1   Subscription count: 0
+#
+# imu/data is the liveness test rather than gnss/fix, deliberately: the IMU
+# publishes from the moment the board boots, while GNSS needs a sky view and a
+# fix, so a missing GPS must not be reported as a missing board.
+#
+# Not fatal without a board. Video and segmentation are worth having on their
+# own, and a vehicle on the bench with no MCU is a normal thing to look at.
+if [ "${START_BOARD}" = "1" ]; then
+  if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
+    ok "the board is already on the graph"
+  elif MCU="$(find_mcu 2>/dev/null)" && [ -n "${MCU}" ]; then
+    step "starting the micro-ROS agent on ${MCU}"
+    HOST=1 "${UGV_REPO}/scripts/run/module/uros.sh" "${MCU}" >/dev/null 2>&1 &
+    PIDS+=("$!")
+    # The board announces its entities on connect, which takes a moment and is
+    # not instant on a cold boot. Wait for the IMU rather than sleeping.
+    for _ in $(seq 1 20); do
+      out_matches 'Publisher count: [1-9]' timeout 2 ros2 topic info /ugv/imu/data && break
+      sleep 1
+    done
+  else
+    MCU=""
+  fi
+
+  if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
+    ok "board: telemetry in, /cmd_vel out"
+    # Said separately from the board, because they fail separately. A board on
+    # the graph with no GNSS fix is a working vehicle under a roof.
+    if out_matches 'Publisher count: [1-9]' timeout 4 ros2 topic info /ugv/gnss/fix; then
+      ok "gnss: /ugv/gnss/fix"
+    else
+      warn "no GNSS fix yet — the map will follow the tablet's own position"
+      step "the receiver needs a sky view; check it:  ./scripts/run/inspect/dashboard.sh"
+    fi
+  elif [ -n "${MCU:-}" ]; then
+    warn "the agent started on ${MCU} but the board never appeared"
+    step "is it flashed?  ./scripts/ugv.sh flash sensor_hub"
+    step "watch the link:  ./scripts/run/module/uros.sh --verbose"
+  else
+    warn "no board on USB — no position on the map, and the joystick will not drive"
+    step "plug the Nucleo in, then restart this. Or --no-board to say you meant it."
+  fi
+fi
 
 # ── The cameras and the model ───────────────────────────────────────────────
 #

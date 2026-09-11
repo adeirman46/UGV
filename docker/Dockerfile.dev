@@ -225,6 +225,18 @@ RUN printf '%s\n' \
     '  cmake-args: ["-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]' \
     > /etc/colcon_defaults.yaml
 
+# ── 7c. The link: rosbridge and Tailscale ────────────────────────────────────
+# This stage was WRITTEN and never wired in. docker/deps/install_link.sh existed,
+# was documented, and no COPY or RUN ever referenced it — so rosbridge and
+# tailscale were in the image only for as long as nobody rebuilt it. The first
+# rebuild silently dropped both, and tablet_teleop.sh then failed with
+# "rosbridge is not in this image" on a machine where it had worked all day.
+#
+# LAST, on purpose: it is a small apt install, and putting it here means adding
+# or changing it does not invalidate the CUDA, TensorRT or PyTorch layers above.
+COPY deps/install_link.sh /tmp/deps/
+RUN /tmp/deps/install_link.sh
+
 # ── 8. User ──────────────────────────────────────────────────────────────────
 # Created with a placeholder uid; the entrypoint remaps it to the host's at run
 # time, so bind-mounted files stay owned by whoever ran the container.

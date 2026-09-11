@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """A live view of the vehicle, in a terminal.
 
-    ./scripts/run/dashboard.sh
+    ./scripts/run/inspect/dashboard.sh
 
 Subscribes to what the board publishes over micro-ROS and draws it. No X11, so
 it works over ssh on a vehicle in a field — which is the case that matters.
 
 The agent has to be running:
 
-    ./scripts/run/uros.sh
+    ./scripts/run/module/uros.sh
 
 If nothing appears, that is the first thing to check. The dashboard says so
 rather than showing an empty screen.
@@ -125,7 +125,7 @@ def draw(ui, st, frozen=False):
     if silent > 2.0:
         ui.put(2, 2, "NO DATA", "bad")
         ui.put(3, 2, f"no messages on /ugv/* for {silent:.0f}s.", "value")
-        ui.put(5, 2, "  is the agent running?    ./scripts/run/uros.sh", "dim")
+        ui.put(5, 2, "  is the agent running?    ./scripts/run/module/uros.sh", "dim")
         ui.put(6, 2, "  is the board flashed?    ./scripts/ugv.sh flash sensor_hub", "dim")
         ui.put(7, 2, "  is it plugged in?        lsusb | grep -i st-link", "dim")
         ui.put(8, 2, "  what does ROS see?       ros2 topic list", "dim")
@@ -300,7 +300,7 @@ def snapshot(reader, seconds):
 
     if reader.silent_for() > 2.0:
         print("NO DATA — nothing on /ugv/*.")
-        print("  is the agent running?   ./scripts/run/uros.sh")
+        print("  is the agent running?   ./scripts/run/module/uros.sh")
         print("  what does ROS see?      ros2 topic list")
         return 1
 
