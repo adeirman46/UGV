@@ -138,4 +138,5 @@ fi
 
 RV="$(ros2 pkg prefix ugv_navigation 2>/dev/null)/share/ugv_navigation/config/map.rviz"
 step "close rviz to stop"
+ugv_gl_offload
 if [ -f "${RV}" ]; then rviz2 -d "${RV}"; else rviz2 -f map; fi

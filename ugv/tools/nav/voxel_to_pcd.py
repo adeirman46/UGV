@@ -6,10 +6,16 @@ into STVL and the wrong one for looking at it: this image ships libopenvdb but
 no vdb_print, no vdb_view and no Python bindings, so a .vdb on disk cannot be
 opened by anything here.
 
-The grid is also published as a MarkerArray of cubes. Their centres ARE the
-occupied voxels, so writing those to a PCD gives a file rviz can open through
-the same pcd_to_pointcloud path as the LiDAR map — and the two can then be
-compared in one window, which is the whole point of keeping both.
+The grid is also published live, as a PointCloud2 of voxel centres on
+/costmap/voxel_grid. Those points ARE the occupied voxels, so writing them to a
+PCD gives a file rviz can open through the same pcd_to_pointcloud path as the
+LiDAR map — and the two can then be compared in one window, which is the whole
+point of keeping both.
+
+This read a MarkerArray from /local_costmap/voxel_grid. STVL publishes neither
+that type nor that name — the standalone costmap node is `costmap` in namespace
+`costmap` — so every save printed "no voxels to write yet" over a grid that may
+well have been full.
 
     voxel_to_pcd.py /path/without/extension        one snapshot, then exit
     voxel_to_pcd.py /path --every 120              every 120 s until stopped
@@ -21,9 +27,10 @@ import sys
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
-from visualization_msgs.msg import MarkerArray
+from sensor_msgs.msg import PointCloud2
+from sensor_msgs_py import point_cloud2
 
-TOPIC = "/local_costmap/voxel_grid"
+TOPIC = "/costmap/voxel_grid"
 
 
 def write_pcd(path, pts):
@@ -53,21 +60,15 @@ class Snapshot(Node):
                          reliability=ReliabilityPolicy.RELIABLE,
                          durability=DurabilityPolicy.VOLATILE)
         self.latest = None
-        self.create_subscription(MarkerArray, TOPIC, self.on_grid, qos)
+        self.create_subscription(PointCloud2, TOPIC, self.on_grid, qos)
         self.get_logger().info(f"waiting for {TOPIC}")
         if every:
             self.create_timer(float(every), self.save)
 
     def on_grid(self, msg):
-        pts = []
-        for m in msg.markers:
-            # CUBE_LIST (6) carries every voxel in one marker's points; a plain
-            # CUBE (1) is one voxel at the marker's own pose. STVL uses the
-            # former, but both appear depending on version.
-            if m.points:
-                pts.extend((p.x, p.y, p.z) for p in m.points)
-            elif m.type == 1:
-                pts.append((m.pose.position.x, m.pose.position.y, m.pose.position.z))
+        pts = [(float(x), float(y), float(z)) for x, y, z in
+               point_cloud2.read_points(msg, field_names=("x", "y", "z"),
+                                        skip_nans=True)]
         self.latest = pts
         if not self.every and pts:
             self.save()

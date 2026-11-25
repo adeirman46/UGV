@@ -80,15 +80,31 @@
             path_en: false
             effect_map_en: false
 
-            # CHANGED from true. Nav2 gets its obstacles from the STVL layer
-            # reading /livox/lidar directly; FAST-LIO2's accumulated map is for
-            # looking at, and publishing it costs bandwidth for no consumer.
+            # CHANGED from true. FAST-LIO2's accumulated map is for looking at,
+            # and publishing it costs bandwidth for no consumer. Nav2's
+            # obstacles come from the body-frame scan below, NOT from
+            # /livox/lidar: under FAST-LIO2 the driver publishes CustomMsg
+            # there, which STVL cannot read at all.
             map_en: false
 
             scan_publish_en: true
             dense_publish_en: false
-            # CHANGED from true. Nothing subscribes to the body-frame scan.
-            scan_bodyframe_pub_en: false
+            # TRUE: this is the scan the voxel layer reads.
+            #
+            # It was false, on the reasoning that nothing subscribed — because
+            # STVL was meant to read /livox/lidar. It never could. FAST-LIO2
+            # needs the driver in CustomMsg mode, STVL subscribes PointCloud2,
+            # and two types on one topic name are never matched by DDS. The
+            # costmap logged "/livox/lidar buffer updated in 72.70s, it should
+            # be updated every 0.30s" from the moment it started and held no
+            # LiDAR voxels at all.
+            #
+            # /cloud_registered_body is the better source regardless of that:
+            # motion-compensated, and in `body`, the sensor's own frame — so
+            # STVL's clearing rays start at the LiDAR. /cloud_registered is in
+            # camera_init, a world frame, and rays cast from ITS origin would
+            # clear everything between the start of the drive and each point.
+            scan_bodyframe_pub_en: true
 
         pcd_save:
             # CHANGED from true. Upstream defaults to writing every frame into

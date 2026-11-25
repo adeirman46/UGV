@@ -42,7 +42,12 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 
 UGV_ARGV=("$@")
 
-DEVICES="0"; GUI=1; LIO=1; SAVE_MAP=0; MAP_EVERY=120; SIM=0
+# Camera 2, not 0. On this machine /dev/video0 is the laptop's own webcam and
+# /dev/video2 the C920 that is on the vehicle, so the old default put a view of
+# the operator's desk into the costmap. The index is the KERNEL's numbering and
+# can move when cameras are replugged, which is why it is checked below rather
+# than trusted.
+DEVICES="2"; GUI=1; LIO=1; SAVE_MAP=0; MAP_EVERY=120; SIM=0
 while [ $# -gt 0 ]; do
   case "${1}" in
     --devices) DEVICES="${2:?--devices needs a list, e.g. 0,2}"; shift ;;
@@ -62,6 +67,28 @@ if [ "${HOST:-0}" != "1" ]; then
 fi
 
 source_ros
+
+# ── Which LiDAR cloud the grid reads ────────────────────────────────────────
+#
+# /cloud_registered_body under FAST-LIO2, /livox/lidar otherwise.
+#
+# nav2.yaml names /livox/lidar, and on the real sensor under FAST-LIO2 that topic
+# is livox_ros_driver2/CustomMsg — FAST-LIO2 needs that format and the driver
+# publishes one format at a time. STVL subscribes PointCloud2. Two types on one
+# name are never matched, so the layer received nothing, forever, and said only
+#
+#   /livox/lidar buffer updated in 72.70s, it should be updated every 0.30s
+#
+# once per update cycle. The body-frame scan is a PointCloud2, motion-corrected,
+# in the sensor's own frame. The simulator is the exception: its /livox/lidar is
+# a genuine PointCloud2 from the gz bridge, and it has no body-frame scan to
+# offer until FAST-LIO2 is up.
+if [ "${LIO}" = "1" ] && [ "${SIM}" != "1" ]; then
+  LIDAR_TOPIC="/cloud_registered_body"
+else
+  LIDAR_TOPIC="/livox/lidar"
+fi
+
 ros2 pkg prefix spatio_temporal_voxel_layer >/dev/null 2>&1 \
   || die "spatio_temporal_voxel_layer is missing. Rebuild the image: ./scripts/ugv.sh image"
 NAV_CFG="$(ros2 pkg prefix ugv_navigation 2>/dev/null)/share/ugv_navigation/config/nav2.yaml"
@@ -114,7 +141,7 @@ cleanup() {
   [ "${SAVE_MAP:-0}" = "1" ] && save_voxels || true
   kill "${MAP_PID:-}" 2>/dev/null || true
   wait 2>/dev/null || true
-  rm -f "${CM_YAML:-}" 2>/dev/null || true
+  rm -f "${CM_YAML:-}" "${RV_TMP:-}" 2>/dev/null || true
   stop_lidar 2>/dev/null || true
   ugv_release 2>/dev/null || true
 }
@@ -146,8 +173,11 @@ if [ "${LIO}" = "1" ]; then
     ros2 launch fast_lio mapping.launch.py \
       config_file:="${CFG}" use_sim_time:=true &
     PIDS+=("$!")
+    # (0.915, 0, 1.089), not identity: the same bridge as fastlio2.sh, and the
+    # note there says why. camera_init is the LiDAR's starting pose; odom is the
+    # vehicle's, on the ground.
     ros2 run tf2_ros static_transform_publisher \
-      --x 0 --y 0 --z 0 --qx 0 --qy 0 --qz 0 --qw 1 \
+      --x 0.915 --y 0 --z 1.089 --qx 0 --qy 0 --qz 0 --qw 1 \
       --frame-id odom --child-frame-id camera_init >/dev/null 2>&1 &
     PIDS+=("$!")
     ros2 run tf2_ros static_transform_publisher \
@@ -157,6 +187,14 @@ if [ "${LIO}" = "1" ]; then
   else
     step "LiDAR and FAST-LIO2"
     HOST=1 "${UGV_REPO}/scripts/run/system/fastlio2.sh" --no-gui &
+    PIDS+=("$!")
+    # The URDF too. fastlio2.sh bridges odom -> base_link and stops there, so
+    # nothing published base_link -> livox_frame / front_camera, and rviz's
+    # RobotModel display had no /robot_description to draw. Primitives, not the
+    # CAD mesh: this is a debugging view, and 800 000 triangles is not.
+    ros2 run robot_state_publisher robot_state_publisher \
+      --ros-args -p robot_description:="$(xacro "$(ros2 pkg prefix ugv_description)/share/ugv_description/urdf/ugv.urdf.xacro")" \
+      >/dev/null 2>&1 &
     PIDS+=("$!")
   fi
   step "waiting for odom -> base_link"
@@ -207,6 +245,21 @@ if [ "${SIM}" = "1" ]; then
   step "using the simulator's camera"
   DEVICES="0"
 else
+  # Asked, not assumed: /dev/videoN is the kernel's enumeration order, and a
+  # replug moves it. The C920 on this vehicle was video3 one day and video2 the
+  # next. A wrong index is not an error anywhere downstream — it is a costmap
+  # built from whatever camera happens to have that number.
+  V4L="${UGV_PROJECT}/src/high_level/sensing/ugv_camera/scripts/v4l2_devices.py"
+  for cam in ${DEVICES//,/ }; do
+    row="$(python3 "${V4L}" 2>/dev/null | awk -v d="/dev/video${cam}" '$1 == d')"
+    if [ -n "${row}" ] && [ "$(echo "${row}" | awk '{print $2}')" = "YES" ]; then
+      ok "camera ${cam}: $(echo "${row}" | awk '{$1=""; $2=""; sub(/^ +/, ""); print}')"
+    else
+      warn "camera ${cam} is not a capture device on this machine"
+      python3 "${V4L}" 2>/dev/null | grep -E "^/dev/video" | sed 's/^/     /'
+      step "choose one:  ./scripts/run/system/voxel.sh --devices <n>"
+    fi
+  done
   step "cameras ${DEVICES}"
   HOST=1 "${UGV_REPO}/scripts/run/module/camera_segmentation.sh" \
     --devices "${DEVICES}" --no-gui --no-seg &
@@ -274,7 +327,11 @@ python3 "${UGV_PROJECT}/tools/nav/costmap_params.py" "${NAV_CFG}" local_costmap 
   > "${CM_YAML}" || die "could not re-key ${NAV_CFG}"
 step "$(grep -c . "${CM_YAML}") parameter lines for the standalone node"
 
+# -p after --params-file: rcl applies command-line overrides on top of files,
+# so this wins without editing nav2.yaml — which stays right for the simulator.
+step "LiDAR source for the grid: ${LIDAR_TOPIC}"
 ros2 run nav2_costmap_2d nav2_costmap_2d --ros-args --params-file "${CM_YAML}" \
+  -p "stvl_layer.livox_cloud.topic:=${LIDAR_TOPIC}" \
   $([ "${SIM}" = "1" ] && echo "-p use_sim_time:=true") &
 PIDS+=("$!")
 sleep 5
@@ -316,9 +373,12 @@ else
   warn "no costmap lifecycle node appeared — it publishes nothing until activated"
 fi
 
+# /costmap/voxel_grid: the standalone node is `costmap` in namespace `costmap`.
+# This checked /local_costmap/voxel_grid — a name that exists only when rviz
+# subscribes to it — and warned "no voxel grid yet" on every run.
 if out_matches 'Publisher count: [1-9]' timeout 8 \
-     ros2 topic info /local_costmap/voxel_grid; then
-  ok "voxel grid: /local_costmap/voxel_grid"
+     ros2 topic info /costmap/voxel_grid; then
+  ok "voxel grid: /costmap/voxel_grid"
 else
   warn "no voxel grid yet — give it a few seconds, or check the TF above"
 fi
@@ -330,6 +390,15 @@ if [ "${GUI}" = "0" ]; then
 fi
 
 RV="$(ros2 pkg prefix ugv_navigation 2>/dev/null)/share/ugv_navigation/config/voxel.rviz"
-[ -f "${RV}" ] || RV=""
+if [ -f "${RV}" ]; then
+  # A copy with the LiDAR display pointed at the cloud the grid is reading, so
+  # the two can be compared — which is that display's whole purpose.
+  RV_TMP="$(mktemp /tmp/ugv_voxel.XXXX.rviz)"
+  sed "s#Value: /cloud_registered_body#Value: ${LIDAR_TOPIC}#" "${RV}" > "${RV_TMP}"
+  RV="${RV_TMP}"
+else
+  RV=""
+fi
 step "close rviz to stop"
+ugv_gl_offload
 if [ -n "${RV}" ]; then rviz2 -d "${RV}"; else rviz2; fi

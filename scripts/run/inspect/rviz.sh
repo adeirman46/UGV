@@ -38,4 +38,5 @@ command -v rviz2 >/dev/null 2>&1 \
 CONFIG="${UGV_PROJECT}/config/rviz/ugv.rviz"
 heading "rviz2"
 step "Displays panel: enable IMU, cameras or costmap as those stages come up"
+ugv_gl_offload
 exec rviz2 -d "${CONFIG}" "$@"

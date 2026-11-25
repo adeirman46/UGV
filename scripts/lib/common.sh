@@ -168,6 +168,40 @@ ugv_daemon_guard() {
   fi
 }
 
+# ── rviz on the discrete GPU ─────────────────────────────────────────────────
+#
+#   ugv_gl_offload        call it right before rviz2
+#
+# On a hybrid laptop the SCREEN belongs to the integrated GPU, and GLX picks its
+# vendor library from the screen. Here that is Mesa, for an AMD Rembrandt — and
+# inside the container Mesa cannot open /dev/dri/renderD*, which is group
+# `render`, a group the container user is not in. So it fell back to swrast and
+# rendered on the CPU. Measured with voxel.sh up: rviz2 at 238% CPU, then 495%
+# once the voxel boxes were drawing, the heaviest process on the machine —
+# heavier than FAST-LIO2, and competing with it for the same cores.
+#
+# The RTX 4060 was sitting beside it. NVIDIA's PRIME render offload sends rviz's
+# GL to it while the iGPU keeps the screen. Tested inside the container:
+# libGLX_nvidia and libnvidia-glcore mapped into rviz2, swrast not at all,
+# "OpenGl version: 4.6". It needs NVIDIA_DRIVER_CAPABILITIES to include
+# graphics, which docker-compose.yml now sets for the dev service.
+#
+# Adding the container user to `render` would have fixed it on the iGPU instead,
+# but the entrypoint that manages groups is baked into the image, so that is a
+# rebuild; this is two variables.
+#
+# Only on a machine that is actually hybrid: NVIDIA's GLX present AND more than
+# one DRM card. A desktop whose screen is already on the NVIDIA card, or a
+# Jetson, is left exactly as it was. A caller that has set
+# __GLX_VENDOR_LIBRARY_NAME itself has made its own choice and is not overridden.
+ugv_gl_offload() {
+  [ -n "${__GLX_VENDOR_LIBRARY_NAME:-}" ] && return 0
+  ls /usr/lib/*/libGLX_nvidia.so.0 >/dev/null 2>&1 || return 0
+  [ "$(ls -d /dev/dri/card* 2>/dev/null | wc -l)" -ge 2 ] || return 0
+  export __NV_PRIME_RENDER_OFFLOAD=1
+  export __GLX_VENDOR_LIBRARY_NAME=nvidia
+}
+
 source_ros() {
   ugv_dds_profile
   ugv_multicast_hint
@@ -634,18 +668,23 @@ ugv_teardown_container() {
 # .../lib/livox_ros_driver2/livox_ros_driver2_node, while a shell that merely
 # talks about it has a space in front of the word.
 #
-# The other direction is the container. docker-compose gives each service its
-# own PID NAMESPACE, so a driver started by lidar.sh — which relays into a
-# container — is invisible to pgrep on the host, whatever the pattern. The host
-# then believed the driver was gone the instant it asked, sent the standby
-# command into ports the driver still held, and printed "could not stop the
-# motor" for a motor that was still spinning.
+# The other direction is ANOTHER container. PID namespaces nest: the host sees
+# every process in every container — `pgrep` on the host lists the driver by its
+# /workspace/... path — but a container sees only its own. So the question
+# "is a driver holding the sensor" gets a false NO when it is asked from inside
+# one `docker compose run` about a driver started by a different one: voxel.sh
+# checking for a lidar.sh left running in another terminal, say.
 #
-# What crosses that boundary is the SOCKET. network_mode: host puts the
-# container's sockets in the host's network namespace — the same reason
-# rosbridge in a container shows up in `ss -ltn` on the host — and the Livox SDK
-# binds fixed UDP ports. So the ports are the reliable question, and pgrep is
-# only a fallback for a driver started outside a container.
+# (This comment once blamed the host for that blindness, and the "could not
+# stop the motor" it was written about. The host was never blind. That failure
+# was the self-matching pattern above, plus a standby sent before the driver
+# had released its ports.)
+#
+# What crosses every one of those boundaries is the SOCKET. network_mode: host
+# puts each container's sockets in the host's network namespace — the same
+# reason rosbridge in a container shows up in `ss -ltn` on the host — and the
+# Livox SDK binds fixed UDP ports. So the ports answer from anywhere, and pgrep
+# is the quick check that covers everything visible from where it is asked.
 livox_driver_running() {
   pgrep -f "/livox_ros_driver2_node( |$)" >/dev/null 2>&1 && return 0
   # 56000 is the command port; 56101/56201/56301/56401 carry point, IMU and

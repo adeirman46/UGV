@@ -128,8 +128,19 @@ args=(config_file:="${CFG}" rviz:=false)
 #
 # Two static transforms bridge it, and no code:
 #
-#     odom -> camera_init   identity. camera_init IS the odometry origin; it is
-#                           the same frame under a different name.
+#     odom -> camera_init   (0.915, 0, 1.089). camera_init is where the LiDAR
+#                           was when FAST-LIO2 started — 0.915 m ahead of
+#                           base_link and 1.089 m above the ground. odom's
+#                           origin is where the VEHICLE started, on the ground
+#                           (REP-105), so the two differ by exactly the LiDAR's
+#                           mounting position from the URDF.
+#
+#                           This was identity, which put odom 1.089 m in the
+#                           air. Every height in the costmap is measured in
+#                           odom, so the STVL window "0.2 to 1.8 m" meant 1.29 to
+#                           2.89 m above the ground: the camera's obstacle cells,
+#                           which lie on the ground, were all below it, and so
+#                           was anything shorter than a person.
 #     body -> base_link     the inverse of base_link -> livox_frame from the
 #                           URDF, because `body` is where FAST-LIO2 puts the
 #                           sensor and base_link is where the vehicle is.
@@ -143,7 +154,7 @@ args=(config_file:="${CFG}" rviz:=false)
 # URDF's LiDAR pose, which is the same point to within that error.
 start_tf_bridge() {
   ros2 run tf2_ros static_transform_publisher \
-    --x 0 --y 0 --z 0 --qx 0 --qy 0 --qz 0 --qw 1 \
+    --x 0.915 --y 0 --z 1.089 --qx 0 --qy 0 --qz 0 --qw 1 \
     --frame-id odom --child-frame-id camera_init >/dev/null 2>&1 &
   TF_ODOM_PID=$!
   ros2 run tf2_ros static_transform_publisher \
@@ -220,6 +231,7 @@ trap 'kill -INT ${LIO_PID} 2>/dev/null || true; wait ${LIO_PID} 2>/dev/null || t
     out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /Odometry && break
   done
   step "close rviz to stop"
+  ugv_gl_offload
   rviz2 -d "${RV}"
   exit 0
 fi
