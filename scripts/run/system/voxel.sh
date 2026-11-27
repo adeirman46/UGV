@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# The 3-D occupancy the vehicle plans against — LiDAR and camera in ONE grid.
+# The 3-D occupancy the vehicle plans against — the LiDAR's voxel grid.
 #
 #   ./scripts/run/system/voxel.sh                    everything, with rviz
-#   ./scripts/run/system/voxel.sh --devices 0,2      which cameras
 #   ./scripts/run/system/voxel.sh --no-gui           headless, on the vehicle
 #   ./scripts/run/system/voxel.sh --no-lio           static test: no odometry, no motion
 #   ./scripts/run/system/voxel.sh --sim              against sim/forest.sh
@@ -17,24 +16,22 @@
 # the voxel grid has to be RIGHT: by the time a mistake reaches the planner it
 # is a cost value with no history and no way to ask where it came from.
 #
-# BOTH sensors feed the same grid. They used to be separate layers combined by
-# MAX, which works until they disagree about how long a cell stays lethal —
-# STVL decays a voxel on a timer, an ObstacleLayer clears only on raytrace, so
-# a branch the camera saw once outlived the LiDAR pass that cleared it.
+# The LiDAR only. What the CAMERA sees goes into the terrain map instead, as
+# the plan has it: the VLM names the terrain, SAM 3.1 segments it, and the risk
+# image is projected onto the elevation map (./scripts/run/system/semantic_terrain.sh,
+# /ugv/terrain/costmap). Nav2 reads both — this grid for things to hit, the
+# terrain map for ground to avoid.
 #
-#   /livox/lidar             0.2 .. 1.8 m    ground excluded, mast height kept
-#   /camera_costmap_layer    0.0 .. 2.0 m    the projection IS the ground
+#   /cloud_registered_body   0.2 .. 1.8 m    ground excluded, mast height kept
 #
 # ── The chain, and where it breaks ──────────────────────────────────────────
 #
 #   1  LiDAR driver          /livox/lidar, /livox/imu
 #   2  FAST-LIO2             camera_init -> body, and the TF bridge to odom
-#   3  cameras + SegFormer   /ugv/segmentation/mask
-#   4  ground projection     /camera_costmap_layer, obstacle cells in base_link
-#   5  costmap + STVL        the voxel grid, published as a MarkerArray
+#   3  costmap + STVL        the voxel grid, published as a MarkerArray
 #
-# Every one of those can fail silently. --no-lio drops 1 and 2 so the rest can
-# be tested on a desk with nothing but a webcam.
+# Every one of those can fail silently. --no-lio drops 1 and 2 so the grid can
+# be tested on a desk.
 _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/common.sh
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
@@ -42,21 +39,15 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 
 UGV_ARGV=("$@")
 
-# Camera 2, not 0. On this machine /dev/video0 is the laptop's own webcam and
-# /dev/video2 the C920 that is on the vehicle, so the old default put a view of
-# the operator's desk into the costmap. The index is the KERNEL's numbering and
-# can move when cameras are replugged, which is why it is checked below rather
-# than trusted.
-DEVICES="2"; GUI=1; LIO=1; SAVE_MAP=0; MAP_EVERY=120; SIM=0
+GUI=1; LIO=1; SAVE_MAP=0; MAP_EVERY=120; SIM=0
 while [ $# -gt 0 ]; do
   case "${1}" in
-    --devices) DEVICES="${2:?--devices needs a list, e.g. 0,2}"; shift ;;
     --no-gui)  GUI=0 ;;
     --no-lio)  LIO=0 ;;
     --sim)     SIM=1 ;;
     --save-map) SAVE_MAP=1 ;;
     --every)    MAP_EVERY="${2:?--every needs seconds}"; shift ;;
-    -h|--help) sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *) die "unknown option: ${1}" ;;
   esac
   shift
@@ -130,8 +121,8 @@ save_voxels() {
                     || warn "no voxels to write yet"
 }
 
-# Everything dies together. A costmap left running holds the LiDAR's ports and
-# the cameras, and the next run then fights it for both.
+# Everything dies together. A costmap left running holds the LiDAR's ports, and
+# the next run then fights it for them.
 PIDS=()
 cleanup() {
   trap - INT TERM EXIT
@@ -221,100 +212,8 @@ else
   PIDS+=("$!")
 fi
 
-# ── 3-4. Cameras, segmentation, ground projection ───────────────────────────
-#
-# ONE CHAIN PER CAMERA, not one engine following a picker.
-#
-# camera_segmentation.sh runs a single engine and points it at one stream —
-# right for a viewer, where a person looks at one image. A costmap wants every
-# camera at once: an obstacle beside the vehicle is no less real for the
-# operator happening to be looking forward.
-#
-# SegFormer-B0 costs 6.5 ms on this GPU. Four cameras at 10 Hz is 260 ms of GPU
-# per second — a quarter of one card — so the answer is four engines, not a
-# rotation that leaves three sides stale by 300 ms while the vehicle moves.
-#
-# Every ground_projection publishes to the SAME /camera_costmap_layer. Several
-# publishers on one topic is exactly what STVL wants: it does not care which
-# camera saw a cell, only that something did.
-if [ "${SIM}" = "1" ]; then
-  # The simulated camera publishes /ugv/cam/index_0/image_raw itself. Starting
-  # capture_node here would open /dev/video0 on the developer's laptop and
-  # publish a webcam over the top of it — two publishers on one topic, and the
-  # segmentation would see whichever arrived last.
-  step "using the simulator's camera"
-  DEVICES="0"
-else
-  # Asked, not assumed: /dev/videoN is the kernel's enumeration order, and a
-  # replug moves it. The C920 on this vehicle was video3 one day and video2 the
-  # next. A wrong index is not an error anywhere downstream — it is a costmap
-  # built from whatever camera happens to have that number.
-  V4L="${UGV_PROJECT}/src/high_level/sensing/ugv_camera/scripts/v4l2_devices.py"
-  for cam in ${DEVICES//,/ }; do
-    row="$(python3 "${V4L}" 2>/dev/null | awk -v d="/dev/video${cam}" '$1 == d')"
-    if [ -n "${row}" ] && [ "$(echo "${row}" | awk '{print $2}')" = "YES" ]; then
-      ok "camera ${cam}: $(echo "${row}" | awk '{$1=""; $2=""; sub(/^ +/, ""); print}')"
-    else
-      warn "camera ${cam} is not a capture device on this machine"
-      python3 "${V4L}" 2>/dev/null | grep -E "^/dev/video" | sed 's/^/     /'
-      step "choose one:  ./scripts/run/system/voxel.sh --devices <n>"
-    fi
-  done
-  step "cameras ${DEVICES}"
-  HOST=1 "${UGV_REPO}/scripts/run/module/camera_segmentation.sh" \
-    --devices "${DEVICES}" --no-gui --no-seg &
-  PIDS+=("$!")
-fi
-
-MODEL="${UGV_PROJECT}/models/segformer_b0.onnx"
-[ -f "${MODEL}" ] || die "no model at ${MODEL} — ./scripts/setup/assets/fetch_models.sh"
-
-IFS=',' read -ra CAM_LIST <<< "${DEVICES}"
-for cam in "${CAM_LIST[@]}"; do
-  cam="$(echo "${cam}" | tr -d ' ')"
-  [ -n "${cam}" ] || continue
-  step "SegFormer + projection on camera ${cam}"
-
-  # The two nodes directly, not the launch file. `__ns` is a --ros-args remap
-  # and NOT a launch argument: passing it to `ros2 launch` is silently ignored,
-  # both chains then claim the name segmentation_node, and the second one is
-  # the only one that publishes. Naming them here is the whole point — one
-  # engine per camera, all writing the same cloud topic.
-  SEG_CFG="$(ros2 pkg prefix ugv_segmentation)/share/ugv_segmentation/config/segmentation.yaml"
-  SIM_TIME=(); [ "${SIM}" = "1" ] && SIM_TIME=(-p use_sim_time:=true) || true
-  ros2 run ugv_segmentation segmentation_node.py --ros-args \
-    -r __node:="segmentation_${cam}" "${SIM_TIME[@]}" \
-    --params-file "${SEG_CFG}" \
-    -p engine_path:="${MODEL}" \
-    -p input_topic:="/ugv/cam/index_${cam}/image_raw" \
-    -p mask_topic:="/ugv/segmentation/index_${cam}/mask" \
-    -p classes_topic:="/ugv/segmentation/index_${cam}/classes" >/dev/null 2>&1 &
-  PIDS+=("$!")
-
-  # Every projection writes to the SAME /camera_costmap_layer. Several
-  # publishers on one topic is exactly what STVL wants: it does not care which
-  # camera saw a cell, only that something did.
-  ros2 run ugv_segmentation ground_projection_node.py --ros-args \
-    -r __node:="projection_${cam}" "${SIM_TIME[@]}" \
-    --params-file "${SEG_CFG}" \
-    -p mask_topic:="/ugv/segmentation/index_${cam}/mask" \
-    -p cloud_topic:="/camera_costmap_layer" >/dev/null 2>&1 &
-  PIDS+=("$!")
-done
-
-for _ in $(seq 1 45); do
-  out_matches 'Publisher count: [1-9]' timeout 2 \
-    ros2 topic info /camera_costmap_layer && break
-  sleep 1
-done
-if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /camera_costmap_layer; then
-  ok "camera cloud: /camera_costmap_layer"
-else
-  warn "no /camera_costmap_layer — the grid will hold LiDAR only"
-fi
-
-# ── 5. The costmap ──────────────────────────────────────────────────────────
-step "costmap with the fused voxel layer"
+# ── 3. The costmap ──────────────────────────────────────────────────────────
+step "costmap with the voxel layer"
 
 # Re-keyed, not passed straight through. nav2.yaml keys the local costmap under
 # `local_costmap: local_costmap:`, which is where controller_server looks for
@@ -329,9 +228,12 @@ step "$(grep -c . "${CM_YAML}") parameter lines for the standalone node"
 
 # -p after --params-file: rcl applies command-line overrides on top of files,
 # so this wins without editing nav2.yaml — which stays right for the simulator.
+# The plugin list too: nav2.yaml's costmaps also carry the terrain layer, which
+# would only warn here, every cycle, that /ugv/terrain/costmap has not arrived.
 step "LiDAR source for the grid: ${LIDAR_TOPIC}"
 ros2 run nav2_costmap_2d nav2_costmap_2d --ros-args --params-file "${CM_YAML}" \
   -p "stvl_layer.livox_cloud.topic:=${LIDAR_TOPIC}" \
+  -p "plugins:=[stvl_layer, inflation_layer]" \
   $([ "${SIM}" = "1" ] && echo "-p use_sim_time:=true") &
 PIDS+=("$!")
 sleep 5

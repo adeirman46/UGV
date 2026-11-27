@@ -1,0 +1,59 @@
+vlm_node:
+  ros__parameters:
+    # The camera's JPEG, not its raw frames. The IMX900 streams 2064x1552:
+    # 9.6 MB a frame raw, which DDS moved at under 1 Hz here (SAM's overlay came
+    # out at 0.8 Hz). The JPEG is ~30x smaller, and both nodes shrink the frame
+    # to 640 px anyway: 2.2 Hz, SAM's own rate. The capture node encodes it only
+    # while someone subscribes.
+    image_topic: /ugv/cam/front/image_raw/compressed
+    output_topic: /ugv/semantics/terrain
+
+    # openai       = the vLLM server (`vlm` compose service). The production path:
+    #                JSON enforced by the schema, model in its own process.
+    # transformers = the model loaded in THIS node. For a machine with no server.
+    backend: openai
+    base_url: http://127.0.0.1:8000/v1
+    served_model: ugv-vlm               # docker-compose.yml --served-model-name
+    hf_model: nvidia/Cosmos-Reason2-8B  # transformers backend only
+    model_label: cosmos-reason2-8b      # what TerrainAssessment.model says
+
+    request_timeout_s: 30.0
+    max_tokens: 400                     # a table is ~150 tokens; this is headroom
+    image_width: 640                    # ~250 vision tokens; terrain needs no more
+
+    # Ask on scene change only (ugv_semantics/novelty.py).
+    novelty_threshold: 0.12             # 1 - cosine; 0.05 asks often, 0.25 rarely
+    min_period_s: 1.0
+    max_period_s: 15.0
+    stale_after_s: 20.0                 # older than this -> re-published stale=true
+
+    mission_context: ""                 # e.g. "stay on roads; the field is private"
+
+risk_segmentation_node:
+  ros__parameters:
+    image_topic: /ugv/cam/front/image_raw/compressed   # see vlm_node above
+    camera_info_topic: ""                # empty = beside image_topic (.../camera_info)
+    terrain_topic: /ugv/semantics/terrain
+
+    sam3_version: sam3.1                # falls back to sam3 if the 3.1 detector does not load cleanly
+    checkpoint: ""                      # a local .pt instead of the Hugging Face cache
+    device: cuda
+    dtype: bfloat16
+    compile: false                      # torch.compile: +40 s at startup, ~12% faster (155 vs 180 ms backbone)
+    confidence: 0.4                     # SAM 3's own threshold is 0.5; lower finds more puddles
+    process_width: 640                  # SAM sees 1008x1008 anyway; masks come back at this size
+    max_rate_hz: 10.0
+    unlabelled_risk: 0.5                # "unknown, not free" — only ever ADDS cost in the map
+    publish_overlay: true
+
+    # Overrides the image's frame_id. The camera driver stamps cam_front_link,
+    # which the URDF does not have; the URDF's camera is front_camera_optical_frame.
+    camera_frame: front_camera_optical_frame
+    fallback_hfov_deg: 78.0             # only when no camera_info arrives
+
+    # Phase 3 of the plan: SAM 3 with fixed prompts. Used until the first VLM
+    # answer, and always when use_vlm is false.
+    use_vlm: true
+    fixed_labels:    ["standing water", "mud", "tall grass", "fallen log", "rock", "tree trunk", "dirt trail", "gravel road"]
+    fixed_risks:     [0.9,              0.8,   0.6,          1.0,          0.8,    1.0,          0.1,          0.05]
+    fixed_preferred: [false,            false, false,        false,        false,  false,        true,         true]

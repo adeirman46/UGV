@@ -150,10 +150,10 @@
   </gazebo>
 
   <!-- ── Camera ───────────────────────────────────────────────────────────
-       640x360 at 30 Hz, which is what segmentation_node resizes to anyway —
-       rendering 640x480 and then throwing rows away costs GPU for nothing.
-       The 12-degree downward pitch comes from the URDF joint, so the ground
-       projection's geometry is the same here as on the vehicle. -->
+       640x360 at 30 Hz: SAM 3.1 and the VLM are given 640 px wide frames
+       anyway, so rendering more costs GPU for nothing. The 12-degree downward
+       pitch comes from the URDF joint, so the terrain map's projection is the
+       same here as on the vehicle. -->
   <gazebo reference="front_camera_optical_frame">
     <sensor name="front_camera" type="camera">
       <topic>/ugv/cam/index_0/image_raw</topic>

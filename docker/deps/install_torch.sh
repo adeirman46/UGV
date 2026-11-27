@@ -9,11 +9,11 @@
 # the Jetson does not exist at all (aarch64 Jetson wheels come from NVIDIA, not
 # from pytorch.org).
 #
-# Torch is here for TRAINING and for prototyping. INFERENCE on the vehicle goes
-# through TensorRT — see ugv_segmentation. A PyTorch model in the control loop on a
-# Xavier is roughly an order of magnitude slower than the same network as a
-# TensorRT engine, and on a machine budgeted at 3 of 6 cores that is the
-# difference between fitting and not.
+# Torch is here for training, for prototyping, and on the DGX for SAM 3.1 and
+# the terrain map, which the GB10 runs in PyTorch with room to spare. On a
+# Xavier-class Jetson, a PyTorch model in the control loop is roughly an order of
+# magnitude slower than the same network as a TensorRT engine, and on a machine
+# budgeted at 3 of 6 cores that is the difference between fitting and not.
 set -euo pipefail
 
 VARIANT="${1:-cu126}"

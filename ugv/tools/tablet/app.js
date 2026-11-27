@@ -25,24 +25,18 @@ const { useState, useEffect, useRef, useCallback } = React;
  */
 const CMD_HZ    = 10;
 
-/* What the operator can be shown.
+/* What the operator can be shown, ONE at a time.
  *
- * Six combinations — three views across the cameras — and exactly ONE at a
- * time. `raw` comes straight off whichever camera is chosen. The other two come
- * from the segmentation engine, and there is only one of those: it segments a
- * single stream, so choosing a camera while `seg` or `drive` is up REPOINTS the
- * engine rather than starting a second one.
- *
- * That is a real constraint, not a simplification. A second engine would be a
- * second 6.5 ms of GPU per frame and a second JPEG encode, for a view nobody is
- * looking at while they look at the first. */
+ * `raw` comes straight off whichever camera is chosen. `risk` is what the
+ * semantic loop makes of the FRONT camera: the VLM's terrain labels, segmented
+ * by SAM 3.1 and tinted green -> red by risk (risk_segmentation_node). There is
+ * one SAM 3.1 on the vehicle and it reads the front camera — the one the
+ * terrain map is built from — so `risk` does not follow the camera picker. */
 const VIEWS = [
   { id: 'raw',  label: 'raw',   seg: false,
     topic: (n) => `/ugv/cam/index_${n}/image_raw/compressed` },
-  { id: 'seg',  label: 'seg',   seg: true,
-    topic: ()  => '/ugv/segmentation/overlay/compressed' },
-  { id: 'drive',label: 'drive', seg: true,
-    topic: ()  => '/ugv/segmentation/drivable/compressed' },
+  { id: 'risk', label: 'risk',  seg: true,
+    topic: ()  => '/ugv/semantics/overlay/compressed' },
 ];
 
 const CAMERAS = ['0', '1', '2', '4'];
@@ -438,42 +432,10 @@ function App() {
   const chosen = VIEWS.find((v) => v.id === view) || VIEWS[0];
   const topic  = chosen.topic(cam);
 
-  // There is one engine. Pointing it is how seg and drive follow the camera —
-  // input_topic is a runtime parameter on segmentation_node for exactly this,
-  // and restarting the node instead would drop the costmap layer with it.
-  const aim = useCallback((n) => {
-    if (!ros.current) return;
-    new ROSLIB.Service({
-      ros: ros.current,
-      name: '/segmentation_node/set_parameters',
-      serviceType: 'rcl_interfaces/srv/SetParameters',
-    }).callService(new ROSLIB.ServiceRequest({
-      parameters: [{
-        name: 'input_topic',
-        // 4 is rcl_interfaces ParameterType.PARAMETER_STRING. Sending the wrong
-        // type is accepted and then ignored, which looks like the camera simply
-        // refusing to change.
-        value: { type: 4, string_value: `/ugv/cam/index_${n}/image_raw` },
-      }],
-    }), () => {}, () => {});
-  }, []);
-
-  // Aim on arrival too, not only on a tap. Opening straight onto a seg view —
-  // which a home-screen icon with ?view=drive does, and which is the normal way
-  // an operator starts — left the engine wherever it happened to be pointed,
-  // and the console showed an empty frame for a camera it had never asked for.
-  useEffect(() => {
-    if (live && chosen.seg) aim(cam);
-  }, [live, chosen.seg, cam, aim]);
-
-  const pick = (id) => {
-    setView(id); store.set('ugv.view', id);
-    if (VIEWS.find((v) => v.id === id)?.seg) aim(cam);
-  };
-  const setCamera = (n) => {
-    setCam(n); store.set('ugv.cam', n);
-    if (chosen.seg) aim(n);
-  };
+  // A view saved by an older console (seg, drive) is not in VIEWS any more;
+  // `chosen` above falls back to raw for it.
+  const pick = (id) => { setView(id); store.set('ugv.view', id); };
+  const setCamera = (n) => { setCam(n); store.set('ugv.cam', n); };
   const { src, fps, lag, rate } = useCamera(ros, live, topic);
   const fix   = useFix(ros, live);
   const mcu   = useMcu(ros, live);
@@ -533,8 +495,8 @@ function App() {
                        <div>nothing is publishing ${topic}</div>
                        <div style=${{ fontSize: 12, marginTop: 8 }}>
                          ${chosen.seg
-                           ? `segmentation is not running, or not yet pointed at camera ${cam}`
-                           : `on the vehicle: camera_segmentation.sh --devices ${cam}`}
+                           ? `SAM 3.1 is not running: on the vehicle, semantic_terrain.sh (or tablet_teleop.sh without --no-semantics)`
+                           : `on the vehicle: camera.sh --devices ${cam}`}
                        </div>
                      </div>`}
                </div>`}

@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""A camera, with detections drawn on it.
+"""The cameras, and what SAM 3.1 makes of the front one.
 
-    ./scripts/run/module/camera_segmentation.sh
-    ./scripts/run/module/camera_segmentation.sh --devices 2
-    ./scripts/run/module/camera_segmentation.sh --seg-camera 2
+    ./scripts/run/module/camera.sh
+    ./scripts/run/module/camera.sh --devices 0,2
+    ./scripts/run/module/camera.sh --overlay /ugv/semantics/overlay
+
+Views, ticked in the bar: "raw" is the picked camera; "SAM 3.1 risk" is
+/ugv/semantics/overlay, the risk image risk_segmentation_node draws over the
+camera it segments (the VLM's labels, tinted green -> red by risk). It is there
+while the semantic nodes run (./scripts/run/system/semantic_terrain.sh).
 
 Captures with `cv2.VideoCapture` and, when a model is given, runs it with
 onnxruntime and draws the boxes. With no model it still shows the picture and
@@ -143,7 +148,7 @@ class VideoWidget(QWidget):
         self.detections = []
         self.setMinimumSize(640, 480)
 
-    placeholder = "no frames\n\n./scripts/run/module/camera_segmentation.sh --list"
+    placeholder = "no frames\n\n./scripts/run/module/camera.sh --list"
 
     def set_frame(self, frame, detections, placeholder=None):
         if placeholder is not None:
@@ -208,16 +213,17 @@ class VideoWidget(QWidget):
 class TopicSource:
     """Frames from a ROS 2 image topic."""
 
-    def __init__(self, topic):
+    def __init__(self, topic, hint=""):
         import rclpy
         # Explicitly: `import rclpy` alone does NOT bring in the submodule, and
         # rclpy.executors then raises AttributeError when the window opens.
         import rclpy.executors
         from rclpy.node import Node
         from rclpy.qos import qos_profile_sensor_data
-        from sensor_msgs.msg import Image
+        from sensor_msgs.msg import CompressedImage, Image
 
         self.topic = topic
+        self.hint = hint            # shown with "no frames": how to make some
         self._frame = None
         if not rclpy.ok():
             rclpy.init(args=None)
@@ -232,8 +238,15 @@ class TopicSource:
         # SENSOR QoS: the publisher is best-effort, and a reliable subscription
         # to a best-effort publisher matches nothing at all — no error, no
         # frames, which looks exactly like a dead camera.
-        self._node.create_subscription(
-            Image, topic, self._on_image, qos_profile_sensor_data)
+        # .../compressed is the camera's JPEG. The IMX900 streams 2064x1552:
+        # 9.6 MB a frame raw, which DDS delivers at under 1 Hz, if at all; the
+        # JPEG is ~30x smaller and decodes in a few milliseconds.
+        if topic.endswith("/compressed"):
+            self._node.create_subscription(
+                CompressedImage, topic, self._on_jpeg, qos_profile_sensor_data)
+        else:
+            self._node.create_subscription(
+                Image, topic, self._on_image, qos_profile_sensor_data)
 
         import threading
         self._exec = rclpy.executors.SingleThreadedExecutor()
@@ -264,6 +277,11 @@ class TopicSource:
                 self._node.destroy_node()
             except Exception:                    # noqa: BLE001
                 pass
+
+    def _on_jpeg(self, msg):
+        img = cv2.imdecode(np.frombuffer(msg.data, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if img is not None:
+            self._frame = img
 
     def _on_image(self, msg):
         buf = np.frombuffer(msg.data, dtype=np.uint8)
@@ -305,75 +323,6 @@ class TopicSource:
             t.join(timeout=2.0)
 
 
-def _ade20k_palette():
-    """150 distinct colours, generated, not typed out.
-
-    The exact hues do not matter — what matters is that neighbouring class ids
-    look nothing alike, so a boundary between two classes is visible. A golden
-    ratio walk around the hue circle gives that for any number of classes.
-    """
-    import colorsys
-    out = np.zeros((256, 3), dtype=np.uint8)
-    for i in range(256):
-        h = (i * 0.61803398875) % 1.0
-        v = 0.75 + 0.25 * ((i // 3) % 2)
-        r, g, b = colorsys.hsv_to_rgb(h, 0.72, v)
-        out[i] = (int(b * 255), int(g * 255), int(r * 255))   # BGR
-    return out
-
-
-class MaskSource(TopicSource):
-    """A segmentation topic, coloured.
-
-    Two shapes arrive on two different topics and they mean different things:
-
-      /ugv/segmentation/mask     mono8, TWO values — 0 drivable, 255 not. What
-                                 the costmap consumes. Painted green/red.
-      /ugv/segmentation/classes  mono8, the model's OWN 150 ADE20K ids. What
-                                 SegFormer actually predicted. Painted with a
-                                 palette.
-
-    Which one you are looking at is decided by the topic name, because the two
-    are indistinguishable from the message alone — and mistaking the class map
-    for the binary mask paints class 1 "drivable" and everything else "blocked",
-    which looks plausible and is nonsense.
-    """
-
-    DRIVABLE = (60, 200, 90)      # BGR
-    BLOCKED = (60, 70, 235)
-    PALETTE = _ade20k_palette()
-
-    def __init__(self, topic):
-        self.binary = topic.rstrip("/").endswith("/mask")
-        self.last_ids = None
-        super().__init__(topic)
-
-    def _on_image(self, msg):
-        buf = np.frombuffer(msg.data, dtype=np.uint8)
-        try:
-            if msg.encoding == "mono8":
-                m = buf.reshape(msg.height, msg.width)
-                if self.binary:
-                    out = np.empty((msg.height, msg.width, 3), dtype=np.uint8)
-                    # A midpoint, not == 255: a mask resampled anywhere on its
-                    # way here carries intermediate values, and testing for
-                    # equality would silently colour them drivable.
-                    blocked = m > 127
-                    out[blocked] = self.BLOCKED
-                    out[~blocked] = self.DRIVABLE
-                else:
-                    out = self.PALETTE[m]
-                    self.last_ids = m
-                self._frame = np.ascontiguousarray(out)
-                return
-            if msg.encoding in ("bgr8", "rgb8"):
-                img = buf.reshape(msg.height, msg.width, 3)
-                self._frame = np.ascontiguousarray(
-                    img if msg.encoding == "bgr8" else img[:, :, ::-1])
-        except ValueError:
-            return
-
-
 class DeviceSource:
     """Frames straight from a V4L2 device."""
 
@@ -411,87 +360,8 @@ class DeviceSource:
         self.cap = None
 
 
-def _load_labels():
-    """ADE20K class names, written next to the model by the export.
-
-    A colour with no name is decoration. The point of showing the model's own
-    150 classes rather than the two-value collapse is to see WHAT it thinks
-    something is, and that needs the word.
-    """
-    here = os.environ.get("UGV_PROJECT", "")
-    candidates = [
-        os.path.join(here, "models", "segformer_b0.labels.txt") if here else "",
-        "/workspace/ugv/models/segformer_b0.labels.txt",
-        os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     "..", "..", "models", "segformer_b0.labels.txt"),
-    ]
-    for path in candidates:
-        if not path or not os.path.isfile(path):
-            continue
-        names = {}
-        for line in open(path):
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) >= 2 and parts[0].strip().isdigit():
-                names[int(parts[0])] = parts[1].strip()
-        if names:
-            return names
-    return {}
-
-
-LABELS = _load_labels()
-
-
-class BlendedSource:
-    """A camera with the segmentation mask painted over it.
-
-    One cell, two subscriptions. The mask alone is a flat red/green rectangle
-    with no context; the camera alone tells you nothing about what the model
-    thinks. Only the two together answer the question you actually have, which
-    is whether it is calling the ground ground.
-    """
-
-    def __init__(self, image_topic, mask_topic, alpha=0.45):
-        self.image = TopicSource(image_topic)
-        self.mask = MaskSource(mask_topic)
-        self.alpha = float(alpha)
-        self._label = f"segmentation ({image_topic})"
-
-    def top_classes(self, k=6):
-        """The classes actually on screen, largest area first."""
-        ids = self.mask.last_ids
-        if ids is None:
-            return []
-        vals, counts = np.unique(ids, return_counts=True)
-        order = np.argsort(-counts)[:k]
-        total = float(ids.size)
-        return [(int(vals[j]), counts[j] / total) for j in order]
-
-    def read(self):
-        frame = self.image.read()
-        if frame is None:
-            return None
-        m = self.mask.read()
-        if m is None:
-            return frame
-        if m.shape[:2] != frame.shape[:2]:
-            m = cv2.resize(m, (frame.shape[1], frame.shape[0]),
-                           interpolation=cv2.INTER_NEAREST)
-        return cv2.addWeighted(frame, 1.0 - self.alpha, m, self.alpha, 0.0)
-
-    def label(self):
-        return self._label
-
-    def release(self):
-        for s in (self.image, self.mask):
-            try:
-                s.release()
-            except Exception:                    # noqa: BLE001
-                pass
-
-
 class CameraWindow(QWidget):
-    def __init__(self, device, width, height, fps,
-                 mask_topic="", mask_alpha=0.45, seg_image_topic=""):
+    def __init__(self, device, width, height, fps, overlay_topic=""):
         super().__init__()
         self.setWindowTitle("UGV — camera")
         self.resize(1080, 720)
@@ -509,21 +379,10 @@ class CameraWindow(QWidget):
         self.rate_window = []
         self.switch_error = None
 
-        # The segmentation mask, blended over the first cell. On its own the
-        # mask is an unreadable grey rectangle; over the image it came from it
-        # is the only way to see whether the model calls the road road.
-        self.mask_alpha = float(mask_alpha)
-        self.mask_topic = mask_topic
-        # The image the mask belongs to. The segmentation node consumes the
-        # front camera, so painting its output over anything else would be a
-        # lie — a convincing one, because it would still line up.
-        self.seg_image_topic = seg_image_topic or "/ugv/cam/front/image_raw"
-        # SegFormer's own 150 classes, and the two-value collapse the costmap
-        # uses. Separate cells, because they answer different questions.
-        self.classes_topic = (mask_topic.rsplit("/", 1)[0] + "/classes"
-                              if mask_topic else "")
-        self.mask_source = None
-
+        # SAM 3.1's risk overlay, as risk_segmentation_node publishes it. It is
+        # already drawn over the camera that node reads, so it is shown as it
+        # comes — and labelled with that, because it does not follow the picker.
+        self.overlay_topic = overlay_topic or "/ugv/semantics/overlay"
 
         self.videos = []
         self.grid = QGridLayout()
@@ -536,15 +395,10 @@ class CameraWindow(QWidget):
             "padding:8px;font-size:11pt;")
         self.status.setTextFormat(Qt.RichText)
 
-        # ── The picker: which camera, then which views of it ────────────
-        # A camera is a thing; raw, segmentation and drivable are three ways of
-        # looking at the SAME thing. Listing them side by side as if they were
-        # peers is what made "segmentation" always mean the front camera no
-        # matter which one was ticked.
-        #
-        # So: one dropdown for the camera, three boxes for the views. Changing
-        # either rearranges the grid at once — one view fills the window, two
-        # sit side by side, three make a 2x2 with a gap.
+        # ── The picker: which camera, then which views ──────────────────
+        # One dropdown for the camera, a box per view. Changing either
+        # rearranges the grid at once: one view fills the window, two sit side
+        # by side.
         self.cameras = _camera_list()
         self.cam_box = QComboBox()
         self.cam_box.setStyleSheet(
@@ -558,12 +412,10 @@ class CameraWindow(QWidget):
                    "QCheckBox::indicator{width:14px;height:14px;}")
         self.checks = {}
         for key, text, on in (("raw", "raw", True),
-                              ("seg", "segmentation", bool(mask_topic)),
-                              ("drv", "drivable", False)):
+                              ("risk", "SAM 3.1 risk", bool(overlay_topic))):
             cb = QCheckBox(text)
             cb.setStyleSheet(box_css)
             cb.setChecked(on)
-            cb.setEnabled(key == "raw" or bool(mask_topic))
             cb.stateChanged.connect(self.apply_selection)
             self.checks[key] = cb
 
@@ -580,7 +432,7 @@ class CameraWindow(QWidget):
         bar.addWidget(self.cam_box)
         bar.addSpacing(16)
         bar.addWidget(view_label)
-        for key in ("raw", "seg", "drv"):
+        for key in ("raw", "risk"):
             bar.addWidget(self.checks[key])
         bar.addStretch(1)
 
@@ -607,12 +459,8 @@ class CameraWindow(QWidget):
                 picked = i
                 break
         self.cam_box.setCurrentIndex(picked)
-        # AT STARTUP TOO, not only on change. setCurrentIndex fires
-        # currentIndexChanged only when the index actually moves, so opening on
-        # camera 0 — the default — left the segmentation node wherever it was.
-        # It had been pointed at camera 2 by an earlier command, and the viewer
-        # cheerfully painted camera 2's mask over camera 0's picture: an indoor
-        # wall reported as 43% tree, lining up perfectly.
+        # AT STARTUP TOO, not only on change: setCurrentIndex fires
+        # currentIndexChanged only when the index actually moves.
         self.change_camera()
 
         t = QTimer(self)
@@ -630,60 +478,7 @@ class CameraWindow(QWidget):
         return self.cameras[i]
 
     def change_camera(self, *_):
-        """A different camera. The model follows it."""
-        _label, _dev, topic = self.current_camera()
-
-        # Tell the segmentation node to segment THIS camera. Without it the
-        # mask keeps arriving from whichever camera the node started on, and
-        # painting it over a different one lines up perfectly and is a lie.
-        if self.mask_topic and topic:
-            self.set_segmentation_camera(topic)
         self.apply_selection()
-
-    def set_segmentation_camera(self, topic):
-        """Set the segmentation node's input_topic, live."""
-        if topic == getattr(self, "_seg_requested", None):
-            return
-        self._seg_requested = topic
-        try:
-            import rclpy
-            from rclpy.parameter import Parameter
-            from rcl_interfaces.srv import SetParameters
-            from rcl_interfaces.msg import Parameter as ParamMsg, ParameterValue, ParameterType
-            if not rclpy.ok():
-                rclpy.init(args=None)
-            from rclpy.node import Node
-            n = Node("ugv_camera_gui_param")
-            cli = n.create_client(SetParameters, "/segmentation_node/set_parameters")
-            if not cli.wait_for_service(timeout_sec=2.0):
-                # SAY SO. A silent failure here means the mask keeps coming
-                # from the camera the node started on while the picture beside
-                # it changed — the two line up perfectly and the result is a
-                # lie you cannot see.
-                self.switch_error = (
-                    "cannot reach the segmentation node to move it to this "
-                    "camera — the mask below is from whichever camera it "
-                    "started on")
-                n.destroy_node()
-                return
-            if True:
-                req = SetParameters.Request()
-                req.parameters = [ParamMsg(
-                    name="input_topic",
-                    value=ParameterValue(type=ParameterType.PARAMETER_STRING,
-                                         string_value=topic))]
-                cli.call_async(req)
-                # One spin is enough to put the request on the wire; the reply
-                # tells us nothing we would act on.
-                rclpy.spin_once(n, timeout_sec=1.0)
-            n.destroy_node()
-        except Exception as exc:                 # noqa: BLE001
-            # A viewer that cannot reach the node is still a useful viewer —
-            # but it must not pretend the mask belongs to this camera.
-            self.switch_error = (
-                f"could not move segmentation to this camera: "
-                f"{type(exc).__name__}. The mask below is from another one.")
-        self.seg_image_topic = topic
 
     def apply_selection(self, *_):
         """Rebuild from the camera and the views ticked. Called on every change."""
@@ -693,10 +488,8 @@ class CameraWindow(QWidget):
             # The topic when the capture node owns the device, the device when
             # nothing does. A V4L2 device streams to ONE process at a time.
             want.append(topic or dev)
-        if self.checks["seg"].isChecked() and self.mask_topic:
-            want.append("__seg__")
-        if self.checks["drv"].isChecked() and self.mask_topic:
-            want.append("__drivable__")
+        if self.checks["risk"].isChecked():
+            want.append("__risk__")
 
         if not want:
             for c in self.caps:
@@ -723,13 +516,10 @@ class CameraWindow(QWidget):
                 f"capture nodes and this camera appears as a topic instead.")
 
     def make_source(self, name):
-        """One source from one key: a device, a topic, or the blended mask."""
-        if name == "__seg__":
-            return BlendedSource(self.seg_image_topic, self.classes_topic,
-                                 self.mask_alpha)
-        if name == "__drivable__":
-            return BlendedSource(self.seg_image_topic, self.mask_topic,
-                                 self.mask_alpha)
+        """One source from one key: a device, a topic, or SAM's overlay."""
+        if name == "__risk__":
+            return TopicSource(self.overlay_topic,
+                               hint="SAM 3.1 is not running:\n./scripts/run/system/semantic_terrain.sh")
         if name.startswith("/") and not name.startswith("/dev/"):
             return TopicSource(name)
         return DeviceSource(name, self.width_req, self.height_req, self.fps_req)
@@ -787,8 +577,10 @@ class CameraWindow(QWidget):
             frame = cap.read()
             if frame is None:
                 if i < len(self.videos):
+                    hint = getattr(cap, "hint", "")
                     self.videos[i].set_frame(
-                        None, (), placeholder=f"{cap.label()}\n\nno frames")
+                        None, (), placeholder=f"{cap.label()}\n\nno frames"
+                                              + (f"\n\n{hint}" if hint else ""))
                 continue
             any_frame = True
 
@@ -830,10 +622,10 @@ class CameraWindow(QWidget):
             src = str(self.device)
             if src.startswith("/") and not src.startswith("/dev/"):
                 hint = ("nothing published there yet. Is the capture node "
-                        "running?  ./scripts/run/module/camera_segmentation.sh")
+                        "running?  ./scripts/run/module/camera.sh")
             else:
                 hint = ("which ones can capture?  "
-                        "./scripts/run/module/camera_segmentation.sh --list")
+                        "./scripts/run/module/camera.sh --list")
             self.status.setText(
                 f'<span style="color:#f87171;font-weight:600">NO FRAMES</span>'
                 f' — {src} — {hint}')
@@ -842,32 +634,14 @@ class CameraWindow(QWidget):
         h, w = frame.shape[:2]
         hz = self.hz()
 
-        # The legend. Colours with no names are decoration; these are the
-        # classes actually on screen, biggest area first, in the same colours
-        # the overlay uses.
-        legend = ""
-        for cap in self.caps:
-            if isinstance(cap, BlendedSource) and not cap.mask.binary:
-                bits = []
-                for cls, frac in cap.top_classes():
-                    b, g_, r = (int(v) for v in MaskSource.PALETTE[cls])
-                    name = LABELS.get(cls, str(cls))
-                    bits.append(
-                        f'<span style="color:rgb({r},{g_},{b});font-weight:600">'
-                        f'&#9632;</span> {name} {frac*100:.0f}%')
-                if bits:
-                    legend = " &nbsp; ".join(bits)
-                break
-
         parts = [chip("device", str(self.device)),
                  chip(" ", f"{w}×{h}"),
                  chip("rate", f"{hz:.1f} Hz",
                       "#4ade80" if hz > 10 else "#facc15"),
                  ]
-        text = " &nbsp; ".join(parts)
-        if legend:
-            text += "<br>" + legend
-        self.status.setText(text)
+        if self.checks["risk"].isChecked():
+            parts.append(chip("SAM 3.1", self.overlay_topic + " (the camera the semantic nodes read)"))
+        self.status.setText(" &nbsp; ".join(parts))
 
     def closeEvent(self, e):
         for c in self.caps:
@@ -960,26 +734,24 @@ def _camera_list():
         # Testing `candidate in live` looked careful and was the bug: a node
         # that has just started sees an empty graph for a second or so, so every
         # camera came back with no topic. The viewer then opened the raw device
-        # instead — and because the topic was empty it never told the
-        # segmentation node to follow, so picking camera 2 gave camera 2's
-        # picture beside camera 0's mask.
+        # instead, which the capture node may already hold.
         #
         # index_<n>: a topic name token may not start with a digit, so the
         # capture nodes prefix it. The index is still the whole name, and it is
         # derivable — there is nothing to look up and nothing to race.
-        out.append((str(dev), dev, f"/ugv/cam/index_{dev}/image_raw"))
+        out.append((str(dev), dev, f"/ugv/cam/index_{dev}/image_raw/compressed"))
     # Cameras with no local device: another machine's, or a bag.
     #
     # ONLY under /ugv/cam/. Every sensor_msgs/Image on the graph used to land
-    # here, so the camera picker offered /ugv/segmentation/classes and
-    # /ugv/segmentation/mask as if they were cameras — they are outputs OF a
-    # camera, and picking one asks the viewer to segment a segmentation.
+    # here, so the picker offered model outputs (masks, overlays) as if they
+    # were cameras.
     for t in sorted(live):
         if not t.startswith("/ugv/cam/"):
             continue
+        t = t + "/compressed"           # the JPEG beside it, as above
         if not any(t == c[2] for c in out):
             label = t.replace("/ugv/cam/index_", "").replace("/ugv/cam/", "") \
-                     .replace("/image_raw", "")
+                     .replace("/image_raw/compressed", "")
             out.append((label, "", t))
     return out or [("0", "0", "")]
 
@@ -995,11 +767,9 @@ def main():
                          "the device — use this when the capture node is "
                          "running, since a V4L2 device streams to one process "
                          "at a time")
-    ap.add_argument("--mask", default="",
-                    help="a segmentation mask topic to blend over the first "
-                         "camera, e.g. /ugv/segmentation/mask")
-    ap.add_argument("--mask-alpha", type=float, default=0.45,
-                    help="how strongly the mask is blended, 0-1")
+    ap.add_argument("--overlay", default="",
+                    help="show SAM 3.1's risk overlay from the start "
+                         "(default topic /ugv/semantics/overlay)")
     ap.add_argument("--width", type=int, default=640)
     ap.add_argument("--height", type=int, default=480)
     ap.add_argument("--fps", type=float, default=30.0)
@@ -1017,8 +787,7 @@ def main():
     # --topic wins: it is the explicit request to subscribe rather than open.
     source = args.topic or args.device
     win = CameraWindow(source, args.width, args.height, args.fps,
-                       mask_topic=args.mask, mask_alpha=args.mask_alpha,
-                       seg_image_topic=args.topic or "")
+                       overlay_topic=args.overlay)
     win.show()
     return app.exec_()
 

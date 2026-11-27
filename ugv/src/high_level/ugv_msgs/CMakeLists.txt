@@ -9,6 +9,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   msg/McuStatus.msg
   msg/FusedFix.msg
   msg/VehicleCommand.msg
+  msg/TerrainRegion.msg
+  msg/TerrainAssessment.msg
   DEPENDENCIES std_msgs
 )
 

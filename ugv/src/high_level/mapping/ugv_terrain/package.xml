@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_terrain</name>
+  <version>0.1.0</version>
+  <description>
+    Stage D of the VLM navigation plan: a robot-centric elevation map on the GPU
+    (PyTorch), with slope, step and roughness against the vehicle's limits, and a
+    semantic layer projected from the SAM 3.1 risk image. Final cost =
+    max(geometric, semantic); no LiDAR return is unknown, not free. Publishes an
+    OccupancyGrid for Nav2 and a GridMap for rviz.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>grid_map_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

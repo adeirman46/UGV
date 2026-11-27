@@ -74,3 +74,10 @@ vision-msgs-rviz-plugins
 
 # tf2_tools/view_frames — the first thing to run when Nav2 will not activate.
 tf2-tools
+
+# ── The semantic terrain map (ugv_terrain) ───────────────────────────────────
+# GridMap carries every layer (elevation, slope, step, semantic risk, cost) in
+# one message, and the rviz plugin draws any of them in 3-D. The OccupancyGrid
+# that Nav2 reads does not need these; they are for looking at the map.
+grid-map-msgs
+grid-map-rviz-plugin

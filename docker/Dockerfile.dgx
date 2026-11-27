@@ -1,127 +1,135 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Target 3 of 3 — DEPLOYMENT, DGX Spark
-#  DGX OS 7  ->  Ubuntu 24.04, arm64 (GB10 Grace Blackwell), ROS 2 Jazzy.
+#  DGX OS 7  ->  Ubuntu 24.04, arm64 (GB10 Grace Blackwell, sm_121), ROS 2 Jazzy.
 #
 #    docker compose build dgx
-#    docker compose up dgx
+#    docker compose run --rm dgx
+#
+#  ── Why the base is NVIDIA's vLLM container, not a bare CUDA image ───────────
+#
+#  This machine runs a VLM (Cosmos-Reason2, served by vLLM), SAM 3.1 and a GPU
+#  terrain map. All three need PyTorch built for Blackwell on arm64 + CUDA 13,
+#  and the VLM needs vLLM built against that same torch. NGC's vLLM image is
+#  exactly that stack, built and tested by NVIDIA for the Spark.
+#
+#  The deciding argument was bandwidth, measured on the vehicle's 4G link at
+#  ~0.5 MB/s. The `vlm` compose service runs the STOCK vLLM image, and this
+#  image is built FROM it, so the 11.6 GB of CUDA/torch/vLLM layers download
+#  ONCE and are shared. A CUDA base + pip torch here plus a separate vLLM image
+#  would have downloaded torch twice — and pip fetches it over one connection,
+#  which on that link was 50 KB/s.
+#
+#  vLLM itself is NOT run from this image: this image pins numpy below 2 for
+#  ROS (see deps/install_semantics.sh), and vLLM is entitled to the numpy it
+#  was built with. The `vlm` service keeps the base untouched.
 #
 #  ── Why Jazzy here and Humble on the Jetson ──────────────────────────────────
 #
-#  Ubuntu 24.04's ROS 2 distribution is Jazzy; Humble's is 22.04. Running Humble
-#  here would mean building it from source against a 24.04 base — the same cost
-#  the Jetson pays, but with nothing bought, because unlike the Jetson there is a
-#  native distribution available.
+#  Ubuntu 24.04's ROS 2 distribution is Jazzy; Humble's is 22.04. The Jetson and
+#  the Spark are ALTERNATIVE brains for the same vehicle, never two halves of
+#  one, so no cross-distro DDS traffic ever has to work. Our own code stays
+#  distro-agnostic (plain rclcpp/rclpy), and CI builds both.
 #
-#  Two distributions in one project is a real cost and it is worth being explicit
-#  about what it buys and what it demands:
+#  ── What changed: Teensy + CUAV V6X, and no Raspberry Pi ─────────────────────
 #
-#    It is affordable BECAUSE the Jetson and the Spark are ALTERNATIVE brains for
-#    the same vehicle, never two halves of one. Nothing has to interoperate over
-#    DDS between them, so the cross-distro wire-compatibility question — which is
-#    where this normally becomes painful — never arises.
-#
-#    It demands that our own code stay distro-agnostic. In practice that means
-#    plain rclcpp, no API that changed between Humble and Jazzy, and CI that
-#    builds BOTH. .github/workflows/ci.yml does exactly that, so the day someone
-#    writes something Jazzy-only, the Jetson build fails on the pull request
-#    rather than on the vehicle.
-#
-#  ── CUDA ─────────────────────────────────────────────────────────────────────
-#
-#  GB10 is Blackwell, compute capability 12.x, and needs CUDA 13. Nothing built
-#  for the Jetson's Volta (sm_72) runs here and nothing built here runs there —
-#  which is the second reason these are separate images rather than one image
-#  with a flag.
+#  The STM32 sensor hub is retired. IMU and GNSS come from the CUAV V6X over
+#  MAVLink (ugv_fcu); the tracks are driven by a Teensy; and this DGX replaces
+#  the Raspberry Pi, so it also runs what the Pi did — the Android GCS bridge
+#  (ugv_gcs_bridge), the Starlink/4G gateway switcher, the RTSP viewer. The
+#  micro-ROS agent and PlatformIO served only the STM32, so they are OFF by
+#  default — rebuild with WITH_MICROROS=1 / WITH_PLATFORMIO=1 to bring them back.
 # ═══════════════════════════════════════════════════════════════════════════════
 
-ARG CUDA_TAG=13.0.1-devel-ubuntu24.04
-FROM nvcr.io/nvidia/cuda:${CUDA_TAG}
+# Pin a TAG that exists for arm64. 26.11 carries vLLM 0.33, CUDA 13.5 (runs on
+# the Spark's 580 driver through CUDA minor-version compatibility), TensorRT 11.5.
+ARG BASE_IMAGE=nvcr.io/nvidia/vllm:26.11-py3
+FROM ${BASE_IMAGE}
 
 ARG ROS_DISTRO=jazzy
 ARG PROFILE=full
 ARG UGV_USER=ugv
-ARG WITH_TENSORRT=1
-ARG WITH_TORCH=1
-ARG TORCH_VARIANT=cu130
-ARG WITH_MICROROS=1
+ARG WITH_MICROROS=0
+ARG WITH_PLATFORMIO=0
 ARG WITH_LIVOX=1
+# facebookresearch/sam3, pinned. SAM 3.1 checkpoints need the code from after
+# 2026-03-27; this commit is 2026-11-17.
+ARG SAM3_REF=31cb7e624e4fe95301b1be1d4e809111593d2e45
 
 ENV ROS_DISTRO=${ROS_DISTRO} \
     UGV_USER=${UGV_USER} \
     UGV_WS=/workspace/ugv \
     DEBIAN_FRONTEND=noninteractive \
     COLCON_DEFAULTS_FILE=/etc/colcon_defaults.yaml \
-    LANG=C.UTF-8
+    LANG=C.UTF-8 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    # The base sets PIP_BREAK_SYSTEM_PACKAGES=1 already; stated here because
+    # Ubuntu 24.04's pip refuses every install without it (PEP 668), and the
+    # error names the system, not this file.
+    PIP_BREAK_SYSTEM_PACKAGES=1
 
-# ── ROS 2 apt repository ─────────────────────────────────────────────────────
+# ── ROS 2 apt repository and build tools ─────────────────────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl gnupg lsb-release software-properties-common \
+        ca-certificates curl gnupg lsb-release software-properties-common locales \
+    && locale-gen en_US.UTF-8 \
     && add-apt-repository -y universe \
     && curl -fsSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
          -o /usr/share/keyrings/ros-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] \
-http://packages.ros.org/ros2/ubuntu $(. /etc/os-release && echo $UBUNTU_CODENAME) main" \
+http://packages.ros.org/ros2/ubuntu $(. /etc/os-release && echo "$UBUNTU_CODENAME") main" \
          > /etc/apt/sources.list.d/ros2.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         ros-${ROS_DISTRO}-ros-base \
-        build-essential cmake git ninja-build ccache \
+        build-essential cmake git ninja-build ccache pkg-config \
         python3-colcon-common-extensions python3-rosdep python3-vcstool \
-        gosu sudo udev usbutils setserial \
-        vim less \
+        python3-pip python3-venv python3-pytest \
+        gosu sudo udev usbutils setserial iproute2 iputils-ping \
+        vim less tmux \
+        # The windows: gps_gui/imu_gui are PyQt5, and the RTSP viewer wants
+        # Ubuntu's OpenCV, which has a GUI and GStreamer. The base's pip OpenCV
+        # has its codecs stripped, and may have no GUI at all.
+        python3-pyqt5 python3-opencv \
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+        gstreamer1.0-plugins-bad gstreamer1.0-libav \
     && rm -rf /var/lib/apt/lists/*
 
-COPY deps/ /tmp/deps/
+COPY deps/ros_base.txt deps/ros_full.txt deps/install_ros_deps.sh /tmp/deps/
 RUN if [ "${PROFILE}" = "full" ]; then \
         /tmp/deps/install_ros_deps.sh ros_base.txt ros_full.txt ; \
     else \
         /tmp/deps/install_ros_deps.sh ros_base.txt ; \
     fi
 
-# ── TensorRT ─────────────────────────────────────────────────────────────────
-# From the CUDA image's own repository, so the version matches the CUDA it was
-# built against. This is what ugv_perception's inference backend compiles
-# against, and on Blackwell it must be the CUDA 13 build.
-RUN if [ "${WITH_TENSORRT}" = "1" ]; then \
-        apt-get update && apt-get install -y --no-install-recommends \
-            libnvinfer-dev libnvinfer-plugin-dev libnvonnxparsers-dev \
-        && rm -rf /var/lib/apt/lists/* ; \
-    fi
-
-# ── PlatformIO ───────────────────────────────────────────────────────────────
-# Present here too, so the firmware can be reflashed from the vehicle's own
-# computer without carrying a laptop to it.
+# ── PlatformIO (off: the STM32 is retired) ───────────────────────────────────
 ENV PLATFORMIO_CORE_DIR=/opt/platformio
-RUN python3 -m venv /opt/pio-venv \
-    && /opt/pio-venv/bin/pip install --no-cache-dir platformio \
-    && ln -s /opt/pio-venv/bin/pio /usr/local/bin/pio \
-    && ln -s /opt/pio-venv/bin/platformio /usr/local/bin/platformio \
+RUN if [ "${WITH_PLATFORMIO}" = "1" ]; then \
+        python3 -m venv /opt/pio-venv \
+        && /opt/pio-venv/bin/pip install --no-cache-dir platformio \
+        && ln -s /opt/pio-venv/bin/pio /usr/local/bin/pio \
+        && ln -s /opt/pio-venv/bin/platformio /usr/local/bin/platformio ; \
+    fi \
     && mkdir -p ${PLATFORMIO_CORE_DIR} && chmod 0777 ${PLATFORMIO_CORE_DIR}
 
-# ── micro-ROS agent ──────────────────────────────────────────────────────────
+# ── micro-ROS agent (off: the STM32 is retired) ──────────────────────────────
+COPY deps/install_microros_agent.sh /tmp/deps/
 RUN if [ "${WITH_MICROROS}" = "1" ]; then \
         /tmp/deps/install_microros_agent.sh ; \
     fi
 
-# ── 6b. Livox-SDK2 ───────────────────────────────────────────────────────────
-# The C++ SDK the MID-360 driver links against. In the image rather than the
-# workspace: it is plain CMake with no ROS in it, and vendoring it into src/
-# would make colcon rebuild it on every clean build for nothing.
-#
-# The ROS 2 wrapper (livox_ros_driver2) IS vendored into the workspace, because
-# it has to be built against the ROS distribution in this image.
+# ── Livox-SDK2 ───────────────────────────────────────────────────────────────
 COPY deps/install_livox_sdk.sh /tmp/deps/
 RUN if [ "${WITH_LIVOX}" = "1" ]; then \
         /tmp/deps/install_livox_sdk.sh ; \
     fi
 
-# ── PyTorch ──────────────────────────────────────────────────────────────────
-# TORCH_VARIANT must match CUDA_TAG. A cu126 wheel on a CUDA 13 image imports
-# fine and fails at the first kernel launch — which on Blackwell looks like a
-# hardware problem and is not.
-RUN if [ "${WITH_TORCH}" = "1" ]; then \
-        /tmp/deps/install_torch.sh ${TORCH_VARIANT} ; \
-    fi \
+# ── SAM 3 / 3.1, VLM client, pymavlink; numpy < 2 ────────────────────────────
+# LAST of the heavy layers: it is the one most likely to change, and every layer
+# above it stays cached when it does.
+COPY deps/install_semantics.sh /tmp/deps/
+RUN /tmp/deps/install_semantics.sh "${SAM3_REF}" \
+    # The check that matters: a ROS message with a float64[9] imports and builds.
+    && bash -c "source /opt/ros/${ROS_DISTRO}/setup.bash \
+        && python3 -c 'from sensor_msgs.msg import Imu; Imu(); import rclpy; print(\"  ROS messages + numpy: ok\")'" \
     && rm -rf /tmp/deps
 
 RUN printf '%s\n' \
@@ -135,11 +143,16 @@ RUN printf '%s\n' \
 # entrypoint wants to remap to. Removed rather than worked around, because a
 # collision here surfaces as unreadable permission errors in a bind mount.
 RUN mkdir -p /workspace \
-    && userdel -r ubuntu 2>/dev/null || true \
+    && (userdel -r ubuntu 2>/dev/null || true) \
     && useradd -m -s /bin/bash -u 1000 ${UGV_USER} \
     && usermod -aG dialout,plugdev,video ${UGV_USER} \
     && echo "${UGV_USER} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${UGV_USER} \
-    && mkdir -p ${UGV_WS} && chown -R ${UGV_USER}:${UGV_USER} /home/${UGV_USER} /workspace
+    && mkdir -p ${UGV_WS} /home/${UGV_USER}/.cache/huggingface \
+    && chown -R ${UGV_USER}:${UGV_USER} /home/${UGV_USER} /workspace
+
+# Model weights live on the HOST (~/.cache/huggingface, mounted by compose):
+# 20 GB of checkpoints inside an image would be re-downloaded on every rebuild.
+ENV HF_HOME=/home/${UGV_USER}/.cache/huggingface
 
 # See Dockerfile.dev — discovery without multicast.
 COPY dds/ /opt/ugv/dds/

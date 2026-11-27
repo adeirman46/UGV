@@ -13,7 +13,12 @@ SDK_REF="${1:-master}"
 BUILD=/tmp/livox-sdk2
 
 git clone --depth 1 -b "${SDK_REF}" https://github.com/Livox-SDK/Livox-SDK2.git "${BUILD}"
-cmake -S "${BUILD}" -B "${BUILD}/build" -DCMAKE_BUILD_TYPE=Release
+# -include cstdint: Livox-SDK2 uses uint8_t/uint32_t in headers that never
+# include <cstdint>. GCC up to 12 pulled it in transitively; GCC 13 (Ubuntu
+# 24.04, the DGX image) does not, and the build stops with "'uint32_t' has not
+# been declared". Harmless on the older compilers.
+cmake -S "${BUILD}" -B "${BUILD}/build" -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CXX_FLAGS="-include cstdint"
 cmake --build "${BUILD}/build" -j"$(nproc)"
 cmake --install "${BUILD}/build"
 ldconfig

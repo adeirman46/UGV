@@ -24,6 +24,7 @@ _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/." && pwd)/lib/common.sh"
 # shellcheck source=./lib/common.sh
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
 command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
+_UGV_ARGS=("$@")   # for ensure_docker, which may re-run this under `sg docker`
 
 # ── Inside the container: do the work ────────────────────────────────────────
 _in_build_ros() {
@@ -134,6 +135,7 @@ _in_lint() {
 # ── Outside the container: hand the work to it ───────────────────────────────
 _compose() {
   need_cmd docker "See scripts/setup/machine/pc.sh"
+  ensure_docker "${_UGV_ARGS[@]}" || die "cannot use docker from this terminal (see above)"
   docker compose version >/dev/null 2>&1 || die "the docker compose plugin is missing"
   source "${UGV_REPO}/scripts/lib/platform.sh"
   UGV_SERVICE="${UGV_SERVICE:-${UGV_PLATFORM}}"
@@ -146,6 +148,10 @@ _compose() {
   export HOST_UID HOST_GID L4T_TAG
   HOST_UID="$(id -u)"; HOST_GID="$(id -g)"
   [ -n "${UGV_L4T_TAG}" ] && L4T_TAG="${UGV_L4T_TAG}" || true
+  # The model cache compose bind-mounts. Created HERE, as you: a bind mount of a
+  # path that does not exist is created by the docker daemon, owned by root, and
+  # the next `hf download` fails with a permission error that names the cache.
+  mkdir -p "${UGV_HF_CACHE:-${HOME}/.cache/huggingface}"
   cd "${UGV_DOCKER_DIR}"
 }
 
@@ -189,7 +195,9 @@ _relay() {   # re-enter this same script inside the container
   # THIS process group — still the terminal's foreground group — and it reads
   # the keyboard exactly as before, which teleop.sh depends on.
   local rc=0 child
-  docker compose run --rm --name "${UGV_RUN_NAME}" "${UGV_SERVICE}" \
+  # --progress quiet: without it compose prints "Container ugv-run-N Creating /
+  # Created" on every run, which reads like a problem and is not one.
+  docker compose --progress quiet run --rm --name "${UGV_RUN_NAME}" "${UGV_SERVICE}" \
     bash -lc "/workspace/scripts/ugv.sh $(printf '%q ' "$@")" &
   child=$!
 

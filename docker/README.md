@@ -67,8 +67,8 @@ python3 -c "import tensorrt; print(tensorrt.__version__)"
 ```
 
 Because of this, build the workspace **inside a running container** on the
-Jetson, never during the image build — `ugv_segmentation` looks for TensorRT with
-`find_library` at configure time, and during an image build it is not there yet.
+Jetson, never during the image build: anything that looks for TensorRT at
+configure time would not find it there.
 
 ---
 

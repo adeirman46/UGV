@@ -196,9 +196,9 @@
   </joint>
 
   <!-- ── Front camera ────────────────────────────────────────────────────────
-       camera_height_m and camera_pitch_deg in ugv_segmentation/config MUST
-       match this joint: the ground projection uses them directly, and a
-       disagreement puts every visual obstacle at the wrong distance.
+       THIS joint is where the camera is, for everything: the terrain map
+       projects SAM 3.1's risk image onto the ground through TF, from here. An
+       error in it puts every patch of mud or grass at the wrong distance.
 
        height = hull_z + 0.55 = 0.149 + 0.55 = 0.699 m above the ground
        pitch  = -12 deg = -0.2094 rad -->
@@ -225,8 +225,7 @@
          a frame floating in air ahead of the vehicle.
 
          VERIFY WITH A TAPE MEASURE once the camera is mounted: ground to the
-         centre of the lens. camera_height_m in ugv_segmentation/config must
-         match, and test_geometry_consistency checks that it does. -->
+         centre of the lens, and its pitch. Nothing else holds a copy. -->
     <!-- 1.25, not 1.19: the face at this height is at 1.196, so 1.19 buried the
          frame 6 mm INSIDE the hull and the axes vanished into the bodywork. A
          camera bolted to that face stands proud of it, and its optical centre is

@@ -1,4 +1,10 @@
-# How to run it
+# How to run it — the previous (STM32) low level
+
+> **For the current vehicle — CUAV V6X, Teensy, DGX Spark — see
+> [howto.md](howto.md).** This page is the STM32 Nucleo workflow: the micro-ROS
+> agent, `imu.sh`, `gps.sh`, `vehicle.sh`, `teleop.sh`. Those scripts need the
+> Nucleo plugged in and do nothing on the vehicle as it is now; what replaced
+> each is in [howto.md](howto.md#retired-with-the-stm32).
 
 Two ways to look at this vehicle, and they answer different questions.
 
@@ -76,7 +82,7 @@ running something else, starts the micro-ROS agent itself, prints the readings
 ```bash
 ./scripts/run/module/imu.sh          # the numbers + artificial horizon and heading rose
 ./scripts/run/module/gps.sh          # the coordinates + the fix on an OpenStreetMap
-./scripts/run/module/camera_segmentation.sh       # capture + a window showing it
+./scripts/run/module/camera.sh       # capture + a window showing it
 ./scripts/run/module/lidar.sh        # the driver + the point cloud in rviz2
 ./scripts/run/module/lidar.sh --status   # what the SENSOR says: work state and HMS faults
 ```
@@ -193,9 +199,12 @@ the Displays panel, switched **off** — turn each on as that stage comes up.
 ./scripts/run/module/lidar.sh --check     # the NETWORK first — the usual fault
 ./scripts/run/module/lidar.sh             # driver + rviz
 
-./scripts/run/module/camera_segmentation.sh --list     # which /dev/video* can actually capture
-./scripts/run/module/camera_segmentation.sh            # /dev/video0
-./scripts/run/module/camera_segmentation.sh --devices 0,2,4
+./scripts/run/module/camera.sh --list     # which /dev/video* can actually capture
+./scripts/run/module/camera.sh            # every camera that can capture
+./scripts/run/module/camera.sh --devices 0,2,4
+
+./scripts/run/module/vlm.sh               # the VLM server; asks it about a camera frame
+./scripts/run/module/sam3.sh              # the VLM + SAM 3.1, live on the camera
 ```
 
 **The LiDAR driver is vendored, not committed.** `vendor_livox.sh` clones

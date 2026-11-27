@@ -47,9 +47,9 @@ except ImportError as exc:
         f"If those differ, that is the problem — conda or pyenv is ahead of\n"
         f"/usr/bin on PATH. Inside the container they cannot differ, which is\n"
         f"where this is meant to run:\n"
-        f"    ./scripts/ugv.sh run/module/camera_segmentation.sh\n\n"
+        f"    ./scripts/ugv.sh run/module/camera.sh\n\n"
         f"To list cameras without ROS at all:\n"
-        f"    ./scripts/run/module/camera_segmentation.sh --list\n")
+        f"    ./scripts/run/module/camera.sh --list\n")
     sys.exit(1)
 
 # Same directory, whether run from the source tree or from lib/ugv_camera after
@@ -239,7 +239,7 @@ class CaptureNode(Node):
             reason = (f"{path} is a METADATA node, not a video one. UVC cameras "
                       f"register two devices and only the capture one produces "
                       f"frames. Run  "
-                      f"./scripts/run/module/camera_segmentation.sh --list  "
+                      f"./scripts/run/module/camera.sh --list  "
                       f"to see which.")
         elif not info[1]:
             reason = f"{path} ({info[0]}) does not support video capture."

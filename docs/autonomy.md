@@ -1,28 +1,29 @@
 # The autonomy stack
 
-Eight nodes. Each one runs on its own, and that is not a convenience — a fault
-in an eight-node launch has eight suspects.
+Eight stages — the plan's pipeline, camera → VLM → SAM 3.1 → semantic elevation
+map → MPPI. Each one runs on its own, and that is not a convenience — a fault
+in an eight-stage launch has eight suspects.
 
 ```
-  Livox MID-360 + its IMU              1x USB webcam, 640x360
-            │                                    │
-            ▼                                    ▼
-   ┌─────────────────┐                 ┌──────────────────────┐
-   │ 1  FAST-LIO2    │                 │ 4  SegFormer-B0      │
-   │    100 Hz       │                 │    TensorRT INT8/FP16│
-   └────────┬────────┘                 └──────────┬───────────┘
-            │ odom → base_link                    │ mask, >110 FPS
-            ▼                                     ▼
-   ┌─────────────────────────┐         ┌──────────────────────┐
-   │ 2  robot_localization   │         │ 5  ground projection │
-   │    + GNSS + MRA02 yaw   │         │    → /camera_costmap │
-   └────────┬────────────────┘         └──────────┬───────────┘
-            │ map → odom                          │
-            ▼                                     │
-   ┌─────────────────────────┐                    │
-   │ 3  STVL voxel layer     │                    │
-   └────────┬────────────────┘                    │
-            └──────────────┬─────────────────────-┘
+  Livox MID-360 + its IMU                   IMX900 camera (front)
+            │                                        │ JPEG
+            ▼                                        ▼
+   ┌─────────────────┐                 ┌───────────────────────────┐
+   │ 1  FAST-LIO2    │                 │ 4  VLM (Cosmos-Reason2-8B)│ on scene change, ~4 s
+   │    100 Hz       │                 │    → labels + risk table  │
+   └────────┬────────┘                 │    SAM 3.1 segments them  │ 2–3 Hz
+            │ odom → base_link         │    → /ugv/semantics/risk  │
+            ▼                          └─────────────┬─────────────┘
+   ┌─────────────────────────┐                       │ risk image
+   │ 2  robot_localization   │                       ▼
+   │    + GNSS + V6X yaw     │         ┌───────────────────────────┐
+   └────────┬────────────────┘         │ 5  terrain map            │ elevation, slope,
+            │ map → odom    deskewed ─►│    → /ugv/terrain/costmap │ step + that risk
+            ▼               scan       └─────────────┬─────────────┘
+   ┌─────────────────────────┐                       │
+   │ 3  STVL voxel layer     │                       │
+   └────────┬────────────────┘                       │
+            └──────────────┬─────────────────────────┘
                            ▼
             ┌──────────────────────────┐
             │ 6  Nav2 costmap 2-D      │  logical MAX
@@ -36,7 +37,7 @@ in an eight-node launch has eight suspects.
             │ 8  MPPI, GPU, 50 Hz      │
             └──────────────┬───────────┘
                            ▼
-                    /cmd_vel → the STM32
+                    /cmd_vel → ugv_gcs_bridge → the Teensy
 ```
 
 ---
@@ -46,10 +47,12 @@ in an eight-node launch has eight suspects.
 Each stage checks its own inputs and says which one is missing.
 
 ```bash
-./scripts/run/module/uros.sh              # the board: IMU, GNSS, the command path
+./scripts/run/module/fcu.sh --probe       # the V6X: IMU, GNSS
 ./scripts/run/module/lidar.sh --headless  # /livox/lidar and /livox/imu
 ./scripts/run/system/localization.sh      # 1, 2   ← does the TF tree resolve?
-./scripts/run/module/camera_segmentation.sh --engine seg.engine   # 4, 5
+./scripts/run/module/vlm.sh               # the VLM server, once
+./scripts/run/module/sam3.sh              # 4      ← does the VLM name the terrain, SAM find it?
+./scripts/run/system/semantic_terrain.sh  # 4, 5   ← is the terrain costmap sensible?
 ./scripts/run/system/navigation.sh        # 3, 6, 7, 8     ← does it plan?
 ./scripts/run/system/autonomy.sh          # all of it
 ```
@@ -99,56 +102,51 @@ Two heights decide what is an obstacle:
 | `min_obstacle_height: 0.2` | below this is the ground. Marking the ground stops the vehicle where it stands. |
 | `max_obstacle_height: 1.8` | above this is a branch it drives under. Without a ceiling, an overhanging tree closes an open road. |
 
-## 4 — SegFormer-B0
+## 4 — VLM + SAM 3.1
 
-Each frame → a mask: **traversable or not**. Two categories, not 150 — the
-costmap only needs "can I drive here", and collapsing the classes here means
-nothing downstream has to know what ADE20K is.
+Two nodes, a slow one and a fast one, as the plan has it
+([semantic_navigation.md](semantic_navigation.md) has the detail):
 
-**Anything unrecognised is an obstacle.** A thing the model has never seen should
-stop the vehicle, not be driven over.
+- `vlm_node` sends a camera frame to Cosmos-Reason2-8B (the vLLM server) when
+  the scene changes, and publishes its answer: each terrain label in view, a
+  risk from 0 to 1, and which surface is preferred. About 4 s an answer.
+- `risk_segmentation_node` gives those labels to SAM 3.1 as prompts and paints
+  each mask with its risk: a per-pixel risk image, 2–3 Hz. Until the VLM's first
+  answer it uses a fixed label list (water, mud, tall grass, logs, rocks,
+  trunks, trail, road), so the map is never blind.
+
+**Unlabelled ground is 0.5, not 0** — unknown, not free. It only ever adds cost.
 
 ```bash
-# TensorRT, on the vehicle
-trtexec --onnx=segformer_b0.onnx --saveEngine=segformer_b0.engine --fp16
-./scripts/run/module/camera_segmentation.sh --engine segformer_b0.engine
+./scripts/run/module/sam3.sh              # the same loop, live in a window, no ROS
 ```
 
-Without a model it publishes an **all-obstacle** mask and says so on
-`/diagnostics`. That is deliberate: a node that fails to start takes the camera
-layer with it and the vehicle plans as if the camera does not exist; one that
-says *"I cannot see, treat everything as blocked"* fails safe.
+## 5 — Terrain map
 
-## 5 — Ground projection
+The LiDAR's deskewed scan becomes an elevation map (24 m around the vehicle,
+10 cm cells), with slope, step height and roughness per cell. The risk image is
+projected onto it through TF — the camera's pose in the URDF, at the frame's
+own timestamp — and the two combine into one cost per cell, published as
+`/ugv/terrain/costmap` (0–99 graded, 100 lethal, −1 unknown).
 
-The mask, projected onto flat ground and published as a point cloud.
-
-**No extrinsic calibration to the LiDAR.** The camera's height and pitch above a
-level surface turn a pixel row into a distance:
-
-```
-range = h / tan(pitch_down + row_angle)
-```
-
-Exact for level ground, wrong on a slope — which is why it stops at 12 m. Beyond
-that a single pixel row covers metres and the answer means nothing, well before
-the flat-ground assumption is the limiting error. **The LiDAR sees the slope.**
-This layer is for what the LiDAR cannot see: a painted line, wet mud, a drop with
-no vertical face.
-
-> `camera_height_m` and `camera_pitch_deg` **must** match the URDF's
-> `front_camera_joint`. They have disagreed twice;
-> `test_geometry_consistency.py` now asserts it.
+This replaces the earlier flat-ground projection, which assumed level ground
+and stopped at 12 m. Projected onto the measured elevation, the risk lands where
+the ground actually is, slope or not.
 
 ## 6 — Costmap fusion
 
-Both layers, `combination_method: 1` — **logical MAX**. A cell either sensor
-calls lethal *is* lethal.
+Two layers, **logical MAX**: `terrain_layer` (a StaticLayer on
+`/ugv/terrain/costmap`) and the STVL voxels. A cell either one calls lethal *is*
+lethal.
 
-That is the right way round. The camera sees a hole the LiDAR cannot; the LiDAR
+That is the right way round. The camera sees mud the LiDAR cannot; the LiDAR
 sees a branch the camera misses. Taking the maximum means each gets its way, and
 the failure mode is refusing to drive somewhere passable — not driving into
 something.
+
+`trinary_costmap: false` keeps the terrain layer's grades: tall grass at 60 and
+a dirt trail at 10 stay different costs, so MPPI prefers the trail rather than
+seeing both as free.
 
 ## 7 — Smac Hybrid-A*
 
@@ -190,7 +188,7 @@ The vehicle's dimensions are **measured from the CAD**, not estimated:
 | track gauge | 1.333 m |
 | sprocket pitch diameter | 0.298 m |
 
-They appear in the URDF, in Nav2's config, in the segmentation config and in the
+They appear in the URDF, in Nav2's config, in the terrain map's config and in the
 firmware, because those cannot share a header.
 [`test_geometry_consistency.py`](../ugv/src/low_level/tests/test_geometry/test_geometry_consistency.py)
 asserts that the copies still agree — every check in it was wrong at some point,

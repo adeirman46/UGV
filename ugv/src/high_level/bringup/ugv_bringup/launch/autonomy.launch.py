@@ -1,19 +1,23 @@
 """The whole vehicle.
 
     ros2 launch ugv_bringup autonomy.launch.py
-    ros2 launch ugv_bringup autonomy.launch.py segmentation:=false
-    ros2 launch ugv_bringup autonomy.launch.py engine:=/models/segformer_b0.engine
+    ros2 launch ugv_bringup autonomy.launch.py semantics:=false      # LiDAR geometry only
+    ros2 launch ugv_bringup autonomy.launch.py use_vlm:=false        # SAM 3.1, fixed labels
 
-Eight nodes, in the order they depend on each other:
+Eight stages, in the order they depend on each other — the plan's pipeline,
+camera -> VLM -> SAM 3.1 -> semantic elevation map -> MPPI:
 
     1  FAST-LIO2            LiDAR + its own IMU  ->  odom -> base_link, 100 Hz
-    2  robot_localization   + GNSS + MRA02 yaw   ->  map -> odom
+    2  robot_localization   + GNSS + V6X yaw     ->  map -> odom
     3  STVL voxel layer     LiDAR obstacles in 3-D
-    4  SegFormer-B0         camera  ->  traversable / not
-    5  ground projection    that mask  ->  /camera_costmap_layer
+    4  VLM + SAM 3.1        camera -> terrain labels and risk -> /ugv/semantics/risk
+    5  terrain map          elevation + that risk  ->  /ugv/terrain/costmap
     6  Nav2 costmap 2-D     both layers, logical MAX
     7  Smac Hybrid-A*       a path a skid-steer can drive
     8  MPPI on the GPU      50 Hz, smooth v and omega
+
+The VLM SERVER is not in here: it is the `vlm` compose service
+(./scripts/run/module/vlm.sh). Without it SAM 3.1 segments the fixed labels.
 
 Every stage can be run alone — see `scripts/run/`. That is not a convenience:
 bringing them up one at a time is how a fault gets one suspect instead of eight.
@@ -48,12 +52,15 @@ def generate_launch_description():
         DeclareLaunchArgument("lidar", default_value="true"),
         DeclareLaunchArgument("camera", default_value="true"),
         DeclareLaunchArgument("localization", default_value="true"),
-        DeclareLaunchArgument("segmentation", default_value="true"),
+        DeclareLaunchArgument("semantics", default_value="true",
+                              description="VLM + SAM 3.1 risk, and the terrain map"),
+        DeclareLaunchArgument("use_vlm", default_value="true",
+                              description="false = SAM 3.1 with the fixed labels only"),
         DeclareLaunchArgument("navigation", default_value="true"),
+        DeclareLaunchArgument("terrain", default_value="true",
+                              description="the semantic elevation map Nav2 reads"),
         DeclareLaunchArgument("can", default_value="false",
                               description="chassis CAN telemetry; needs can0 up"),
-        DeclareLaunchArgument("engine", default_value="",
-                              description="SegFormer .engine or .onnx"),
         DeclareLaunchArgument("camera_device", default_value="0"),
         DeclareLaunchArgument("use_meshes", default_value="false",
                               description="draw the tessellated CAD in rviz"),
@@ -84,17 +91,24 @@ def generate_launch_description():
                  IfCondition(LaunchConfiguration("lidar")),
                  {"rviz": "false"}),
 
+        # names: front, the topic the semantic nodes read.
         _include("ugv_camera", "cameras.launch.py",
                  IfCondition(LaunchConfiguration("camera")),
-                 {"devices": LaunchConfiguration("camera_device"),
+                 {"devices": LaunchConfiguration("camera_device"), "names": "front",
                   "width": "640", "height": "360"}),
 
         _include("ugv_localization", "localization.launch.py",
                  IfCondition(LaunchConfiguration("localization"))),
 
-        _include("ugv_segmentation", "segmentation.launch.py",
-                 IfCondition(LaunchConfiguration("segmentation")),
-                 {"engine": LaunchConfiguration("engine")}),
+        _include("ugv_semantics", "semantics.launch.py",
+                 IfCondition(LaunchConfiguration("semantics")),
+                 {"use_vlm": LaunchConfiguration("use_vlm")}),
+
+        # The terrain map reads FAST-LIO2's deskewed scan, which localization
+        # brings up; geometry alone still works with semantics:=false, because
+        # it is the risk image, not the map, that the flag turns off.
+        _include("ugv_terrain", "terrain.launch.py",
+                 IfCondition(LaunchConfiguration("terrain"))),
 
         _include("ugv_navigation", "navigation.launch.py",
                  IfCondition(LaunchConfiguration("navigation"))),

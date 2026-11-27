@@ -2,19 +2,46 @@
 
 # UGV
 
-**An unmanned ground vehicle, split cleanly in two.**
+**A tracked unmanned ground vehicle that reads the terrain before it drives on it.**
 
-A microcontroller that owns the sensors and the e-stop, a computer that owns the
-autonomy, and one checksummed serial link between them that both sides compile
-from the same source file.
+A DGX Spark that owns the autonomy — LiDAR odometry, a VLM, SAM 3.1 and a GPU
+terrain map — a CUAV V6X flight controller for the IMU and GNSS, and a Teensy
+that drives the tracks.
 
-[Quick start](#quick-start) · [Architecture](docs/architecture.md) · [Algorithms](docs/algorithms.md) · [Hardware](docs/hardware.md) · [Interfaces](docs/interfaces.md)
+[Quick start](#quick-start) · [**How do I…?**](docs/howto.md) · [Semantic navigation](docs/semantic_navigation.md) · [Architecture](docs/architecture.md) · [Hardware](docs/hardware.md)
 
 </div>
 
 ---
 
 ## What this is
+
+```
+  Android GCS ──UDP 4210──┐                         ┌──UDP──► Teensy 4.1 ──► tracks, turret
+  QGroundControl ◄─UDP 14550 relay─┐                │
+                          ┌────────┴───────────────────────────────────────────┐
+  CUAV V6X (PX4) ══USB═══ │  ugv_fcu          IMU 100 Hz · GNSS · MANUAL_CONTROL │
+    IMU · GNSS            │  ugv_gcs_bridge   the operator's sticks -> Teensy    │
+  Livox MID-360 ═eth═════ │  FAST-LIO2        odom -> base_link                  │
+  IMX900 camera ═usb═════ │  vlm_node ──► vLLM: Cosmos-Reason2   (slow, on change)│
+                          │  risk_segmentation_node: SAM 3.1     (fast, ≤10 Hz)   │
+  Starlink / 4G ═eth═════ │  ugv_terrain: elevation + risk -> /ugv/terrain/costmap│
+                          │                 DGX Spark · Ubuntu 24.04 · ROS 2 Jazzy│
+                          └────────────────────────────────────────────────────────┘
+```
+
+**Two features drive every decision here:** real-time waypoint navigation with
+obstacle avoidance, and return-to-home. The semantic stack — a VLM that names the
+terrain, SAM 3.1 that finds it in the image, and a map that turns both into cost
+— is what lets the first one work in forest and hill country, where the LiDAR
+alone reads still water as flat ground. [docs/semantic_navigation.md](docs/semantic_navigation.md)
+
+<details>
+<summary><b>Before November 2026: the STM32 design</b></summary>
+
+The STM32 sensor hub and the Raspberry Pi are retired. Their code is still here
+— [`ugv/src/low_level`](ugv/src/low_level/) and the sections marked *previous
+low level* below — because the lessons in it still apply.
 
 ```
                           ┌──────────────────────────────────────────┐
@@ -40,56 +67,70 @@ from the same source file.
                     lightweight profile                  heavy profile
 ```
 
-**Two features drive every decision here:** real-time waypoint navigation with
-obstacle avoidance, and return-to-home. Everything else is in service of those.
+</details>
 
 ## Quick start
 
-One command, on any of the three devices. It works out which one it is standing
-on and does the right thing.
+On the DGX Spark, from nothing:
 
 ```bash
 git clone https://github.com/adeirman46/UGV UGV && cd UGV
 
-./scripts/setup/machine/pc.sh      # once per machine: docker, gpu, udev, image
-./scripts/ugv.sh test      # host tests — no hardware, no ROS install needed
-./scripts/ugv.sh build     # build the ROS 2 workspace
-./scripts/ugv.sh           # drop into a shell inside the container
+./scripts/setup/machine/dgx.sh --models   # once: docker, GPU, the image, SAM 3.1 + the VLM
+./scripts/ugv.sh build                    # the ROS 2 workspace
+./scripts/ugv.sh test                     # every test suite
+./scripts/run/module/fcu.sh --probe       # is the CUAV V6X talking?
 ```
 
-With hardware attached — **one USB cable** from the Nucleo to the laptop, Jetson
-or DGX does both the flashing and the ROS 2 link:
+On a laptop: `./scripts/setup/machine/pc.sh` instead of `dgx.sh`. Every script
+runs itself inside Docker; nothing else is installed on the machine. The model
+licences must be accepted first: [docs/howto.md §1](docs/howto.md#1-set-up-a-dgx).
 
-```bash
-sudo ./scripts/setup/machine/udev.sh   # once per machine: /dev/ugv_mcu
-./scripts/ugv.sh flash sensor_hub
-ros2 topic list
-```
+### What do you want to do?
+
+**[docs/howto.md](docs/howto.md)** takes every task one at a time: the
+command, what you should see, and what to do when you don't.
+
+| I want to… | Run |
+|---|---|
+| check the V6X: GPS, IMU, attitude | `./scripts/run/module/fcu.sh --probe` |
+| check the LiDAR, then the camera | `./scripts/run/module/lidar.sh --check` · `camera.sh --list` |
+| see where the vehicle is, on a map | `./scripts/run/system/ekf_gps_imu.sh` |
+| start the VLM and ask it about the camera | `./scripts/run/module/vlm.sh` |
+| watch the VLM + SAM 3.1 on the camera, live | `./scripts/run/module/sam3.sh` |
+| watch SAM 3.1 live on the camera | `./scripts/run/module/sam3.sh --live --labels person floor=0.1` |
+| run the whole semantic terrain stack | `./scripts/run/system/semantic_terrain.sh` |
+| drive from the Android GCS | `./scripts/run/operate/gcs_bridge.sh` |
+| stop everything moving | `./scripts/ugv.sh ros2 topic pub --once /ugv/estop std_msgs/msg/Bool "{data: true}"` |
+| rebuild after changing code | `./scripts/ugv.sh build [package...]` |
+| get a shell in the container | `./scripts/ugv.sh` |
 
 ### Looking at it
 
-Each of these starts the agent itself and opens a window. Nothing to run first.
+Each of these starts what it needs and opens a window. Nothing to run first.
 
 | | |
 |---|---|
-| [`run/dashboard.sh`](scripts/run/inspect/dashboard.sh) | everything, in a terminal. No X11, so it works over ssh |
-| [`run/imu.sh`](scripts/run/module/imu.sh) | the readings, and a 3-D aircraft that turns with the sensor |
-| [`run/gps.sh`](scripts/run/module/gps.sh) | the coordinates, and the fix on a map — OSM or satellite |
-| [`run/camera_segmentation.sh`](scripts/run/module/camera_segmentation.sh) | any camera, raw · segmentation · drivable, per device |
-| [`run/lidar.sh`](scripts/run/module/lidar.sh) | the driver, and the MID-360 point cloud in rviz2 |
-| [`run/fastlio2.sh`](scripts/run/system/fastlio2.sh) | LiDAR-inertial odometry and the map it builds |
-| [`run/ekf_gps_imu.sh`](scripts/run/system/ekf_gps_imu.sh) | GNSS and IMU fused, on a map, with the coordinates |
-| [`run/tablet_teleop.sh`](scripts/run/operate/tablet_teleop.sh) | the operator console, for a phone or tablet |
-| [`run/rviz.sh`](scripts/run/inspect/rviz.sh) | the whole stack, in rviz2 |
+| [`fcu.sh`](scripts/run/module/fcu.sh) | the V6X: IMU, GNSS, attitude — `--probe` with no ROS at all |
+| [`camera.sh`](scripts/run/module/camera.sh) | the cameras on ROS 2, and a window: raw, and SAM 3.1's risk overlay |
+| [`lidar.sh`](scripts/run/module/lidar.sh) | the driver, and the MID-360 point cloud in rviz2 |
+| [`fastlio2.sh`](scripts/run/system/fastlio2.sh) | LiDAR-inertial odometry and the map it builds |
+| [`ekf_gps_imu.sh`](scripts/run/system/ekf_gps_imu.sh) | the V6X's GNSS and IMU fused, on a map, with the coordinates |
+| [`vlm.sh`](scripts/run/module/vlm.sh) | the VLM server (Cosmos-Reason2-8B, FP8), started and asked about a camera frame |
+| [`sam3.sh`](scripts/run/module/sam3.sh) | the plan's semantic loop live on the camera: the VLM names the terrain, SAM 3.1 segments it |
+| [`semantic_terrain.sh`](scripts/run/system/semantic_terrain.sh) | all of it: the terrain costmap Nav2 will read |
+| [`tablet_teleop.sh`](scripts/run/operate/tablet_teleop.sh) | the operator console, for a phone or tablet |
+| [`rviz.sh`](scripts/run/inspect/rviz.sh) | the whole stack, in rviz2 |
+| [`dashboard.sh`](scripts/run/inspect/dashboard.sh) | everything, in a terminal. No X11, so it works over ssh |
 
 <div align="center">
 
 | | |
 |:--:|:--:|
 | <img src="docs/img/imu_gui.png" width="380"> | <img src="docs/img/gps_gui.png" width="380"> |
-| `imu.sh` — attitude, live | `gps.sh` — the fix, on OSM |
-| <img src="docs/img/camera_gui.png" width="380"> | <img src="docs/img/segmentation_gui.png" width="380"> |
-| `camera_segmentation.sh` — raw | the same frame, 150 ADE20K classes |
+| attitude, live (the STM32-era IMU window) | the fix on OSM, as `ekf_gps_imu.sh` draws it |
+| <img src="docs/img/camera_gui.png" width="380"> | <img src="docs/img/sam3_live.png" width="380"> |
+| `camera.sh` — raw | `sam3.sh` — the VLM's labels, segmented by SAM 3.1 |
 | <img src="docs/img/lidar_rviz.png" width="380"> | <img src="docs/img/fastlio2_rviz.png" width="380"> |
 | `lidar.sh` — MID-360, 20k points at 10 Hz | `fastlio2.sh` — odometry and the map |
 | <img src="docs/img/ekf_gps_imu.png" width="380"> | <img src="docs/img/tablet_console.png" width="380"> |
@@ -100,12 +141,15 @@ Each of these starts the agent itself and opens a window. Nothing to run first.
 ### When one is not working
 
 ```bash
-./scripts/run/module/imu.sh --no-gui     # the numbers alone, over ssh
-./scripts/run/module/gps.sh --raw        # the receiver's own sentences, no ROS at all
-./scripts/run/module/camera_segmentation.sh --list   # which /dev/video* can capture
+./scripts/run/module/fcu.sh --probe      # the V6X, no ROS: heartbeat, rates, fix, attitude
+./scripts/run/module/camera.sh --list   # which /dev/video* can capture
 ./scripts/run/module/lidar.sh --check    # the MID-360's network, first
-./scripts/run/inspect/diagnose.sh         # when you do not know what is wrong
+./scripts/run/module/vlm.sh --logs       # why the VLM server will not answer
 ```
+
+And the symptom table at the end of [docs/howto.md](docs/howto.md#14-when-something-is-wrong):
+`Device or resource busy` on the V6X, for instance, is QGroundControl holding
+its port.
 
 ### Over Starlink, to a phone or tablet
 
@@ -139,13 +183,22 @@ and needs no toolchain to use. Rebuilding it, after editing the app, is in
 ### Driving it
 
 ```bash
-./scripts/run/operate/teleop.sh       # keyboard; --joy for a gamepad
-./scripts/run/operate/vehicle.sh      # flash if needed, then the agent
+./scripts/run/operate/gcs_bridge.sh             # the Android GCS -> Teensy + V6X
+./scripts/run/operate/gcs_bridge.sh --verbose   # every channel packet, as it arrives
 ```
 
-> Closing the teleop window **stops the vehicle**. The firmware brakes after
-> 300 ms with no `/cmd_vel`, and a host that crashed and a window that was closed
-> look identical from the board's side — both must stop it.
+What the Raspberry Pi's `listener.py` did — same UDP ports, same packets, the
+same channel arithmetic (tested line for line against the original) — on the
+DGX. What changed is what silence means:
+
+> **No operator, no motion.** The bridge sends to the Teensy at a fixed 20 Hz
+> whether or not the GCS speaks; after 0.5 s of silence it sends gear N,
+> throttle 0, fire off. The Pi repeated the last throttle to the V6X forever.
+> The e-stop (`/ugv/estop`) does not clear itself.
+
+`teleop.sh` and `vehicle.sh` drove the STM32 and are retired with it; autonomy
+drives through the same bridge once two speeds are measured —
+[docs/howto.md §10](docs/howto.md#10-let-autonomy-drive).
 
 Every script, with what each one is for:
 [`scripts/README.md`](scripts/README.md).
@@ -179,24 +232,33 @@ because Android's display timeout does not care that a vehicle is moving; and
 under the operator's thumb.
 
 The joystick publishes **continuously at 10 Hz, zeros included**. That is the
-contract, not a choice: to the firmware silence does not mean "hold still", it
-means the operator is gone — and it is right about that.
+contract, not a choice: silence does not mean "hold still", it means the
+operator is gone. On the current vehicle the joystick's `/cmd_vel` reaches the
+Teensy through `ugv_gcs_bridge` once `accept_cmd_vel` is on —
+[docs/howto.md §10](docs/howto.md#10-let-autonomy-drive); until then the console
+shows the vehicle but does not drive it.
 
 ### The autonomy stack
 
-Eight nodes. Bring them up one at a time on a new vehicle — a fault in an
-eight-node launch has eight suspects.
+The plan's pipeline: camera → VLM → SAM 3.1 → semantic elevation map → MPPI.
+Eight stages; bring them up one at a time on a new vehicle — a fault in an
+eight-stage launch has eight suspects.
 
 ```bash
-./scripts/run/system/localization.sh   # 1 FAST-LIO2 + 2 robot_localization
-./scripts/run/module/camera_segmentation.sh   # 4 SegFormer + 5 ground projection
-./scripts/run/system/navigation.sh     # 3 STVL + 6 costmap + 7 Smac + 8 MPPI
-./scripts/run/system/autonomy.sh       # all of it
+./scripts/run/module/vlm.sh                  # the VLM server (once; it stays up)
+./scripts/run/module/sam3.sh                 # 4: does the VLM name the terrain, does SAM find it?
+./scripts/run/system/localization.sh         # 1 FAST-LIO2 + 2 robot_localization
+./scripts/run/system/semantic_terrain.sh     # 4 + 5: the terrain costmap (FAST-LIO2, V6X, camera, SAM 3.1, GCS bridge)
+./scripts/run/system/navigation.sh           # 3 STVL + 6 costmap + 7 Smac + 8 MPPI
+./scripts/run/system/autonomy.sh             # all of it
 ./scripts/run/system/autonomy.sh --check     # what is missing, then stop
-./scripts/run/module/can.sh            # chassis telemetry: battery, motors, faults
+./scripts/run/module/can.sh                  # chassis telemetry: battery, motors, faults
 ```
 
-Explained node by node in [docs/autonomy.md](docs/autonomy.md).
+Nav2's costmaps take the MAX of two layers: the terrain map
+(`/ugv/terrain/costmap` — elevation plus the camera's risk, graded 0–99) and the
+LiDAR's voxels. Explained in [docs/semantic_navigation.md](docs/semantic_navigation.md)
+and, stage by stage, [docs/autonomy.md](docs/autonomy.md).
 
 ### The vehicle's own geometry
 
@@ -220,19 +282,19 @@ position error in a direction that looks entirely plausible. [`cad/`](cad/)
 ### The neural networks
 
 ```bash
-./scripts/setup/assets/fetch_models.sh          # SegFormer-B0 → ONNX (committed, 1.3 MB)
-./scripts/setup/assets/fetch_models.sh --engine # ...and TensorRT engines
+./scripts/setup/assets/fetch_semantic_models.sh   # SAM 3.1 + Cosmos-Reason2-8B, into the HF cache
 ```
 
-Runs **in the container** — torch, transformers, onnx and trtexec are all in the
-image, so it behaves identically on the laptop, the Jetson and the DGX.
+Two models, both from the plan: Cosmos-Reason2-8B (the VLM, served by vLLM in
+FP8) and SAM 3.1 (open-vocabulary segmentation, in PyTorch). Neither is in the
+repository; both run offline once fetched.
 
 ### Before you go somewhere without signal
 
 ```bash
 ./scripts/setup/assets/vendor_livox.sh              # once: the LiDAR driver
 ./scripts/setup/assets/map_download.sh "Bandung"    # map tiles for offline use
-./scripts/run/module/gps.sh --offline
+./scripts/run/system/ekf_gps_imu.sh --offline
 ```
 
 Nothing but **Docker** needs to be installed on the host. Not ROS, not
@@ -279,18 +341,25 @@ UGV/
 └── ugv/                         ← the project
     ├── config/profiles/         per-device parameter overlays
     └── src/
-        ├── low_level/           STM32 · PlatformIO
+        ├── low_level/           STM32 · PlatformIO (previous low level)
         │   ├── modules/         reusable libraries, include/<name>/ + src/
         │   ├── projects/        one PlatformIO project per module
         │   └── tests/           host tests — CMake, no board required
         └── high_level/          ROS 2 · colcon
-            ├── ugv_msgs/
-            ├── sensing/
-            ├── localization/  perception/  mapping/
-            └── planning/  control/  safety/  comms/
+            ├── ugv_msgs/        + TerrainAssessment, TerrainRegion
+            ├── sensing/         ugv_fcu (CUAV V6X) · ugv_lidar · ugv_camera
+            ├── localization/    FAST-LIO2 + robot_localization
+            ├── perception/      ugv_semantics (VLM + SAM 3.1)
+            ├── mapping/         ugv_terrain (the semantic elevation map)
+            ├── navigation/      Nav2: Smac + MPPI
+            ├── control/         ugv_gcs_bridge (GCS -> Teensy) · ugv_can_driver
+            └── bringup/         autonomy.launch.py · semantic_terrain.launch.py
 ```
 
-### Low level — one project per module
+### Previous low level: STM32, one project per module
+
+> Retired with the move to the CUAV V6X and the Teensy. Kept: it is the record
+> of what the IMU, GNSS and EKF taught this project, and the host tests still run.
 
 Each sensor is its own PlatformIO project, buildable and flashable on its own.
 
@@ -307,7 +376,7 @@ afternoons. What they do **not** have separately is the board, the toolchain or
 the pinout — those are shared through [`modules/ugv_board`](ugv/src/low_level/modules/ugv_board/include/ugv_board/pinout.hpp) so four projects
 cannot form four opinions about one vehicle.
 
-## The link
+## The link (previous low level)
 
 The STM32 **is** a ROS 2 node. It builds `sensor_msgs/Imu`, `sensor_msgs/NavSatFix`
 and `nav_msgs/Odometry` itself, and [micro-ROS](docs/microros.md) carries them
@@ -337,11 +406,16 @@ anything about GNSS.
 ./scripts/ugv.sh test
 ```
 
-Three suites, a tenth of a second, no hardware. They cover the three pieces of
-logic that are wrong *silently* when they are wrong.
+No hardware for any of them. They cover the logic that is wrong *silently*
+when it is wrong — nothing crashes; the vehicle just does the wrong thing with
+confidence.
 
 | Suite | What it pins down |
 |---|---|
+| [`test_conversions`](ugv/src/high_level/sensing/ugv_fcu/test/test_conversions.py) | MAVLink NED/FRD → ROS ENU/FLU. Facing north is yaw +90°; nose up points the nose up; GNSS prefers the receiver's own accuracy, and the ellipsoid height over MSL. |
+| [`test_channels`](ugv/src/high_level/control/ugv_gcs_bridge/test/test_channels.py) | The GCS bridge against a verbatim copy of the Pi's `listener.py`: identical Teensy packets and MANUAL_CONTROL over every gear/stick edge and 20 000 random packets. |
+| [`test_semantics`](ugv/src/high_level/perception/ugv_semantics/test/test_semantics.py) | A VLM answer that should be rejected is; overlapping masks take the HIGHER risk; the novelty gate ignores a brightness change and catches a new scene. |
+| [`test_terrain_map`](ugv/src/high_level/mapping/ugv_terrain/test/test_terrain_map.py) | A log is lethal, a 10° slope is not; no return is unknown, not free; canopy is not an obstacle; the roll bars are not mapped; the camera can add cost, never remove it. |
 | [`test_ugv_can`](ugv/src/low_level/tests/test_ugv_can/) | Two chassis messages share a PGN; a paged message walks its PGN; charging current is negative because of an offset. Each is silent when wrong. |
 | [`test_track_odometry`](ugv/src/low_level/tests/test_track_odometry/) | The tip diameter over-reads by 14%; a missing gearbox implies 168 km/h; a dropout must not be integrated as a timestep. |
 | [`test_imu_transform`](ugv/src/low_level/tests/test_imu_transform/) | A module bolted in 5° nose-up leaks 0.855 m/s² of gravity into "acceleration". Asserts both that the raw error is that large, and that the conversion removes it. |
@@ -361,13 +435,26 @@ continuous GNSS
 
 There is no object-detection suite any more, because there is no object
 detection: the YOLO models and their decoder went when it became clear nothing
-consumed them. Perception here is semantic segmentation, and what it needs to be
-right about — the class palette and the ground projection — is checked where it
-runs, not in a unit test over a tensor layout.
+consumed them. Perception here is the VLM and SAM 3.1; what they must get right
+— a table that parses, a risk image that composes, a projection onto the right
+ground — is covered by the ugv_semantics and ugv_terrain tests (12 + 15).
 
 ## Verified on hardware
 
-Not a plan — measured on the reference vehicle: Nucleo-G474RE (ST-LINK V3E),
+The CUAV V6X on the DGX's USB, 2026-11-26 (`fcu.sh --probe`):
+
+```
+autopilot  PX4 (GROUND_ROVER), mode LOITER, disarmed
+hb yes | imu 99.9 Hz | att 99.9 Hz | gps 5.0 Hz | rpy_enu -0.8 0.9 92.3 | acc_flu -0.18 -0.13 9.80 | 3D 16sat -6.9350276,107.6503744 ±5.0m
+```
+
+| | |
+|---|---|
+| IMU + attitude | **100 Hz** — the node's SET_MESSAGE_INTERVAL; PX4's USB default was 74 Hz |
+| GNSS | 5 Hz, 3D, 15–17 satellites, ±5.0 m from the receiver's own `h_acc` |
+| Frames | pitch +0.9° predicts acc_x −0.15 m/s², measured −0.15; roll −0.8° predicts acc_y −0.14, measured −0.13 |
+
+The previous low level, measured the same way: Nucleo-G474RE (ST-LINK V3E),
 Yahboom MRA02 on USART3, DFRobot GNSS-RTK rover on USART1.
 
 ```
@@ -399,7 +486,8 @@ The high-level stack, measured the same way — at PT Pindad, on the vehicle:
 |---|---|
 | MID-360 | 10 Hz, 20 064 points per scan; its own IMU at 200 Hz |
 | FAST-LIO2 | odometry at 10 Hz, map dense enough to drive off |
-| SegFormer-B0 | **6.5 ms** on CUDA via onnxruntime, 150 ADE20K classes |
+| Cosmos-Reason2-8B | **~4 s** per terrain table on the DGX, vLLM FP8 (9–14 s in BF16) |
+| SAM 3.1 | **2.4–3.3 Hz**: backbone ~175 ms + ~37 ms per label, at 640 px |
 | Cameras | 14.8 Hz each; two on one USB controller exceed its bandwidth |
 | EKF (GNSS+IMU) | fused position within 2 cm of the raw fix |
 | GNSS | −6.9350497, 107.6505123 · 1.23 m accuracy |
@@ -419,7 +507,23 @@ that is not a preference.
 
 ## Safety
 
-Three rules, in [`command.cpp`](ugv/src/low_level/projects/sensor_hub/src/command.cpp), each written because of a specific failure:
+On the current vehicle the operator's commands reach the tracks through
+[`ugv_gcs_bridge`](ugv/src/high_level/control/ugv_gcs_bridge/scripts/gcs_bridge_node.py),
+and it keeps the same three rules the STM32 firmware did:
+
+1. **No command, no motion.** 0.5 s without a GCS packet (or a fresh `/cmd_vel`)
+   and the Teensy is told gear N, throttle 0, fire off — at 20 Hz, so it hears it.
+   The V6X gets zeros. The turret holds where it is.
+2. **E-stop does not self-clear.** `/ugv/estop` true stops everything until an
+   explicit false.
+3. **A malformed command is not a command.** A packet that does not parse, or
+   has fewer than nine channels, is counted and ignored — it does not refresh
+   the timeout.
+
+The terrain map has its own: the camera's semantics can only **add** cost, so a
+VLM that calls a log "trail" cannot make the log drivable.
+
+The STM32 firmware's version, in [`command.cpp`](ugv/src/low_level/projects/sensor_hub/src/command.cpp), each written because of a specific failure:
 
 1. **No command, no motion.** Silence longer than 300 ms brakes to zero and
    latches `link-timeout`. A host that crashes, a USB cable that falls out and a
@@ -433,10 +537,15 @@ Three rules, in [`command.cpp`](ugv/src/low_level/projects/sensor_hub/src/comman
 
 ## Where to go next
 
+- [**docs/howto.md**](docs/howto.md) — **how to run it, task by task**: the
+  command, what you should see, and what to do when you don't
+- [**docs/semantic_navigation.md**](docs/semantic_navigation.md) — the DGX
+  stack: CUAV V6X, VLM + SAM 3.1, the semantic terrain map, and the GCS bridge
+  that replaced the Raspberry Pi
 - [**docs/images.md**](docs/images.md) — the three container bases, why the
   Jetson's is different, and what to do when the build stalls
-- [**docs/autonomy.md**](docs/autonomy.md) — the eight-node stack: FAST-LIO2,
-  robot_localization, STVL, SegFormer, Nav2 Smac + MPPI, and how to bring it up
+- [**docs/autonomy.md**](docs/autonomy.md) — the eight-stage stack: FAST-LIO2,
+  robot_localization, STVL, VLM + SAM 3.1, the terrain map, Nav2 Smac + MPPI
 - [**docs/maps.md**](docs/maps.md) — offline maps: downloading an area, the two
   layers, and why tile count quadruples with zoom
 - [**docs/microros.md**](docs/microros.md) — micro-ROS and ROS 2: the two links,
@@ -445,8 +554,8 @@ Three rules, in [`command.cpp`](ugv/src/low_level/projects/sensor_hub/src/comman
   computed from the sprocket and the gearbox, and how to calibrate it
 - [**docs/canbus.md**](docs/canbus.md) — which CAN transceiver to buy, why it must be
   isolated, and the 120 Ω trap
-- [**docs/running.md**](docs/running.md) — **how to actually run it**: the terminal
-  dashboard, each sensor on its own, rviz2, and which one to reach for when
+- [**docs/running.md**](docs/running.md) — running the previous (STM32) low
+  level: the micro-ROS agent, each sensor on its own, the dashboard
 - [**docs/algorithms.md**](docs/algorithms.md) — what to actually run on the Jetson, what to run on the
   Spark, and why they share one interface
 - [**docs/architecture.md**](docs/architecture.md) — the frames, the topics, and who owns the TF tree

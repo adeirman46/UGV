@@ -12,6 +12,12 @@ set -euo pipefail
 UGV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && cd .. && pwd)"
 UGV_PROJECT="${UGV_REPO}/ugv"
 
+# The calling script's own arguments, as it was started. `source` without
+# arguments hands the sourced file the caller's "$@", and every script sources
+# this first, before it parses (and shifts) them. source_ros and ensure_docker
+# use it to re-run the script, unchanged, in the container or under `sg docker`.
+UGV_SCRIPT_ARGV=("$@")
+
 # ── The ROS 2 domain, the RMW, and where DDS looks ───────────────────────────
 # These three are one decision, and all three are forced by the board.
 #
@@ -203,6 +209,12 @@ ugv_gl_offload() {
 }
 
 source_ros() {
+  # No ROS on this host: run the whole script in the container instead, with
+  # the arguments it was started with. First, before any hint below, which
+  # the relayed copy prints anyway. Does not return when that works.
+  if ! in_container && [ ! -f "/opt/ros/${ROS_DISTRO:-humble}/setup.bash" ]; then
+    relay_to_container "${UGV_SCRIPT_ARGV[@]}" || true
+  fi
   ugv_dds_profile
   ugv_multicast_hint
 
@@ -236,8 +248,8 @@ source_ros() {
     local self rel
     self="$(cd "$(dirname "${BASH_SOURCE[1]:-$0}")" && pwd)/$(basename "${BASH_SOURCE[1]:-$0}")"
     rel="${self#"${UGV_REPO}"/scripts/}"
-    die "no ROS 2 here (${ros_setup} does not exist). Run it in the container:
-       ${UGV_REPO}/scripts/ugv.sh ${rel}"
+    die "no ROS 2 here (${ros_setup} does not exist), and the container could not be started.
+       Build it once: ${UGV_REPO}/scripts/ugv.sh image"
   fi
 
   # `set -u` off across the sourcing: ROS's setup.bash reads
@@ -320,6 +332,43 @@ source_ros() {
   ugv_daemon_guard
 }
 
+# ── Docker, in a terminal opened before you joined the docker group ─────────
+#
+#   ensure_docker             before a script's first docker call (re-runs it
+#                             with UGV_SCRIPT_ARGV, the arguments it started with)
+#   ensure_docker a b c       ... or with these arguments instead
+#
+# `usermod -aG docker` reaches only sessions started AFTER it. A terminal that
+# was already open, and every script run from it, still cannot reach the docker
+# socket until you log out and back in. Without this, the relay below failed
+# quietly and the script ran on the host's python, with no numpy, no torch and
+# no ROS ("ModuleNotFoundError: No module named 'numpy'").
+#
+# So when the daemon refuses us and the group database says we ARE in docker,
+# the calling script runs again under `sg docker`: the same script, the same
+# arguments, with the group. No password for a member. Returns 0 when docker
+# answers, 1 when it cannot be made to (not installed, not a member).
+ensure_docker() {
+  [ $# -gt 0 ] || set -- "${UGV_SCRIPT_ARGV[@]}"
+  in_container && return 0
+  command -v docker >/dev/null 2>&1 || return 1
+  docker version >/dev/null 2>&1 && return 0
+  local me; me="$(id -un)"
+  if [ "${UGV_SG_DOCKER:-0}" != "1" ] && command -v sg >/dev/null 2>&1 \
+     && id -nG "${me}" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+    step "this terminal predates your docker group — re-running with it (log out and in once to stop this)"
+    export UGV_SG_DOCKER=1
+    local top="${BASH_SOURCE[${#BASH_SOURCE[@]}-1]}"
+    exec sg docker -c "$(printf '%q ' "$(realpath "${top}")" "$@")"
+  fi
+  if ! id -nG "${me}" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+    warn "docker refuses you: sudo usermod -aG docker ${me}, then log out and back in"
+  else
+    warn "docker is not answering: is the daemon running? (systemctl status docker)"
+  fi
+  return 1
+}
+
 # ── Run this script in the container instead ─────────────────────────────────
 #
 #   relay_to_container "$@"
@@ -337,13 +386,32 @@ relay_to_container() {
   in_container && return 0
 
   command -v docker >/dev/null 2>&1 || return 1
-  docker image inspect "ugv:${UGV_SERVICE:-dev}" >/dev/null 2>&1 || return 1
+  ensure_docker "$@" || return 1
+  # The image for THIS machine, detected the way ugv.sh detects it. Defaulting
+  # to ugv:dev meant that on the DGX, which has only ugv:dgx, every relay
+  # quietly failed and the script ran on the host instead — where there is no
+  # ROS and no numpy, so it died on its first import.
+  if [ -z "${UGV_SERVICE:-}" ]; then
+    # shellcheck source=platform.sh
+    source "${UGV_REPO}/scripts/lib/platform.sh" >/dev/null 2>&1 || true
+    UGV_SERVICE="${UGV_PLATFORM:-dev}"
+  fi
+  docker image inspect "ugv:${UGV_SERVICE}" >/dev/null 2>&1 || return 1
 
-  local self rel
-  self="$(cd "$(dirname "${BASH_SOURCE[1]:-$0}")" && pwd)/$(basename "${BASH_SOURCE[1]:-$0}")"
+  # The script that was RUN: the bottom of the call stack. Not BASH_SOURCE[1],
+  # the immediate caller, which is common.sh itself when source_ros relays.
+  local self rel top="${BASH_SOURCE[${#BASH_SOURCE[@]}-1]}"
+  self="$(cd "$(dirname "${top}")" && pwd)/$(basename "${top}")"
   rel="${self#"${UGV_REPO}"/scripts/}"
 
   step "this needs ROS 2 — running it in the container"
+  # A window opened in the container (rviz, the SAM live view, a dashboard) is
+  # drawn by the X server out here, which refuses clients it does not know.
+  # Allow processes running as YOU (the container user has your uid), not every
+  # local user and not every container.
+  if [ -n "${DISPLAY:-}" ] && command -v xhost >/dev/null 2>&1; then
+    xhost "+SI:localuser:$(id -un)" >/dev/null 2>&1 || true
+  fi
 
   # ── Ctrl-C has to reach the hardware, and on its own it does not ───────────
   #
@@ -852,11 +920,63 @@ find_mcu() {
   # number the kernel gave it. The ttyACM fallbacks are for a machine where
   # scripts/setup/machine/udev.sh has not been run; they are a convenience, not the
   # answer, because ttyACM0 is whichever USB serial device enumerated first.
-  for d in "${UGV_DEVICE:-}" /dev/ugv_mcu /dev/ttyACM0 /dev/ttyACM1 \
-           /dev/ttyACM2 /dev/ttyACM3; do
+  for d in "${UGV_DEVICE:-}" /dev/ugv_mcu; do
+    [ -n "${d}" ] && [ -e "${d}" ] && { echo "${d}"; return 0; }
+  done
+  # The ttyACM fallbacks accept an ST-LINK ONLY (USB vendor 0483). The CUAV V6X
+  # is a ttyACM too, and this used to return it: tablet_teleop.sh then started
+  # the micro-ROS agent on the flight controller's port, and ensure_agent tried
+  # to flash STM32 firmware at it.
+  for d in /dev/ttyACM0 /dev/ttyACM1 /dev/ttyACM2 /dev/ttyACM3; do
+    [ -e "${d}" ] || continue
+    [ "$(cat "/sys/class/tty/${d##*/}/device/../idVendor" 2>/dev/null)" = "0483" ] \
+      && { echo "${d}"; return 0; }
+  done
+  return 1
+}
+
+# ── The flight controller ────────────────────────────────────────────────────
+# The CUAV V6X (or any PX4/ArduPilot board), by its by-id name — stable across
+# reboots and other USB serial devices, unlike /dev/ttyACM0.
+find_fcu() {
+  local d
+  for d in "${UGV_FCU_DEVICE:-}" /dev/serial/by-id/*PX4* /dev/serial/by-id/*ArduPilot* \
+           /dev/serial/by-id/*CUAV* /dev/serial/by-id/*Pixhawk*; do
     [ -n "${d}" ] && [ -e "${d}" ] && { echo "${d}"; return 0; }
   done
   return 1
+}
+
+# IMU and GNSS on the graph, from the V6X: starts ugv_fcu in the background
+# unless /ugv/imu/data already has a publisher. Sets UGV_FCU_PID to what it
+# started (empty if it started nothing) so the caller can stop it on exit.
+# Needs source_ros first. Returns 1 when there is no flight controller.
+ensure_fcu() {
+  UGV_FCU_PID=""
+  if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
+    ok "IMU already on the graph"
+    return 0
+  fi
+  local dev
+  dev="$(find_fcu)" || { warn "no flight controller on USB (lsusb | grep -i px4)"; return 1; }
+  ros2 pkg prefix ugv_fcu >/dev/null 2>&1 \
+    || { warn "ugv_fcu is not built: ./scripts/ugv.sh build ugv_fcu"; return 1; }
+  if pgrep -x QGroundControl >/dev/null 2>&1; then
+    warn "QGroundControl holds the V6X's port — close it; it reconnects via UDP 14550"
+  fi
+  step "starting ugv_fcu on ${dev}"
+  ros2 launch ugv_fcu fcu.launch.py url:="${dev}" >/dev/null 2>&1 &
+  UGV_FCU_PID=$!
+  local _
+  for _ in $(seq 1 15); do
+    if out_matches 'Publisher count: [1-9]' timeout 2 ros2 topic info /ugv/imu/data; then
+      ok "V6X: /ugv/imu/data, /ugv/gnss/fix"
+      return 0
+    fi
+    sleep 1
+  done
+  warn "ugv_fcu started but nothing publishes /ugv/imu/data yet"
+  return 0
 }
 
 # ── A camera, by position or by number ───────────────────────────────────────
@@ -880,6 +1000,44 @@ find_camera() {
     esac
   done
   return 1
+}
+
+# ── The same camera, by a name that survives a replug ────────────────────────
+#   camera_device         -> the first capture node, as /dev/v4l/by-id/... if it has one
+#   camera_device 2       -> /dev/video2 (a number), as its by-id name
+#   camera_device /dev/x  -> /dev/x, checked
+#
+# A UVC camera that drops off USB (a marginal cable, a reset) comes back as
+# ANOTHER /dev/videoN. Its /dev/v4l/by-id link follows it, so a program that
+# opened the camera by that name can reopen it on its own. Run on the host or
+# in the container: both see udev's database (/run/udev is mounted).
+camera_device() {
+  local want="${1:-}" cam link
+  case "${want}" in
+    "")  cam="$(find_camera)" || return 1 ;;
+    /*)  cam="${want}" ;;
+    *[!0-9]*) cam="$(find_camera "${want}")" || return 1 ;;
+    *)   cam="/dev/video${want}" ;;
+  esac
+  [ -e "${cam}" ] || return 1
+  case "${cam}" in /dev/v4l/*) echo "${cam}"; return 0 ;; esac
+  for link in /dev/v4l/by-id/*; do
+    [ -e "${link}" ] && [ "$(readlink -f "${link}")" = "$(readlink -f "${cam}")" ] \
+      && { echo "${link}"; return 0; }
+  done
+  echo "${cam}"
+}
+
+# /dev/v4l/by-id/usb-Arducam_Arducam_B0627__USB3_3.2MP_-video-index0
+#   -> "Arducam Arducam B0627 USB3 3.2MP (video0)". For headings, not for opening.
+camera_label() {
+  local dev="${1}" name
+  case "${dev}" in
+    /dev/v4l/by-id/*)
+      name="${dev##*/}"; name="${name#usb-}"; name="${name%-video-index*}"
+      echo "$(echo "${name//_/ }" | tr -s ' ' | sed 's/ *$//') ($(basename "$(readlink -f "${dev}")"))" ;;
+    *) echo "${dev##*/}" ;;
+  esac
 }
 
 # ── What is on the board right now? ──────────────────────────────────────────

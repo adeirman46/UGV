@@ -1,0 +1,28 @@
+gcs_bridge_node:
+  ros__parameters:
+    # The Android GCS sends "V|ch1,...,ch12" here — the port listener.py used.
+    listen_host: 0.0.0.0
+    listen_port: 4210
+
+    # The Teensy 4.1, static IP, as in listener.py.
+    teensy_host: 192.168.8.177
+    teensy_port: 8888
+
+    # Sent at this rate whatever the GCS does, so the Teensy always hears the
+    # current truth — including "stop" when the GCS has gone quiet.
+    send_rate_hz: 20.0
+    # GCS silent this long -> gear N, throttle 0, fire off. The Pi had no such
+    # limit: it repeated the last throttle to the V6X forever.
+    gcs_timeout_s: 0.5
+
+    # Autonomy / the tablet console. OFF until the two scales below are MEASURED
+    # on the vehicle: drive at throttle 50 on flat ground, time 10 m, double it.
+    accept_cmd_vel: false
+    cmd_vel_timeout_s: 0.5
+    full_speed_m_s: 0.0           # speed at throttle 100
+    full_yaw_rate_rad_s: 0.0      # pivot rate at steering 100
+    pivot_below_m_s: 0.05         # slower than this with a turn rate = pivot (P)
+    steering_right_positive: true # ch1 > 1500 turns right on the GCS
+
+    manual_control_topic: /ugv/fcu/manual_control
+    log_channels: false           # print every packet, as listener.py did

@@ -50,6 +50,7 @@ done
 in_container && die "run this on the host — it manages a container"
 
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
+ensure_docker || die "cannot use docker from this terminal (see above)"
 cd "${UGV_REPO}/docker"
 
 heading "Starlink + Tailscale"

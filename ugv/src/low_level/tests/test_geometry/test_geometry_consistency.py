@@ -10,10 +10,11 @@ copies drifting apart.
 
 EVERY CHECK HERE EXISTS BECAUSE THE VALUE WAS ACTUALLY WRONG AT SOME POINT:
 
-  * the camera height was 0.699 m in the segmentation config and 0.949 m in the
-    URDF, after the placeholder dimensions were replaced with measured ones.
-    Nothing noticed. Every visual obstacle would have landed 25 cm nearer than
-    it was.
+  * the camera height was 0.699 m in the old segmentation config and 0.949 m
+    in the URDF, after the placeholder dimensions were replaced with measured
+    ones. Nothing noticed. Every visual obstacle would have landed 25 cm nearer
+    than it was. (The camera's pose now comes from TF — the URDF itself — so
+    there is no copy left to check. The terrain map's base height is one.)
 
   * the track gauge was 0.600 m in the odometry module and 1.333 m in reality.
     Yaw rate is (v_R - v_L) / gauge, so the vehicle would have believed it was
@@ -35,7 +36,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[4]
 URDF = ROOT / "src/high_level/description/ugv_description/urdf/ugv.urdf.xacro"
 NAV2 = ROOT / "src/high_level/navigation/ugv_navigation/config/nav2.yaml"
-SEG = ROOT / "src/high_level/perception/ugv_segmentation/config/segmentation.yaml"
+TERRAIN = ROOT / "src/high_level/mapping/ugv_terrain/config/terrain.yaml"
 CAN = ROOT / "src/high_level/control/ugv_can_driver/config/can.yaml"
 ODOM = ROOT / "src/low_level/modules/ugv_track_odometry/include/ugv_track_odometry/track_odometry.hpp"
 
@@ -76,7 +77,7 @@ def urdf_joint_z(text, child):
 def main():
     urdf = URDF.read_text()
     nav2 = yaml.safe_load(NAV2.read_text())
-    seg = yaml.safe_load(SEG.read_text())
+    terrain = yaml.safe_load(TERRAIN.read_text())
     can = yaml.safe_load(CAN.read_text())
     odom = ODOM.read_text()
 
@@ -89,20 +90,12 @@ def main():
     print(f"\n  URDF: hull {hull_l} x {hull_w} m, gauge {gauge} m, "
           f"base_link {base_z:.3f} m up\n")
 
-    # ── The camera, which the ground projection uses directly ───────────────
-    cam_z = urdf_joint_z(urdf, "front_camera_optical_frame")
-    gp = seg["ground_projection_node"]["ros__parameters"]
-    check("camera height above ground", base_z + cam_z, gp["camera_height_m"],
-          0.005, "the projection puts obstacles at the wrong distance")
-
-    m = re.search(
-        r'child link="front_camera_optical_frame"/>\s*(?:<!--.*?-->\s*)*'
-        r'<origin[^>]*rpy="0 ([\d.]+) 0"', urdf, re.S)
-    if m is None:
-        raise SystemExit("  URDF: front_camera_optical_frame has no rpy=\"0 <pitch> 0\"")
-    check("camera pitch, degrees", float(m.group(1)) * 57.29578,
-          abs(gp["camera_pitch_deg"]), 0.3,
-          "the projection puts obstacles at the wrong distance")
+    # ── base_link's height, which the terrain map uses directly ─────────────
+    # The elevation map measures heights from the ground under the vehicle;
+    # wrong here, every step and slope is judged from the wrong datum.
+    tp = next(iter(terrain.values()))["ros__parameters"]
+    check("base_link height, terrain map", base_z, tp["base_height_m"], 0.002,
+          "the terrain map judges steps and slopes from the wrong ground")
 
     # ── The gauge, which sets yaw rate ──────────────────────────────────────
     check("track gauge, CAN driver", gauge,

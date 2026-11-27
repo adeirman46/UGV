@@ -1,26 +1,32 @@
 #!/usr/bin/env bash
-# Teleoperation from a phone or tablet: the cameras, the segmentation, the
+# Teleoperation from a phone or tablet: the cameras, SAM 3.1's terrain risk, the
 # bridge and the console, from ONE command.
 #
 #   ./scripts/run/operate/tablet_teleop.sh                   every camera found
 #   ./scripts/run/operate/tablet_teleop.sh --devices 3       just one
 #   ./scripts/run/operate/tablet_teleop.sh --no-camera       vision already running
-#   ./scripts/run/operate/tablet_teleop.sh --no-board        no Nucleo attached
+#   ./scripts/run/operate/tablet_teleop.sh --no-semantics    raw video only, no SAM 3.1
+#   ./scripts/run/operate/tablet_teleop.sh --no-board        no V6X / Nucleo attached
+#
+# IMU and GNSS (the map) come from the CUAV V6X on the current vehicle, or the
+# old STM32 Nucleo if that is what is plugged in. The JOYSTICK drives the Teensy
+# only through ugv_gcs_bridge with accept_cmd_vel: true and its two speed scales
+# measured — see docs/howto.md. Until then the console shows, it does not drive.
 #   ./scripts/run/operate/tablet_teleop.sh --port 8081
 #
-# It starts camera_segmentation.sh itself. Nothing else has to be running first,
-# and there is no second terminal — one Ctrl-C stops the cameras, the model, the
-# bridge and the page together.
+# It starts camera.sh and the semantic nodes itself. Nothing else has to be
+# running first, and there is no second terminal — one Ctrl-C stops the
+# cameras, SAM 3.1, the bridge and the page together.
 #
 # ── What the operator picks on the device ───────────────────────────────────
 #
 #   raw     /ugv/cam/index_<n>/image_raw/compressed   per camera
-#   seg     /ugv/segmentation/overlay/compressed      150 ADE20K classes
-#   drive   /ugv/segmentation/drivable/compressed     green go, red stop
+#   risk    /ugv/semantics/overlay/compressed         the VLM's terrain labels, segmented by
+#                                                     SAM 3.1, green -> red by risk
 #
-# Six combinations, one live at a time. seg and drive come from a single engine,
-# so choosing a camera under either REPOINTS it rather than starting a second —
-# the console does that by setting input_topic on segmentation_node.
+# risk is the FIRST camera (--camera), the one the semantic nodes read. Its
+# labels come from the VLM when its server is up (./scripts/run/module/vlm.sh),
+# and from the fixed list in semantics.yaml until then.
 #
 # Starts two things: rosbridge on 9090, which is the actual link to the vehicle,
 # and a static file server for the app itself. Open the printed URL in the
@@ -50,15 +56,16 @@ mesh_ip() {
   ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1
 }
 
-DEVICES=""; PORT=8080; CAMERA=""; START_CAM=1; START_BOARD=1
+DEVICES=""; PORT=8080; CAMERA=""; START_CAM=1; START_BOARD=1; SEMANTICS=1
 while [ $# -gt 0 ]; do
   case "${1}" in
     --devices)   DEVICES="${2:?--devices needs a list, e.g. 0,2}"; shift ;;
     --camera)    CAMERA="${2:?--camera needs an index}"; shift ;;
     --no-camera) START_CAM=0 ;;
     --no-board)  START_BOARD=0 ;;
+    --no-semantics) SEMANTICS=0 ;;
     --port)      PORT="${2:?--port needs a number}"; shift ;;
-    -h|--help)   sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help)   sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *) die "unknown option: ${1}" ;;
   esac
   shift
@@ -73,7 +80,7 @@ done
 # it will be something else, because /dev/videoN is assigned in the order the
 # kernel enumerated, which is not a property of the vehicle.
 #
-# camera_segmentation.sh already does exactly this. The list is worked out here
+# camera.sh already does exactly this. The list is worked out here
 # too rather than left to it because the console needs to know WHICH camera to
 # open first, and "the first one that can capture" is only knowable by asking.
 if [ -z "${DEVICES}" ]; then
@@ -104,7 +111,7 @@ fi
 # on a desk; the thing that happens every time, in a field, happens by itself.
 # Merging them would put a login URL in front of an operator who is trying to
 # start a vehicle.
-if ! in_container && command -v docker >/dev/null 2>&1; then
+if ! in_container && command -v docker >/dev/null 2>&1 && ensure_docker; then
   if ! ip -4 -o addr show tailscale0 >/dev/null 2>&1; then
     if [ "$(docker inspect -f '{{.State.Running}}' ugv-tailscale 2>/dev/null)" != "true" ]; then
       step "bringing the mesh up"
@@ -180,11 +187,15 @@ trap cleanup INT TERM EXIT
 # publishes from the moment the board boots, while GNSS needs a sky view and a
 # fix, so a missing GPS must not be reported as a missing board.
 #
-# Not fatal without a board. Video and segmentation are worth having on their
+# Not fatal without a board. Video and the risk view are worth having on their
 # own, and a vehicle on the bench with no MCU is a normal thing to look at.
 if [ "${START_BOARD}" = "1" ]; then
   if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
     ok "the board is already on the graph"
+  elif find_fcu >/dev/null 2>&1; then
+    FCU_BOARD=1
+    ensure_fcu || true
+    [ -n "${UGV_FCU_PID}" ] && PIDS+=("${UGV_FCU_PID}")
   elif MCU="$(find_mcu 2>/dev/null)" && [ -n "${MCU}" ]; then
     step "starting the micro-ROS agent on ${MCU}"
     HOST=1 "${UGV_REPO}/scripts/run/module/uros.sh" "${MCU}" >/dev/null 2>&1 &
@@ -200,7 +211,12 @@ if [ "${START_BOARD}" = "1" ]; then
   fi
 
   if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
-    ok "board: telemetry in, /cmd_vel out"
+    if [ "${FCU_BOARD:-0}" = "1" ]; then
+      ok "V6X: telemetry in"
+      step "the joystick drives only via ugv_gcs_bridge with accept_cmd_vel (docs/howto.md)"
+    else
+      ok "board: telemetry in, /cmd_vel out"
+    fi
     # Said separately from the board, because they fail separately. A board on
     # the graph with no GNSS fix is a working vehicle under a roof.
     if out_matches 'Publisher count: [1-9]' timeout 4 ros2 topic info /ugv/gnss/fix; then
@@ -214,30 +230,28 @@ if [ "${START_BOARD}" = "1" ]; then
     step "is it flashed?  ./scripts/ugv.sh flash sensor_hub"
     step "watch the link:  ./scripts/run/module/uros.sh --verbose"
   else
-    warn "no board on USB — no position on the map, and the joystick will not drive"
-    step "plug the Nucleo in, then restart this. Or --no-board to say you meant it."
+    warn "no V6X (or STM32) on USB — no position on the map"
+    step "plug the V6X in, then restart this. Or --no-board to say you meant it."
   fi
 fi
 
-# ── The cameras and the model ───────────────────────────────────────────────
+# ── The cameras and SAM 3.1 ─────────────────────────────────────────────────
 #
-# camera_segmentation.sh re-invoked rather than reimplemented. HOST=1 stops it
-# relaying into a container of its own — it is already in one — and everything
-# it knows about releasing devices, choosing a backend and pointing the engine
-# stays in the one place that owns it.
+# camera.sh re-invoked rather than reimplemented. --host stops it relaying into
+# a container of its own — it is already in one — and everything it knows about
+# finding and releasing devices stays in the one place that owns it.
 TOPIC="/ugv/cam/index_${CAMERA}/image_raw/compressed"
 if [ "${START_CAM}" = "1" ]; then
   if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info "${TOPIC}"; then
     ok "cameras already running — leaving them alone"
   else
-    step "starting cameras ${DEVICES} and the segmentation engine"
-    HOST=1 "${UGV_REPO}/scripts/run/module/camera_segmentation.sh" \
-      --devices "${DEVICES}" --no-gui &
+    step "starting cameras ${DEVICES}"
+    "${UGV_REPO}/scripts/run/module/camera.sh" --host --devices "${DEVICES}" --no-gui &
     PIDS+=("$!")
 
     # Wait for a frame rather than a fixed sleep. The first one costs a camera
-    # open and a model load, and how long that takes is a property of the
-    # machine — a guess is either too short on the Jetson or wasted here.
+    # open, and how long that takes is a property of the machine — a guess is
+    # either too short on the Jetson or wasted here.
     for _ in $(seq 1 40); do
       out_matches 'Publisher count: [1-9]' timeout 2 ros2 topic info "${TOPIC}" && break
       sleep 1
@@ -249,7 +263,22 @@ if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info "${TOPIC}"; th
   ok "video: ${TOPIC}"
 else
   warn "no video on ${TOPIC} — is camera ${CAMERA} plugged in?"
-  step "which ones can capture:  ./scripts/run/module/camera_segmentation.sh --list"
+  step "which ones can capture:  ./scripts/run/module/camera.sh --list"
+fi
+
+# The risk view: the VLM + SAM 3.1 nodes on the chosen camera. Skipped if they
+# already run (semantic_terrain.sh), so the vehicle never has two SAMs on one GPU.
+if [ "${SEMANTICS}" = "1" ]; then
+  if out_matches 'risk_segmentation_node' timeout 5 ros2 node list; then
+    ok "SAM 3.1 already running — the risk view is its overlay"
+  elif ros2 pkg prefix ugv_semantics >/dev/null 2>&1; then
+    step "SAM 3.1 on camera ${CAMERA} (ready in ~15 s; the VLM's labels if its server is up)"
+    HF_HUB_OFFLINE=1 ros2 launch ugv_semantics semantics.launch.py \
+      image_topic:="/ugv/cam/index_${CAMERA}/image_raw/compressed" >/dev/null 2>&1 &
+    PIDS+=("$!")
+  else
+    warn "ugv_semantics is not built — no risk view (./scripts/ugv.sh build)"
+  fi
 fi
 
 # ── The bridge and the page ─────────────────────────────────────────────────

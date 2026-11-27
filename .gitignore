@@ -53,9 +53,10 @@ venv/
 # TensorRT engines stay out, and NOT because of size. An engine is compiled
 # against one GPU architecture and one TensorRT version, so the file built on
 # this laptop will refuse to load on the Jetson. Committing one hands the next
-# machine a plan that cannot work, which is worse than handing it nothing —
-# fetch_models.sh rebuilds it in place.
+# machine a plan that cannot work, which is worse than handing it nothing: an
+# engine is built on the machine that runs it.
 ugv/models/*.engine
+*.engine
 
 # The CAD source is committed too, in cad/. 68 MB, under GitHub's 100 MB hard
 # limit, and it is the only record of where the sensors physically sit — the

@@ -15,9 +15,12 @@
   <exec_depend>ugv_lidar</exec_depend>
   <exec_depend>ugv_camera</exec_depend>
   <exec_depend>ugv_localization</exec_depend>
-  <exec_depend>ugv_segmentation</exec_depend>
   <exec_depend>ugv_navigation</exec_depend>
   <exec_depend>ugv_can_driver</exec_depend>
+  <exec_depend>ugv_fcu</exec_depend>
+  <exec_depend>ugv_semantics</exec_depend>
+  <exec_depend>ugv_terrain</exec_depend>
+  <exec_depend>ugv_gcs_bridge</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>
 

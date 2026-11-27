@@ -78,10 +78,16 @@ ros2 pkg prefix robot_localization >/dev/null 2>&1 || die \
 ros2 pkg prefix ugv_localization >/dev/null 2>&1 \
   || die "ugv_localization is not built. Run: ./scripts/ugv.sh build"
 
-DEVICE="$(find_mcu)" || die "no board found. Plugged in?  lsusb | grep -i st-link"
-
-heading "GNSS + IMU on ${DEVICE}"
-ensure_agent "${DEVICE}" || die "could not get the board onto the ROS 2 graph"
+# IMU + GNSS: the CUAV V6X (ugv_fcu) on the current vehicle; the STM32 board,
+# through its micro-ROS agent, if that is what is plugged in. Same topics either way.
+UGV_FCU_PID=""
+if DEVICE="$(find_mcu)"; then
+  heading "GNSS + IMU on ${DEVICE} (STM32)"
+  ensure_agent "${DEVICE}" || die "could not get the board onto the ROS 2 graph"
+else
+  heading "GNSS + IMU from the CUAV V6X"
+  ensure_fcu || die "no IMU/GNSS source: no V6X on USB (and no STM32 either)"
+fi
 
 step "fusing /ugv/gnss/fix and /ugv/imu/data"
 step "out: /odometry/filtered  ·  /gps/filtered  ·  odom -> base_link"
@@ -90,7 +96,7 @@ ros2 launch ugv_localization ekf_gps_imu.launch.py &
 EKF_PID=$!
 # ugv_release LAST: a later trap replaces an earlier one rather than adding to
 # it, so this one has to carry it.
-trap 'kill ${EKF_PID} 2>/dev/null || true; ugv_release' EXIT INT TERM
+trap 'kill ${EKF_PID} ${UGV_FCU_PID} 2>/dev/null || true; ugv_release' EXIT INT TERM
 
 if [ "${GUI}" = "0" ]; then
   wait "${EKF_PID}"

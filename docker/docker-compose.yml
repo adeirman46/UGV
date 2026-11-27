@@ -60,6 +60,10 @@ x-common-env: &common-env
   DISPLAY: "${DISPLAY:-:0}"
   QT_X11_NO_MITSHM: "1"
 
+  # Hugging Face: SAM 3.1 and the VLM. The cache is the host's (see the
+  # volume below) and so is the token `hf auth login` wrote into it.
+  HF_HOME: /home/ugv/.cache/huggingface
+
 x-common-volumes: &common-volumes
   # The repository, live. Edit on the host with your own editor; build and run
   # inside. Nothing is copied into the image, so there is no rebuild between
@@ -76,6 +80,14 @@ x-common-volumes: &common-volumes
   - ugv-log:/workspace/ugv/log
   - ugv-ccache:/home/ugv/.ccache
   - ugv-pio:/opt/platformio
+
+  # Model weights, on the HOST. SAM 3.1 and the VLM are ~20 GB together; inside
+  # an image or a volume they are re-downloaded whenever either is rebuilt, and
+  # on the vehicle's 4G link (~0.5 MB/s, measured) that is most of a day. The
+  # `vlm` service mounts the same directory, so a model fetched once serves both.
+  # scripts/lib/common.sh creates it first — a bind mount of a missing path is
+  # created by the daemon, as root, and the next `hf download` cannot write.
+  - ${UGV_HF_CACHE:-${HOME}/.cache/huggingface}:/home/ugv/.cache/huggingface
 
   # X11.
   - /tmp/.X11-unix:/tmp/.X11-unix:rw
@@ -181,7 +193,7 @@ services:
       # found no NVIDIA GL, fell back to Mesa's software rasteriser, and did its
       # rendering on the CPU. Measured with voxel.sh running: rviz2 at 238% CPU,
       # swrast in its memory map, the heaviest process on the machine — more
-      # than FAST-LIO2, the cameras and SegFormer. `graphics` is the capability
+      # than FAST-LIO2, the cameras and the segmentation model. `graphics` is the capability
       # that puts libGLX_nvidia in the container; `all` also covers `display`.
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: all
@@ -232,14 +244,15 @@ services:
       dockerfile: Dockerfile.dgx
       args:
         ROS_DISTRO: jazzy
-        # GB10 is Blackwell (sm_12x) and REQUIRES CUDA 13. A CUDA 12 image builds
-        # cleanly and fails at the first kernel launch.
-        CUDA_TAG: "${CUDA_TAG:-13.0.1-devel-ubuntu24.04}"
+        # NVIDIA's vLLM image: CUDA 13, torch for Blackwell arm64, TensorRT.
+        # MUST be the same tag as the `vlm` service below, or the 11.6 GB of
+        # shared layers download twice. See the header of Dockerfile.dgx.
+        BASE_IMAGE: "${UGV_NGC_IMAGE:-nvcr.io/nvidia/vllm:26.11-py3}"
         PROFILE: full
-        WITH_TENSORRT: "1"
-        WITH_TORCH: "1"
-        TORCH_VARIANT: cu130
-        WITH_MICROROS: "1"
+        # The STM32 is retired (Teensy + CUAV V6X now, and the DGX replaces the
+        # Raspberry Pi): no micro-ROS agent, no PlatformIO.
+        WITH_MICROROS: "0"
+        WITH_PLATFORMIO: "0"
         WITH_LIVOX: "1"
     image: ugv:dgx
     container_name: ugv-dgx
@@ -255,6 +268,69 @@ services:
               count: all
               capabilities: [gpu]
     restart: unless-stopped
+
+  # ── 3b. The VLM server: vLLM, OpenAI-compatible, on the DGX ────────────────
+  #
+  #   ./scripts/run/module/vlm.sh             starts this, waits, and tests it
+  #   UGV_VLM_MODEL=nvidia/Cosmos-Reason2-2B ./scripts/run/module/vlm.sh
+  #
+  # The STOCK NGC image — the same tag ugv:dgx is built FROM, so it costs no
+  # download of its own. Not ugv:dgx itself: that image pins numpy < 2 for ROS,
+  # and vLLM keeps the numpy it was built and tested with.
+  #
+  # OFFLINE (HF_HUB_OFFLINE=1). A server that reaches for huggingface.co at
+  # startup hangs in a field with no signal; weights are fetched beforehand by
+  # scripts/setup/assets/fetch_semantic_models.sh, and this only reads them.
+  #
+  # Only on 127.0.0.1: the VLM is for the vehicle's own nodes. Nothing on the
+  # mesh needs to — or should be able to — send it prompts.
+  vlm:
+    image: "${UGV_NGC_IMAGE:-nvcr.io/nvidia/vllm:26.11-py3}"
+    container_name: ugv-vlm
+    init: true
+    network_mode: host
+    ipc: host
+    volumes:
+      - ${UGV_HF_CACHE:-${HOME}/.cache/huggingface}:/hf:ro
+      # torch.compile and CUDA-graph caches: a cold start compiles for minutes,
+      # a warm one reuses this.
+      - ugv-vllm-cache:/root/.cache/vllm
+    environment:
+      HF_HOME: /hf
+      HF_HUB_OFFLINE: "1"
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command:
+      - vllm
+      - serve
+      - "${UGV_VLM_MODEL:-nvidia/Cosmos-Reason2-8B}"
+      # One stable name, whatever model is behind it, so the client config does
+      # not change when the model does.
+      - --served-model-name=ugv-vlm
+      - --host=127.0.0.1
+      - "--port=${UGV_VLM_PORT:-8000}"
+      # One image in, a short JSON table out. 8k is ample, and KV-cache memory
+      # scales with it.
+      - --max-model-len=8192
+      - --max-num-seqs=4
+      - '--limit-mm-per-prompt={"image": 1, "video": 0}'
+      # A FRACTION of the 128 GB unified memory, which the CPU, SAM 3.1 and the
+      # terrain map share. 0.30 = ~36 GB: the weights (16.5 GB in BF16, about
+      # half in FP8) + KV cache.
+      - "--gpu-memory-utilization=${UGV_VLM_GPU_MEM:-0.30}"
+      # FP8 weights, as the plan has it. Decoding is bound by memory bandwidth
+      # (273 GB/s on the Spark), so half the bytes per token is close to half
+      # the time per answer — and less of the bandwidth SAM 3.1 shares.
+      # UGV_VLM_QUANT= (empty) serves the checkpoint's own BF16.
+      - "--quantization=${UGV_VLM_QUANT-fp8_per_tensor}"
+    restart: "no"
 
   # ── 4. The mesh: tailscaled ────────────────────────────────────────────────
   #
@@ -383,6 +459,7 @@ services:
     working_dir: /workspace/ugv
 
 volumes:
+  ugv-vllm-cache:
   ugv-build:
   ugv-install:
   ugv-log:

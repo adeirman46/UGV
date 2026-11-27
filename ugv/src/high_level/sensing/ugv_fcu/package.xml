@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_fcu</name>
+  <version>0.1.0</version>
+  <description>
+    The CUAV V6X flight controller (PX4 or ArduPilot) over MAVLink: its IMU and
+    GNSS as sensor_msgs/Imu and NavSatFix on the topics the STM32 sensor hub
+    used to publish, link health on /diagnostics, and a two-way relay so
+    QGroundControl keeps working while this node owns the USB port.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <!-- pymavlink comes from pip (docker/deps/install_semantics.sh): the apt
+       python3-pymavlink lags several releases and has no MAVLink 2 extensions
+       for GPS_RAW_INT accuracy. -->
+
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

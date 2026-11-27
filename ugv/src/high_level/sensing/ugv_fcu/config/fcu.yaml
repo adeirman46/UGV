@@ -1,0 +1,43 @@
+fcu_node:
+  ros__parameters:
+    # Where the V6X is. On USB it enumerates as "PX4 FMU v6X" — the by-id path
+    # survives a reboot and a second USB serial device; /dev/ttyACM0 does not.
+    #   /dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00   USB, direct
+    #   udpin:0.0.0.0:14540                                    through mavlink-router / MAVProxy
+    url: /dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00
+    baud: 921600                  # ignored on USB; matters on a TELEM UART
+
+    # QGroundControl auto-connects to UDP 14550. This node owns the serial port,
+    # so it passes the traffic on — both ways — and QGC works as it did on the
+    # cable. Empty string turns the relay off.
+    gcs_url: udpout:127.0.0.1:14550
+
+    # Who we are on the MAVLink network: the vehicle's system id, component
+    # MAV_COMP_ID_ONBOARD_COMPUTER (191). QGroundControl is 255, so the two never
+    # collide on the relay.
+    source_system: 1
+    source_component: 191
+
+    imu_topic: /ugv/imu/data
+    fix_topic: /ugv/gnss/fix
+    fused_fix_topic: /ugv/fcu/fix_fused
+    # MUST exist in the URDF. imu_link needs only a translation (the FCU already
+    # rotates into the vehicle frame); gnss_link must be the GPS puck's position.
+    imu_frame_id: imu_link
+    gnss_frame_id: gnss_link
+
+    imu_rate_hz: 100.0            # HIGHRES_IMU + ATTITUDE_QUATERNION
+    gps_rate_hz: 10.0             # GPS_RAW_INT; capped by the receiver's own rate
+
+    roll_pitch_stddev_deg: 1.0
+    yaw_stddev_deg: 3.0           # raise first if the compass is near the motors
+    gyro_stddev_rad_s: 0.005
+    accel_stddev_m_s2: 0.1
+    gnss_uere_m: 3.0              # sigma = HDOP x this, only when the receiver sends no h_acc
+    attitude_timeout_s: 0.5
+
+    # MANUAL_CONTROL from ugv_gcs_bridge (the Android GCS), as the Raspberry Pi
+    # sent it. Stale -> zeros; never received -> nothing sent at all.
+    manual_control_topic: /ugv/fcu/manual_control
+    manual_control_rate_hz: 20.0
+    manual_control_timeout_s: 0.5

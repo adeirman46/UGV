@@ -22,6 +22,9 @@ tf2
 tf2-ros
 tf2-geometry-msgs
 robot-state-publisher
+# The Python packages' tests (ugv_fcu, ugv_semantics, ugv_terrain, ugv_gcs_bridge)
+# are ament_add_pytest_test targets; without this, configuring them fails the BUILD.
+ament-cmake-pytest
 xacro
 launch-xml
 launch-yaml

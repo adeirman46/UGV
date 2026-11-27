@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What is each /dev/video* actually, according to the kernel?
 
-    ./scripts/run/module/camera_segmentation.sh --list
+    ./scripts/run/module/camera.sh --list
     python3 v4l2_devices.py
 
 STANDARD LIBRARY ONLY — no ROS, no OpenCV, no numpy. That is the entire point:

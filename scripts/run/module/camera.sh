@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# The cameras on ROS 2: capture, and a window to look at them. Node 3.
+#
+#   ./scripts/run/module/camera.sh                 every camera that can capture + the window
+#   ./scripts/run/module/camera.sh --devices 0,2   just these (kernel indices)
+#   ./scripts/run/module/camera.sh --no-gui        on a vehicle
+#   ./scripts/run/module/camera.sh --list          which /dev/video* can capture
+#   ./scripts/run/module/camera.sh --size 1280x720
+#
+# What the camera MEANS is not here. The plan's semantic stage is the VLM
+# naming the terrain and SAM 3.1 segmenting it:
+#   ./scripts/run/module/sam3.sh                     both, live on the camera, no ROS
+#   ./scripts/run/system/semantic_terrain.sh         the ROS nodes, into the terrain map
+# With those running, tick "SAM 3.1 risk" in this window to see
+# /ugv/semantics/overlay beside the raw picture.
+#
+# ── What comes out ──────────────────────────────────────────────────────────
+#
+#   /ugv/cam/index_<n>/image_raw              the cameras, by the index you gave them
+#                                             (index_0, index_2 — a topic token cannot
+#                                              start with a digit)
+#   /ugv/cam/index_<n>/image_raw/compressed   what crosses the satellite link
+#
+# A V4L2 device streams to ONE process at a time. With the capture nodes running
+# they hold the devices, so the window shows their topics — and sam3.sh, which
+# opens the camera itself, cannot run at the same time.
+# ── Load the shared library ─────────────────────────────────────────────────
+_ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
+# shellcheck source=../../lib/common.sh
+source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
+command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
+
+# The relay re-runs this script inside the container, so it needs the arguments
+# exactly as they arrived — option parsing shifts them away.
+UGV_ARGV=("$@")
+
+# What this script powers up, and therefore owns turning off. ugv_release runs
+# from the exit trap below: nothing here should keep drawing power once the
+# program is gone.
+ugv_claim camera
+trap ugv_release EXIT INT TERM
+
+DEVICES=""; SIZE=""; GUI=1; LIST=0; HOST=0
+while [ $# -gt 0 ]; do
+  case "${1}" in
+    --list)      LIST=1 ;;
+    --devices)   DEVICES="${2:?--devices needs a list, e.g. 0,2}"; shift ;;
+    --size)      SIZE="${2:?--size needs WxH, e.g. 1280x720}"; shift ;;
+    --no-gui)    GUI=0 ;;
+    --host)      HOST=1 ;;
+    -h|--help)   sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    *)           die "unknown option: ${1}" ;;
+  esac
+  shift
+done
+
+# EVERY capture-capable camera by default, not just the first. The window's
+# picker lists every camera the kernel reports, so starting a capture node for
+# only one of them means picking any other shows "no frames" against a camera
+# that is plugged in and working.
+#
+# A UVC camera registers two /dev/video nodes and only one of them produces
+# frames; v4l2_devices.py knows which, and guessing here would start a node on
+# a metadata device that fails to open with exactly the message a missing
+# camera gives.
+if [ -z "${DEVICES}" ] && [ "${LIST}" != "1" ]; then
+  PY_LIST="$(find_python sys 2>/dev/null || true)"
+  if [ -n "${PY_LIST}" ]; then
+    # The capture-capable rows are marked YES; their index is what --devices wants.
+    DEVICES="$("${PY_LIST}" \
+      "${UGV_PROJECT}/src/high_level/sensing/ugv_camera/scripts/v4l2_devices.py" \
+      2>/dev/null | awk '$1 ~ /^\/dev\/video[0-9]+$/ && $2 == "YES" {
+        gsub(/[^0-9]/, "", $1); print $1 }' | paste -sd, -)"
+  fi
+  [ -n "${DEVICES}" ] || DEVICES="0"
+fi
+
+# --list BEFORE anything else. It asks the kernel what each /dev/video node is,
+# which needs no ROS, no workspace and no container — and it is the first thing
+# you want when a camera will not open, which is exactly when the rest is least
+# likely to be running.
+if [ "${LIST}" = "1" ]; then
+  heading "video devices"
+  PY="$(find_python sys)" || die "no usable python3"
+  exec "${PY}" \
+    "${UGV_PROJECT}/src/high_level/sensing/ugv_camera/scripts/v4l2_devices.py"
+fi
+
+# ROS 2 is in the container.
+if [ "${HOST}" != "1" ]; then
+  relay_to_container "${UGV_ARGV[@]}" || true
+fi
+
+if [ "${GUI}" = "1" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  warn "no display — running without the window"
+  GUI=0
+fi
+
+source_ros
+
+ros2 pkg prefix ugv_camera >/dev/null 2>&1 \
+  || die "ugv_camera is not built. Run: ./scripts/ugv.sh build"
+
+CAM_ARGS=("devices:=${DEVICES}")
+if [ -n "${SIZE}" ]; then
+  W="${SIZE%x*}"; H="${SIZE#*x}"
+  [ "${W}" != "${SIZE}" ] || die "--size wants WxH, e.g. 1280x720"
+  CAM_ARGS+=("width:=${W}" "height:=${H}")
+fi
+FIRST_TOPIC="/ugv/cam/index_$(echo "${DEVICES}" | cut -d, -f1)/image_raw"
+# The window reads the JPEG: 2064x1552 raw is 9.6 MB a frame, too much for DDS.
+VIEW_TOPIC="${FIRST_TOPIC}/compressed"
+
+heading "cameras: ${DEVICES}"
+step "topics: /ugv/cam/index_<${DEVICES//,/,}>/image_raw"
+
+ros2 launch ugv_camera cameras.launch.py "${CAM_ARGS[@]}" &
+CAM_PID=$!
+# ugv_release LAST, always. A later `trap` REPLACES an earlier one — it does
+# not add to it — so every trap in this file has to carry it, or the module
+# this script powered up keeps drawing current after the program is gone.
+trap 'kill ${CAM_PID} 2>/dev/null || true; ugv_release' EXIT INT TERM
+
+step "waiting for the first frames"
+for _ in $(seq 1 20); do
+  sleep 1
+  out_matches "${FIRST_TOPIC}" ros2 topic list --no-daemon && break
+done
+
+if [ "${GUI}" = "0" ]; then
+  wait "${CAM_PID}"
+  exit 0
+fi
+
+PY="$(find_python PyQt5)" || die "no python3 here can import PyQt5"
+step "close the window to stop"
+"${PY}" "${UGV_PROJECT}/tools/gui/camera_gui.py" --device "${DEVICES}" --topic "${VIEW_TOPIC}"

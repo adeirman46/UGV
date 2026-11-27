@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_semantics</name>
+  <version>0.1.0</version>
+  <description>
+    The semantic half of the VLM-guided navigation plan. vlm_node asks a VLM
+    (Cosmos-Reason2 behind vLLM) for a terrain table — labels, risks, preferred
+    surfaces — on scene change. risk_segmentation_node turns those labels into
+    SAM 3.1 text prompts and publishes a per-pixel risk image for the terrain map.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>ugv_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <!-- torch, sam3, transformers and pillow come from the NGC base image and
+       docker/deps/install_semantics.sh, not from rosdep: the apt versions are
+       not built for Blackwell. -->
+
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>
