@@ -49,7 +49,6 @@ FROM dustynv/ros:humble-ros-base-l4t-${L4T_TAG}
 
 ARG PROFILE=base
 ARG UGV_USER=ugv
-ARG WITH_MICROROS=1
 ARG WITH_LIVOX=1
 ARG WITH_TORCH=0
 
@@ -96,11 +95,6 @@ RUN if [ "${PROFILE}" = "full" ]; then \
 #
 # ugv_perception finds TensorRT with find_library at build time, so build the
 # workspace INSIDE a running container, not during the image build.
-
-# ── micro-ROS agent ──────────────────────────────────────────────────────────
-RUN if [ "${WITH_MICROROS}" = "1" ]; then \
-        /tmp/deps/install_microros_agent.sh ; \
-    fi
 
 # ── 6b. Livox-SDK2 ───────────────────────────────────────────────────────────
 # The C++ SDK the MID-360 driver links against. In the image rather than the

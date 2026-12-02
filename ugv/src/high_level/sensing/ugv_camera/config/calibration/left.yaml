@@ -5,15 +5,16 @@
 # that projects a detection into the world — which is the whole point of having
 # cameras on this vehicle — will be wrong by metres at range.
 #
-# Calibrate before stage 8:
+# Calibrate (a printed checkerboard, a live window; writes this file):
 #
-#   ros2 run camera_calibration cameracalibrator \
-#     --size 8x6 --square 0.025 \
-#     image:=/ugv/cam/left/image_raw camera:=/ugv/cam/front
+#   ./scripts/run/module/camera.sh --calibrate --name left --board 9x6 --square 0.025
 #
-# then save the result over this file. Do it once per lens, not once per vehicle
+# or ROS's own: ros2 run camera_calibration cameracalibrator, then save over
+# this file and delete the `placeholder: true` line. Do it once per lens, not once per vehicle
 # — two cameras with the same lens still differ, but two builds of the same
 # camera do not.
+# The capture node refuses to publish a file marked like this (load_calibration).
+placeholder: true
 image_width: 1920
 image_height: 1200
 camera_name: cam_left

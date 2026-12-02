@@ -5,17 +5,17 @@
 #   TWIST_KB=1 ./scripts/run/operate/teleop.sh   the old u/i/o layout          keyboard
 #   ./scripts/run/operate/teleop.sh --joy    gamepad
 #
-# Stage 1 of docs/algorithms.md, and the first thing to get working after the
-# link. Nothing autonomous should be attempted before a human can drive it and
-# stop it.
+# Phase 0 of the plan (docs/semantic_navigation.md): nothing autonomous should
+# be attempted before a human can drive it and stop it.
 #
 # The e-stop is separate and always available:
 #   ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: true}"
 #   ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: false}"   # release
 #
-# THE FIRMWARE BRAKES ON SILENCE. If /cmd_vel stops arriving for 300 ms the board
-# stops the vehicle — so closing this window stops it. That is deliberate: a host
-# that crashes and a window that is closed look identical from the board's side.
+# Whatever consumes /cmd_vel must stop on silence: the simulator's drive does,
+# ugv_gcs_bridge (accept_cmd_vel) does after 0.5 s, and the plan's V6X path
+# holds after ~0.5 s without a command. So closing this window stops it — a host
+# that crashes and a window that is closed look identical from the vehicle.
 #
 # Releasing an e-stop does not re-arm the vehicle. It clears the latch, and
 # motion resumes only when a fresh command arrives.

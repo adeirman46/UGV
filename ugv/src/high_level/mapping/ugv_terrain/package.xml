@@ -4,11 +4,11 @@
   <name>ugv_terrain</name>
   <version>0.1.0</version>
   <description>
-    Stage D of the VLM navigation plan: a robot-centric elevation map on the GPU
-    (PyTorch), with slope, step and roughness against the vehicle's limits, and a
-    semantic layer projected from the SAM 3.1 risk image. Final cost =
-    max(geometric, semantic); no LiDAR return is unknown, not free. Publishes an
-    OccupancyGrid for Nav2 and a GridMap for rviz.
+    Stage D of the VLM navigation plan: elevation_mapping_cupy's GPU elevation
+    map with the SAM 3.1 risk image fused into its semantic (MEM) layers, and a
+    geometric cost from slope, step and roughness against the vehicle's limits.
+    Final cost = max(geometric, semantic); no LiDAR return is unknown, not free.
+    Publishes an OccupancyGrid for Nav2 and a GridMap for rviz.
   </description>
   <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
   <license>MIT</license>
@@ -23,6 +23,11 @@
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>grid_map_msgs</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <!-- Stage D's map, used as a library: vendored at the pin in
+       mapping/vendor/elevation_mapping.repos, CuPy baked into the image. -->
+  <exec_depend>elevation_mapping_cupy</exec_depend>
+  <exec_depend>ugv_description</exec_depend>
 
   <test_depend>ament_cmake_pytest</test_depend>
 

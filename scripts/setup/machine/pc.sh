@@ -75,8 +75,8 @@ heading "Ready"
 cat <<'NEXT'
    ./scripts/ugv.sh                 shell inside the container
    ./scripts/ugv.sh build           build the ROS 2 workspace
-   ./scripts/ugv.sh flash sensor_hub   flash the STM32
-   ./scripts/run/operate/vehicle.sh     bring the vehicle up
+   ./scripts/run/system/terrain.sh --check   the semantic map, no hardware
+   ./scripts/run/system/autonomy.sh --check  what is built, what is publishing
 
-   docs/algorithms.md               what to build next, and in what order
+   docs/semantic_navigation.md      the plan's stages, and how each is checked
 NEXT

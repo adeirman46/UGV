@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Nodes 3, 6, 7 and 8 — costmaps, planner, controller.
+# Stage E of the plan — costmaps, planner, controller.
 #
 #   ./scripts/run/system/navigation.sh
 #   ./scripts/run/system/navigation.sh --no-autostart   bring the lifecycle up by hand
 #
-#   Node 3  STVL voxel layer     LiDAR obstacles in 3-D
-#   Node 6  Nav2 costmap 2-D     both layers, logical MAX
-#   Node 7  Smac Hybrid-A*       a path a skid-steer can drive
-#   Node 8  MPPI on the GPU      50 Hz, smooth v and omega
+#   costmaps         /ugv/terrain/costmap (Stage D: elevation_mapping_cupy +
+#                    the VLM/SAM 3.1 risk) + inflation
+#   Smac Hybrid-A*   a path a skid-steer can drive (global)
+#   MPPI on the GPU  50 Hz, DiffDrive, smooth v and omega (local)
 #
 # NAV2 DOES NOT TELL YOU CLEARLY when its inputs are missing: the lifecycle
 # manager simply never reaches `active`, and the costmaps stay empty. So this
-# checks the TF tree and the point cloud first, and says which one is absent.
+# checks the TF tree and the terrain costmap first, and says which one is absent.
 #
 # Send it somewhere:
 #   ros2 topic pub --once /goal_pose geometry_msgs/PoseStamped \
@@ -47,10 +47,11 @@ else
   step "start localization first:  ./scripts/run/system/localization.sh"
 fi
 
-step "checking /livox/lidar"
-timeout 6 ros2 topic echo /livox/lidar --once >/dev/null 2>&1 \
-  && ok "point cloud is arriving" \
-  || warn "nothing on /livox/lidar — the STVL layer will stay empty"
+step "checking /ugv/terrain/costmap"
+timeout 6 ros2 topic echo /ugv/terrain/costmap --once >/dev/null 2>&1 \
+  && ok "the terrain costmap is arriving" \
+  || warn "nothing on /ugv/terrain/costmap — the costmaps will stay empty
+       (start the map: ./scripts/run/system/terrain.sh)"
 
 heading "navigation"
 step "goal: ros2 topic pub --once /goal_pose geometry_msgs/PoseStamped ..."

@@ -6,22 +6,13 @@
 #   ./scripts/run/inspect/map.sh --list               what has been recorded
 #   ./scripts/run/inspect/map.sh file.pcd --size 0.05
 #
-# ── The two files a survey leaves ───────────────────────────────────────────
+# ── What a survey leaves ────────────────────────────────────────────────────
 #
 #   outputs/map_pcd/scans.pcd     FAST-LIO2's registered cloud — every point
 #                                 the LiDAR returned, in the odometry frame
-#   outputs/map_voxel/*.pcd       the STVL grid, one point per occupied voxel
+#                                 (./scripts/run/system/fastlio2.sh --save-map)
 #
-# Both open here, through pcl_ros's pcd_to_pointcloud, and both are drawn in
-# `map` so two of them can be loaded at once and compared.
-#
-# ── About the .vdb ──────────────────────────────────────────────────────────
-#
-# STVL's save_grid writes OpenVDB, which is the right format for reloading a
-# grid INTO STVL and the wrong one for looking at: this image ships libopenvdb
-# but no vdb_print, no vdb_view and no Python bindings, so nothing here can
-# open one. voxel.sh therefore writes a .pcd of the same grid beside it —
-# that is the file this script reads.
+# Opened through pcl_ros's pcd_to_pointcloud, drawn in `map`.
 _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/common.sh
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
@@ -34,44 +25,36 @@ while [ $# -gt 0 ]; do
   case "${1}" in
     --list)    LIST=1 ;;
     --size)    SIZE="${2:?--size needs metres}"; shift ;;
-    -h|--help) sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     -*)        die "unknown option: ${1}" ;;
     *)         FILE="${1}" ;;
   esac
   shift
 done
 
-MAPS="${UGV_REPO}/outputs/map_voxel"
 PCD_DIR="${UGV_REPO}/outputs/map_pcd"
 
 if [ "${LIST}" = "1" ]; then
   heading "recorded maps"
   found=0
-  for d in "${MAPS}" "${PCD_DIR}"; do
-    [ -d "${d}" ] || continue
+  if [ -d "${PCD_DIR}" ]; then
     while IFS= read -r f; do
       [ -n "${f}" ] || continue
       found=1
       printf "     %-52s %8s  %s\n" "${f#"${UGV_REPO}/"}" \
         "$(du -h "${f}" | cut -f1)" "$(date -r "${f}" '+%Y-%m-%d %H:%M')"
-    done < <(find "${d}" -maxdepth 1 -name '*.pcd' 2>/dev/null | sort)
-    while IFS= read -r f; do
-      [ -n "${f}" ] || continue
-      printf "     %-52s %8s  %s\n" "${f#"${UGV_REPO}/"}(vdb, not viewable)" \
-        "$(du -h "${f}" | cut -f1)" "$(date -r "${f}" '+%Y-%m-%d %H:%M')"
-    done < <(find "${d}" -maxdepth 1 -name '*.vdb' 2>/dev/null | sort)
-  done
+    done < <(find "${PCD_DIR}" -maxdepth 1 -name '*.pcd' 2>/dev/null | sort)
+  fi
   [ "${found}" = "1" ] || step "nothing recorded yet — see ./scripts/run/system/fastlio2.sh --save-map"
   exit 0
 fi
 
-# Newest first, across both places, when nothing was named.
+# The newest, when nothing was named.
 if [ -z "${FILE}" ]; then
-  FILE="$(find "${MAPS}" "${PCD_DIR}" -maxdepth 1 -name '*.pcd' 2>/dev/null \
+  FILE="$(find "${PCD_DIR}" -maxdepth 1 -name '*.pcd' 2>/dev/null \
           | xargs -r ls -t 2>/dev/null | head -1)"
   [ -n "${FILE}" ] || die "no .pcd found. Record one:
-     ./scripts/run/system/fastlio2.sh --save-map
-     ./scripts/run/system/voxel.sh    --save-map"
+     ./scripts/run/system/fastlio2.sh --save-map"
 fi
 
 # TRANSLATED before the relay, not merely made absolute.

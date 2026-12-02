@@ -10,7 +10,7 @@ Three images, one compose file, one command.
 ./scripts/ugv.sh             # then, every day: a shell in the right one
 ```
 
-**Nothing but Docker goes on the host.** Not ROS, not PlatformIO, not CUDA, not a
+**Nothing but Docker goes on the host.** Not ROS, not CUDA, not a
 cross-compiler.
 
 ---
@@ -23,11 +23,9 @@ from it, its dependency is missing from the image.
 
 | Device | Where it attaches | Dependency | Image | Provided by |
 |---|---|---|---|---|
-| **STM32 Nucleo-G474RE** | USB (ST-LINK V3E, `0483:374e`) | PlatformIO + arm-none-eabi | all three | venv at `/opt/pio-venv` |
-| | | `stlink-tools`, `libusb-1.0-0`, `udev` | dev | apt |
-| | | `/dev/ugv_mcu` + `dialout` | host | `scripts/setup/machine/udev.sh` |
-| **Yahboom MRA02 IMU** | USART3 → the MCU | none on the host | — | decoded in firmware |
-| **DFRobot GNSS-RTK rover** | USART1 → the MCU | `DFRobot_RTK_LoRa` | — | PlatformIO `lib_deps` |
+| **CUAV V6X** (IMU, GNSS) | USB ACM | `pymavlink`, `pyserial` | dgx | `deps/install_semantics.sh` |
+| | | `mavros` *(the plan's command path, not used yet)* | full | apt |
+| **Teensy 4.1** | UDP (tracks) · USB (rear-camera tilt) | none in the image | — | its firmware is flashed from the host |
 | **Livox MID-360** | Ethernet | **Livox-SDK2** | all three | `deps/install_livox_sdk.sh` |
 | | | `livox_ros_driver2` | workspace | vendored — see below |
 | | | `ethtool`, `iproute2` | dev | apt |
@@ -38,10 +36,10 @@ from it, its dependency is missing from the image.
 | **Inference (both GPUs)** | — | CUDA + **TensorRT** | dev, dgx | CUDA base + `libnvinfer-dev` |
 | | | mounted from the host | jetson | `runtime: nvidia` |
 | | | PyTorch (training only) | dev, dgx | `deps/install_torch.sh` |
-| **micro-ROS** (if adopted) | serial → the MCU | `micro_ros_agent` | all three | `deps/install_microros_agent.sh` |
+| **elevation_mapping_cupy** | GPU | CuPy (CUDA 13), SciPy < 1.17 | dgx | `deps/install_elevation_mapping.sh` |
 | **Starlink Mini / 4G modem** | Ethernet / USB | `iproute2`, `iperf3` | dev | apt |
 | | | `modemmanager`, `libqmi-utils` | dev | apt |
-| **RF 2.4 GHz radio** | → the MCU | `mavros` *(optional)* | full | apt |
+
 
 ### Two that are deliberately **not** in the image
 
@@ -82,7 +80,6 @@ configure time would not find it there.
 | Profile | `full` | `base` (headless) | `full` |
 | CUDA / TensorRT | installed | from the host | installed |
 | PyTorch | yes (`cu126`) | no — see below | yes (`cu130`) |
-| PlatformIO | yes | no | yes |
 
 ### Why Humble on the Jetson but Jazzy on the Spark
 
@@ -138,9 +135,9 @@ a hardware problem and is not.
 | `network_mode: host` | ROS 2 discovery is multicast, and a bridged Docker network silently drops it. The symptom is `ros2 topic list` showing nothing from a node you can see running — an afternoon, exactly once. |
 | `ipc: host` | Required for ROS 2 shared-memory transport. |
 | `HOST_UID` / `HOST_GID` | The entrypoint remaps the container user to yours. Without it `colcon build` leaves **root-owned** `build/` and `install/` in the bind mount, and the next build fails with a permission error that has nothing to do with the code. |
-| `device_cgroup_rules` | Character devices that appear *later* are visible, so hot-plugging the board does not need a container restart. `166` is USB ACM (the ST-LINK VCP), `188` is USB serial. |
-| Named volumes for `build`/`install` | A Jetson's arm64 objects and a laptop's x86_64 objects cannot share a directory. Also keeps ccache and the PlatformIO toolchain across `docker compose down`. |
-| `/run/udev:ro` | Lets the container resolve `/dev/ugv_mcu` and read the group that owns it. |
+| `device_cgroup_rules` | Character devices that appear *later* are visible, so hot-plugging a device does not need a container restart. `166` is USB ACM (the V6X, the Teensys), `188` is USB serial. |
+| Named volumes for `build`/`install` | A Jetson's arm64 objects and a laptop's x86_64 objects cannot share a directory. Also keeps ccache, and CuPy's compiled kernels, across `docker compose down`. |
+| `/run/udev:ro` | Lets the container resolve `/dev/serial/by-id/...` names and read the group that owns them. |
 | `restart: unless-stopped` | A vehicle comes back after a power cut. `unless-stopped` rather than `always`, so a deliberate stop during maintenance stays stopped. |
 
 ---
@@ -159,7 +156,8 @@ docker/
     ├── ros_full.txt         + Nav2, rviz2, teleop, calibration
     ├── install_ros_deps.sh  reads those lists for ${ROS_DISTRO}
     ├── install_livox_sdk.sh Livox-SDK2 for the MID-360
-    ├── install_microros_agent.sh
+    ├── install_semantics.sh SAM 3.1, the VLM client, pymavlink; numpy < 2
+    ├── install_elevation_mapping.sh  CuPy (CUDA 13) + SciPy for elevation_mapping_cupy
     └── install_torch.sh     wheel index matched to the image's CUDA
 ```
 

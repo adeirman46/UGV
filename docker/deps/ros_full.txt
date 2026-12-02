@@ -41,19 +41,14 @@ rosbag2
 rosbag2-storage-mcap
 
 # ── Radio link ───────────────────────────────────────────────────────────────
-# The 2.4 GHz RF link in the architecture drawing is marked "ROS 2 / MAVLink".
-# mavros is here so that half of the decision is available without an image
-# rebuild; nothing in this repository uses it yet. See docs/interfaces.md.
+# The plan (Stage A and section 4): GPS from the V6X and velocity commands to
+# it go through MAVROS. Here so that is available without an image rebuild;
+# ugv_fcu (pymavlink) does the reading today.
 mavros
 mavros-msgs
 
 # ── The autonomy stack ───────────────────────────────────────────────────────
 #
-# Node 3. NOT optional: nav2.yaml lists it in the costmap plugins, so without it
-# Nav2 fails to load the layer, the lifecycle manager never reaches `active`,
-# and the costmaps stay empty — which reads as "the LiDAR is not working".
-spatio-temporal-voxel-layer
-
 # Nodes 7 and 8. nav2-bringup does NOT pull these in; they are separate packages
 # and their absence only shows up when the planner or controller server refuses
 # to configure.

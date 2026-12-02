@@ -98,12 +98,11 @@ can delay the joystick message queued behind it. Bandwidth is not the only
 reason to keep video and control separate; if latency on `/cmd_vel` ever becomes
 visible, moving video to WebRTC and leaving control on rosbridge is the fix.
 
-**The e-stop latch.** The firmware brakes after `UGV_CMD_TIMEOUT_MS` (300 ms)
-with no `/cmd_vel` and latches. A satellite handover drops the link for a few
-hundred milliseconds — longer than that — so the latch fires in ordinary
-operation. Publishing `false` on `/ugv/estop` clears it, but only for causes the
-operator owns: `kHost` and `kLinkTimeout`. A fault the board found in itself, or
-a switch someone physically pressed, needs a human at the vehicle.
+**Silence stops the vehicle.** `ugv_gcs_bridge` sends gear N and throttle 0
+after 0.5 s with no command, and a satellite handover drops the link for a few
+hundred milliseconds — so the vehicle stops in ordinary operation and resumes
+on the next command. The e-stop (`/ugv/estop`) is different: it latches, and only
+an explicit `false` clears it.
 
 ## DDS stays on loopback
 
@@ -115,6 +114,8 @@ then said nothing.
 `UGV_DDS_LAN=1` is the switch for deliberate multi-machine DDS on a trusted LAN.
 Across the internet, rosbridge is the path.
 
-> `ROS_LOCALHOST_ONLY=1` is actively **unset**, not merely left alone. It hides
-> the micro-ROS agent, which is raw Fast DDS and ignores the variable — the
-> board's topics vanish while everything reports success.
+> `ROS_LOCALHOST_ONLY=1` is actively **unset**, not merely left alone: the DDS
+> profile decides where discovery goes, and the variable on top of it confines
+> some processes and not others, while everything reports success. Without
+> multicast on loopback, `docker/dds/fastdds_localhost.xml` lists 64 unicast
+> discovery ports, so the twentieth process still finds the first.

@@ -12,11 +12,12 @@
 # not an error. This file was written without it once, and the only symptom
 # would have been odometry that was subtly worse than it should be.
 #
-# ── The IMU is the LIVOX'S, not the MRA02 ──────────────────────────────────
+# ── The IMU is the LIVOX'S, not the V6X's ──────────────────────────────────
 #
-# 200 Hz and hardware-synchronised to the scan. The MRA02 on the MCU is 25 Hz
-# across a UART through a bridge; using it would put a variable, unmeasured
-# delay between the rotation and the points it is supposed to de-skew.
+# 200 Hz and hardware-synchronised to the scan. The CUAV V6X's IMU is not
+# (the plan says so: do not feed it into the LIO); using it would put a
+# variable, unmeasured delay between the rotation and the points it is
+# supposed to de-skew.
 
 /**:
     ros__parameters:
@@ -48,7 +49,17 @@
         preprocess:
             lidar_type: 1                # 1 = Livox
             scan_line: 4
-            blind: 0.5                   # metres; returns from the vehicle's own body
+            # CHANGED from 0.5, for the mount: upside down on the rear hoop,
+            # 2 m up, the MID-360 sees the whole deck below it, out to the far
+            # corners 2.39 m away. Points on the vehicle move WITH the sensor,
+            # so in every scan they argue for "not moving": they must not reach
+            # the odometry. FAST-LIO2 can drop points only by range, so this is
+            # the farthest visible piece of the vehicle plus 5 cm. It costs no
+            # ground: the steepest ray (52 deg down) meets the ground at 2.54 m.
+            # Both numbers come from the URDF —
+            #     python3 ugv/tools/urdf/mount.py report
+            # — and test_geometry_consistency.py fails if this falls behind it.
+            blind: 2.45
             timestamp_unit: 3
             scan_rate: 10
 
@@ -81,27 +92,21 @@
             effect_map_en: false
 
             # CHANGED from true. FAST-LIO2's accumulated map is for looking at,
-            # and publishing it costs bandwidth for no consumer. Nav2's
-            # obstacles come from the body-frame scan below, NOT from
-            # /livox/lidar: under FAST-LIO2 the driver publishes CustomMsg
-            # there, which STVL cannot read at all.
+            # and publishing it costs bandwidth for no consumer. The terrain
+            # map reads the body-frame scan below, NOT /livox/lidar: under
+            # FAST-LIO2 the driver publishes CustomMsg there.
             map_en: false
 
             scan_publish_en: true
             dense_publish_en: false
-            # TRUE: this is the scan the voxel layer reads.
+            # TRUE: this is the scan the terrain map (elevation_mapping_cupy)
+            # reads. /livox/lidar cannot be: FAST-LIO2 needs the driver in
+            # CustomMsg mode, a PointCloud2 subscriber there is never matched.
             #
-            # It was false, on the reasoning that nothing subscribed — because
-            # STVL was meant to read /livox/lidar. It never could. FAST-LIO2
-            # needs the driver in CustomMsg mode, STVL subscribes PointCloud2,
-            # and two types on one topic name are never matched by DDS. The
-            # costmap logged "/livox/lidar buffer updated in 72.70s, it should
-            # be updated every 0.30s" from the moment it started and held no
-            # LiDAR voxels at all.
-            #
-            # /cloud_registered_body is the better source regardless of that:
-            # motion-compensated, and in `body`, the sensor's own frame — so
-            # STVL's clearing rays start at the LiDAR. /cloud_registered is in
+            # /cloud_registered_body is the better source regardless:
+            # motion-compensated, after FAST-LIO2's blind (the vehicle is
+            # already out of it), and in `body`, the sensor's own frame — so the
+            # map's visibility rays start at the LiDAR. /cloud_registered is in
             # camera_init, a world frame, and rays cast from ITS origin would
             # clear everything between the start of the drive and each point.
             scan_bodyframe_pub_en: true

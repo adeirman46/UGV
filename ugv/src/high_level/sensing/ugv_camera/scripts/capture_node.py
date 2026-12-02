@@ -75,6 +75,38 @@ def sensor_qos(depth: int = 1) -> QoSProfile:
     )
 
 
+
+def resolve_url(url: str) -> str:
+    """package://pkg/rel, file:///abs, or a plain path -> a filesystem path."""
+    if url.startswith("package://"):
+        from ament_index_python.packages import get_package_share_directory
+        pkg, _, rel = url[len("package://"):].partition("/")
+        return os.path.join(get_package_share_directory(pkg), rel)
+    if url.startswith("file://"):
+        return url[len("file://"):]
+    return os.path.expanduser(url)
+
+
+def load_calibration(url: str):
+    """A ROS camera_info YAML -> {width, height, K, D, model, path}; None if the
+    file is absent or a PLACEHOLDER (placeholder: true), which must never be
+    published as if it were a measurement."""
+    import yaml
+    path = resolve_url(url)
+    if not os.path.isfile(path):
+        return None
+    with open(path) as f:
+        doc = yaml.safe_load(f)
+    if doc.get("placeholder"):
+        raise ValueError(f"{path} is a placeholder, not a calibration — "
+                         "calibrate: ./scripts/run/module/camera.sh --calibrate")
+    K = [float(v) for v in doc["camera_matrix"]["data"]]
+    if len(K) != 9 or K[0] <= 0 or K[4] <= 0:
+        raise ValueError(f"{path}: camera_matrix is not a 3x3 with positive focal lengths")
+    return {"width": int(doc["image_width"]), "height": int(doc["image_height"]), "K": K,
+            "D": [float(v) for v in doc.get("distortion_coefficients", {}).get("data", [])],
+            "model": doc.get("distortion_model", "plumb_bob"), "path": path}
+
 class CaptureNode(Node):
     def __init__(self) -> None:
         super().__init__("camera_capture")
@@ -92,6 +124,11 @@ class CaptureNode(Node):
         self.declare_parameter("flip", False)
         self.declare_parameter("reopen_after_failures", 30)
         self.declare_parameter("frozen_after_identical", 60)
+        # The lens calibration: a ROS camera_info YAML (camera_calibration's, or
+        # ugv/tools/calib/camera_intrinsics.py's), as a path or package:// URL.
+        # Empty or missing = no calibration, and camera_info says so (K all zero)
+        # rather than inventing one.
+        self.declare_parameter("calibration", "")
 
         p = self.get_parameter
         self.device_str: str = p("device").value
@@ -104,6 +141,17 @@ class CaptureNode(Node):
         self.flip: bool = bool(p("flip").value)
         self.reopen_after: int = int(p("reopen_after_failures").value)
         self.frozen_after: int = int(p("frozen_after_identical").value)
+        self.calibration = None
+        url = p("calibration").value
+        if url:
+            try:
+                self.calibration = load_calibration(url)
+            except (OSError, ValueError, KeyError) as exc:
+                self.get_logger().warn(f"calibration {url}: {exc}")
+            if self.calibration is not None:
+                c = self.calibration
+                self.get_logger().info(
+                    f"calibration: {c['model']} at {c['width']}x{c['height']} from {c['path']}")
 
         qos = sensor_qos()
         self.pub_image = self.create_publisher(Image, f"{self.name}/image_raw", qos)
@@ -408,16 +456,33 @@ class CaptureNode(Node):
         return msg
 
     def to_info_msg(self, stamp) -> CameraInfo:
-        # Geometry only, no calibration. An UNCALIBRATED CameraInfo is honest;
-        # a made-up intrinsic matrix is worse than none, because anything that
-        # projects through it gets a confidently wrong answer. Run
-        # camera_calibration and set camera_info_url when you need real numbers.
+        # Without a calibration: geometry only, K all zero. An UNCALIBRATED
+        # CameraInfo is honest; a made-up intrinsic matrix is worse than none,
+        # because anything that projects through it gets a confidently wrong
+        # answer. Calibrate: ./scripts/run/module/camera.sh --calibrate
         info = CameraInfo()
         info.header.stamp = stamp
         info.header.frame_id = self.frame_id
         info.width = self.width
         info.height = self.height
         info.distortion_model = "plumb_bob"
+        c = self.calibration
+        if c is not None:
+            # Scaled to the frames actually streamed. A different ASPECT is a
+            # cropped sensor mode, which no scale fixes: say so, publish none.
+            kx, ky = self.width / c["width"], self.height / c["height"]
+            if abs(kx - ky) > 0.01 * kx:
+                self.get_logger().warn(
+                    f"calibrated at {c['width']}x{c['height']}, streaming {self.width}x{self.height}: "
+                    "a different aspect ratio is a cropped mode — recalibrate in this one",
+                    throttle_duration_sec=60.0)
+                return info
+            k = c["K"]
+            info.k = [k[0] * kx, 0.0, k[2] * kx, 0.0, k[4] * ky, k[5] * ky, 0.0, 0.0, 1.0]
+            info.d = [float(v) for v in c["D"]]
+            info.distortion_model = c["model"]
+            info.r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+            info.p = [info.k[0], 0.0, info.k[2], 0.0, 0.0, info.k[4], info.k[5], 0.0, 0.0, 0.0, 1.0, 0.0]
         return info
 
     # ── Health ─────────────────────────────────────────────────────────────

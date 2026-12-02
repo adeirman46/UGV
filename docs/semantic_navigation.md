@@ -20,15 +20,14 @@ The vehicle as it is now, and the semantic stack from
                               │        │      └─ /ugv/semantics/terrain (labels, risk)│
                               │        └─► risk_segmentation_node: SAM 3.1           │   fast loop, ≤10 Hz
                               │               └─ /ugv/semantics/risk (per pixel)     │
-                              │  terrain_map_node: elevation + slope/step/roughness  │
-                              │     + projected risk  ─► /ugv/terrain/costmap        │
+                              │  terrain_map_node: elevation_mapping_cupy (GPU)      │
+                              │     + the risk in its semantic layer ─► costmap      │
                               │                         DGX Spark                    │
                               └──────────────────────────────────────────────────────┘
 ```
 
-**What changed in the hardware.** The STM32 sensor hub is retired: IMU and GNSS
-now come from the CUAV V6X (running PX4) over MAVLink, and a Teensy drives the
-tracks. The Raspberry Pi is gone too; the DGX runs what it ran
+**What changed in the hardware.** IMU and GNSS come from the CUAV V6X (running
+PX4) over MAVLink, and a Teensy drives the tracks. The Raspberry Pi is gone too; the DGX runs what it ran
 ([`ugv-raspi/`](#what-the-raspberry-pi-did-and-where-it-went)).
 
 ## Setting up a DGX
@@ -74,6 +73,164 @@ cache.
 QGroundControl and `ugv_fcu` cannot both open the V6X's USB port. Close QGC,
 start the node, and reopen QGC: the node relays MAVLink both ways on UDP 14550,
 and QGC connects to that by itself.
+
+## The sensor cluster on the rear hoop
+
+The plan mounts the LiDAR and the camera on the rear roll bar. They hang under
+the hoop's top frame, on the centreline, from the top down:
+
+```
+        ══════════════════  top of the rear hoop, 2.25 m
+            [IMX900]        camera, 3 cm above the LiDAR, looking forward
+            (MID-360)       LiDAR, UPSIDE DOWN: 2.00 m above the ground
+              [CCTV]        CCTV camera, 15 cm below the LiDAR (for the operator)
+        ║                ║
+        ║   deck 1.12 m  ║──────────────────────────────►  forward
+   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   rear           0.85 m behind the vehicle's centre
+```
+
+**Upside down, so the field of view looks at the ground.** The MID-360 sees
+-7..+52 degrees upright. Flipped, that becomes -52..+7: from 2 m up it sees the
+ground from 2.54 m range (1.6 m out) to ~16 m, and almost no sky. That's what
+an elevation map wants.
+
+**One place for the numbers.** All of it is in
+[`ugv.urdf.xacro`](../ugv/src/high_level/description/ugv_description/urdf/ugv.urdf.xacro).
+Only the 3 cm and 15 cm were given. Five numbers are ESTIMATED from the
+render and must be measured: `lidar_x`, `lidar_z`, `rear_hoop_top`,
+`camera_pitch_deg` and `cctv_pitch_deg`. Everything else follows from them:
+
+| What | Comes from |
+|---|---|
+| FAST-LIO2's TF bridge, odom -> camera_init and body -> base_link, **with the 180-degree roll** | `start_lio_bridge` in `scripts/lib/common.sh`, through `ugv/tools/urdf/mount.py lio-bridge` |
+| FAST-LIO2's `body` (the MID-360's IMU, 4.4 cm from its optical centre) | `livox_imu` in the URDF, the datasheet offset |
+| The terrain map's self-filter box | every collision box in the URDF (hull, the hoop) + 10 cm, read at node start |
+| What counts as canopy | the vehicle's height (2.25 m) + 15 cm: a branch lower than that hits the hoop |
+| The deck hiding the ground from the camera | base_link's collision box, ground to deck |
+| FAST-LIO2's `blind` (2.45 m) and Nav2's obstacle ceiling (2.4 m) | static in their YAML; `test_geometry_consistency.py` checks them against the URDF |
+
+```bash
+./scripts/ugv.sh python3 /workspace/ugv/tools/urdf/mount.py report
+```
+
+```
+livox_frame                  x -0.850  y +0.000  z +1.850  (1.999 m above ground)  rpy +180.0 -0.0 +0.0 deg
+livox_imu                    x -0.839  y -0.023  z +1.894  (2.043 m above ground)  rpy +180.0 -0.0 +0.0 deg
+front_camera_optical_frame   x -0.850  y +0.000  z +1.880  (2.029 m above ground)  rpy +0.0 +20.0 +0.0 deg
+cctv_camera_link             x -0.850  y +0.000  z +1.700  (1.849 m above ground)  rpy +0.0 +20.0 +0.0 deg
+vehicle extent (base_link)   x -1.225..+1.225  y -0.793..+0.793  z -0.149..+2.100  (top 2.249 m above ground)
+hull / deck                  deck 1.119 m above ground
+LiDAR field (vehicle frame)  -52..+7 deg; ground from 2.54 m range; farthest vehicle part 2.39 m -> blind 2.44 m
+camera sees the ground from  2.55 m ahead of the vehicle's front (the deck hides anything nearer)
+```
+
+**What the deck costs.** From up on the hoop, the LiDAR sees the whole deck,
+out to its far corners 2.39 m away. Those points move WITH the sensor, so in
+every scan they argue for "not moving". FAST-LIO2 drops points only by range,
+so its `blind` is 2.45 m. That costs no ground, because the steepest ray meets
+the ground at 2.54 m. The deck also hides the ground just ahead of the
+vehicle, from both sensors: about 2.6 m. The map keeps what it saw of that
+ground from further away, so this matters only when starting from standstill.
+
+**Once it is mounted, measure it:**
+
+```bash
+./scripts/run/module/lidar.sh --mount-check     # vehicle on LEVEL, open ground
+./scripts/run/module/camera.sh --calibrate      # a printed checkerboard (--board 9x6 --square 0.025)
+```
+
+The mount check fits the ground plane in a few seconds of scans. It prints
+the sensor's real height and tilt, and the `lidar_z` /
+`lidar_trim_roll_deg` / `lidar_trim_pitch_deg` lines to paste into the URDF.
+It can't see yaw or `lidar_x`: measure those with a tape. The calibration
+writes `ugv_camera/config/calibration/front.yaml` as a fisheye
+(`equidistant`) model, since the IMX900's lens is wide. The capture node
+publishes it as `camera_info`, and the terrain map projects through it.
+Until then the four calibration files are placeholders. The node refuses
+them, and the risk image falls back to a 78-degree pinhole.
+
+### How the LiDAR and the camera become one map
+
+[`ugv_terrain`](../ugv/src/high_level/mapping/ugv_terrain) is the plan's
+Stage D, on **elevation_mapping_cupy** (ETH): vendored at a pin
+([`mapping/vendor/elevation_mapping.repos`](../ugv/src/high_level/mapping/vendor/elevation_mapping.repos)),
+CuPy in the image, and used as a library — its `ElevationMap` and its
+`SemanticMap`, driven by our node. Not its node, for a reason below.
+
+What is elevation_mapping_cupy's, used as it is:
+
+1. **The height of every cell**: its per-cell Kalman update with outlier gating,
+   edge sharpening, ray-traced visibility cleanup (a ghost — someone who walked
+   past — is erased when the LiDAR sees through it) and variance growth.
+2. **The map that scrolls with the vehicle**, in whole cells, semantic layers
+   included.
+3. **The semantic (MEM) layer**: the risk image is fused by its exponential
+   image fusion, the plan's "multi-modal layers for semantics".
+
+What is ours, and why:
+
+4. **The self-filter.** A box from the URDF (hull, tracks, the rear hoop and the
+   sensors on it) is cut from every scan. Its own filter is a sphere around the
+   sensor, and a sphere that clears a 2.4 m vehicle from its rear hoop also
+   clears the ground beside it.
+5. **Canopy.** A point more than 2.40 m (the vehicle's 2.25 m + margin) above
+   the ground of its cell — this scan's lowest return there, or the map's
+   height — is a branch it passes under, and is dropped; so is anything above a
+   ceiling that rises with distance (terrain ahead may climb). Its own height
+   filter measures that distance from the map origin, not from the sensor, and
+   stops working once the vehicle has driven away from where it started.
+6. **Overhangs.** One height per cell cannot hold a branch and the ground under
+   it. A return between a climbable step (0.20 m) and the vehicle's height IS
+   the cell, and also marks an `overhang` layer (one of its semantic layers, so
+   it scrolls) that makes the cell lethal: its visibility cleanup would
+   otherwise erase a hoop-height branch whose ground it can see. The mark fades
+   at ×0.98 a scan once the cell is seen clear (3.4 s half-life).
+7. **The camera projection.** Every cell is projected into SAM 3.1's risk image
+   through the calibrated lens (fisheye or pinhole), at its measured height;
+   a z-buffer keeps the far side of a log from taking the log's risk, and a ray
+   test against the hull keeps the ground behind the deck from taking the
+   deck's. The result goes into its fusion. Its own image->cell kernel indexes
+   the map with rows as x while its point kernels use rows as y — semantics
+   would land mirrored across the diagonal — ignores distortion except radtan,
+   and cannot know the deck is there.
+8. **Final cost** = max(geometric, semantic): slope, step height and roughness
+   against the vehicle's limits (25 degrees, 0.20 m, 0.08 m), and the camera's
+   risk on top, never below. No LiDAR return means unknown, unless the camera
+   calls the cell a hazard (≥ 0.7, e.g. water).
+9. **Output.** `/ugv/terrain/costmap`: 0–99 graded, 100 lethal, −1 unknown, the
+   only layer in Nav2's costmaps. About 6 ms per 20 000-point scan on the GB10.
+
+**Why not its ROS 2 node.** None of its ROS 2 branches fuses images as
+published: `release/jazzy` and `ros2` removed the semantic map (the node refuses
+image subscribers, and the map calls a `semantic_map` that no longer exists);
+`dev/jj/g1/ros2_humble`, the one that keeps it — and the pin — passes the wrong
+arguments to `input_image` and indexes the image kernel transposed. Driving the
+library from one node also keeps the map and its cost in one process: on this
+machine large messages between processes are the first thing DDS drops.
+
+**Tested** on synthetic data and the simulator:
+- the map on the GPU (12): an obstacle lands where it is, not where its mirror
+  is; the camera's risk on the side it saw it; canopy, a hoop-height branch, a
+  person who walks away; the upside-down MID-360 on the hoop (ray-cast through
+  the URDF) maps the world, not itself; the deck hides the ground ahead;
+- the cost rules and the lens against OpenCV (13), the URDF geometry (9), the
+  mount check and the lens calibration (7);
+- end to end, the real node through TF (`terrain.sh --check`): a 0.4 m rock
+  comes out lethal; the camera's 0.9 and 0.1 land on the correct sides (89
+  and 10); the ground behind the deck stays unknown; the vehicle is not mapped
+  as an obstacle; 6 ms a scan;
+- on the simulator (`forest.sh`, `fastlio2.sh --sim`, `terrain.sh --sim`):
+  FAST-LIO2 on the simulated upside-down MID-360, the map at 5.6–6.4 ms per
+  scan, no TF drops. The simulated vehicle does not yet drive on the DGX's
+  Gazebo (Harmonic), so that run is from a standing start.
+
+It has not yet run with the real mount. After measuring it, run the
+end-to-end check again (it reads the URDF):
+
+```bash
+./scripts/run/system/terrain.sh --check
+```
 
 ## Measured on the vehicle
 
@@ -123,7 +280,7 @@ with SAM 3.1 kept for what it has not seen. That is phase 5 of the plan.
 
 | Topic | Type | From | Notes |
 |---|---|---|---|
-| `/ugv/imu/data` | `sensor_msgs/Imu` | ugv_fcu | FLU, orientation in ENU. Same topic the STM32 used |
+| `/ugv/imu/data` | `sensor_msgs/Imu` | ugv_fcu | FLU, orientation in ENU |
 | `/ugv/gnss/fix` | `sensor_msgs/NavSatFix` | ugv_fcu | Raw receiver, ellipsoid height, `h_acc` as covariance |
 | `/ugv/fcu/fix_fused` | `NavSatFix` | ugv_fcu | PX4's own EKF, for comparison only. Never fuse it: same IMU twice |
 | `/ugv/semantics/terrain` | `ugv_msgs/TerrainAssessment` | vlm_node | Latched; `stale: true` after 20 s without an answer |
@@ -175,22 +332,13 @@ improvement is in the video tracker; its `detector.*` weights load into the
 image model. That is verified at load time, with a fallback to the SAM 3
 checkpoint.
 
-**The terrain map is PyTorch, not elevation_mapping_cupy.** That project's
-Jazzy branch documents CUDA 12 CuPy on x86, with nothing on aarch64 or
-Blackwell, and takes semantics only as point-cloud channels. This map
-implements the plan's rules directly, in about 400 lines:
-
-* **Cost.** Final cost = max(geometric, semantic). Semantics can only *add*:
-  a "trail" label cannot make a log cheaper.
-* **No-return cells.** A cell with no LiDAR return is **unknown**, not free.
-  It takes the camera's cost only when the camera calls it a hazard (≥ 0.7,
-  e.g. water).
-* **Canopy.** Points more than 1.7 m above the lowest return in their cell are
-  branches and are dropped. Points more than 3 m above the vehicle are always
-  dropped.
-* **Self-filter.** A box around the hull and both roll-bar hoops is cut from
-  every scan.
-* **Speed.** About 5 ms per scan on the CPU.
+**The terrain map is elevation_mapping_cupy, from a pin.** Its ROS 2 branches
+move quickly and none of them fuses images as published (above), so the pin is
+the commit whose library does, and its node is not used. CuPy 13.6 is the first
+with CUDA 13 wheels and the last that takes numpy < 2, which ROS Jazzy's Python
+bindings need; the base image's SciPy 1.18 needs numpy ≥ 2 and does not even
+import here, so 1.16 is installed with it
+([`install_elevation_mapping.sh`](../docker/deps/install_elevation_mapping.sh)).
 
 **What the Pi did now fails safe.** `listener.py` sent to the Teensy only when
 a GCS packet arrived, and repeated the last throttle to the V6X forever when
@@ -211,30 +359,15 @@ gear/stick edge and 20 000 random packets.
 ## Not done yet: measure these on the vehicle
 
 * **Where the V6X and its GPS puck are mounted.** `imu_link` and `gnss_link` in
-  the URDF still hold the STM32-era positions. The IMU frame needs only a
+  the URDF still hold the old positions. The IMU frame needs only a
   translation, because PX4 already rotates into the vehicle frame via
   `SENS_BOARD_ROT`. The GNSS frame must be the puck's position, or every turn
   in place injects position error.
-* **The camera.** The intrinsics in `ugv_camera/config/calibration` are
-  placeholders, so every semantic cell is projected metres off at range until
-  they are calibrated. Separately, the driver stamps `cam_front_link`, which
-  the URDF does not have. The semantics config overrides the frame to
-  `front_camera_optical_frame` (x-forward despite the name, handled by
-  `camera_frame_convention: body`).
+* **The sensor cluster's mount**: the five estimated numbers in the URDF, then
+  `lidar.sh --mount-check` and `camera.sh --calibrate`. See [the sensor
+  cluster on the rear hoop](#the-sensor-cluster-on-the-rear-hoop).
 * **`/cmd_vel` → Teensy scales.** `full_speed_m_s` and `full_yaw_rate_rad_s` in
   `gcs_bridge.yaml` are 0, so autonomy cannot drive. Drive at throttle 50, time
   it, and set them.
-* **Nav2 reading the terrain costmap.** Add a StaticLayer to the local costmap
-  in `ugv_navigation/config/nav2.yaml`:
-
-  ```yaml
-  terrain_layer:
-    plugin: nav2_costmap_2d::StaticLayer
-    map_topic: /ugv/terrain/costmap
-    map_subscribe_transient_local: false
-    subscribe_to_updates: false
-    trinary_costmap: false        # keep the grades, not just free/lethal
-  ```
-
 * **The MPPI critics from the plan** (pitch/roll limit, speed vs risk,
   preferred surface) and the V6X OFFBOARD velocity path (phase 0 of the plan).

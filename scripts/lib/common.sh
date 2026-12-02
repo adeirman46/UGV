@@ -19,20 +19,15 @@ UGV_PROJECT="${UGV_REPO}/ugv"
 UGV_SCRIPT_ARGV=("$@")
 
 # ── The ROS 2 domain, the RMW, and where DDS looks ───────────────────────────
-# These three are one decision, and all three are forced by the board.
+# One decision in three settings, and every process on the vehicle must agree.
 #
-# DOMAIN 0, not 42. A micro-ROS client asks the agent to create its participant,
-# and the domain comes from the FIRMWARE, which uses the default: 0. Setting
-# ROS_DOMAIN_ID on the agent does not move it. This project shipped a default of
-# 42 and micro-ROS was therefore dead on arrival: the agent reported all 23
-# entities created, and `ros2 topic list` showed nothing, on the same machine, in
-# the same container. Measured: domain 42 → 0 topics, domain 0 → 9 topics.
-# Changing it means changing the firmware and reflashing every board.
+# DOMAIN 0: the default, so a tool started anywhere without our environment is
+# on the same graph.
 #
-# FASTDDS, not Cyclone. micro_ros_agent is built on Fast DDS directly and does
-# not consult RMW_IMPLEMENTATION at all. A host whose .bashrc exports
-# rmw_cyclonedds_cpp — this one does — sees none of the board's topics.
-# This overrides that on purpose; UGV_RMW= sets it back.
+# FASTDDS, not Cyclone: Jazzy's default, and what docker/dds/ configures. Two
+# RMWs on one graph work in theory and fail on details in practice, and this
+# machine's .bashrc exports rmw_cyclonedds_cpp — this overrides that on
+# purpose; UGV_RMW= sets it back.
 #
 # LOOPBACK. Left to itself CycloneDDS picks ONE interface out of whatever the
 # machine has, and says so only under tracing:
@@ -53,28 +48,23 @@ export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}"
 export RMW_IMPLEMENTATION="${UGV_RMW:-rmw_fastrtps_cpp}"
 # ROS_LOCALHOST_ONLY IS DELIBERATELY NOT SET.
 #
-# It confines ROS 2 processes to loopback. That is tidy, and it makes the board
-# invisible: the micro-ROS agent is raw Fast DDS, it does not read this variable,
-# and it does not listen on loopback — it binds 0.0.0.0 and announces locators on
-# the physical NIC and the docker bridges. Setting it puts our tools somewhere
-# the agent never speaks, and the failure is silent on both sides: `ros2 topic
-# list` shows the board's topics, `ros2 topic info` counts zero publishers.
-#
-# Unset, everything discovers over multicast on the interfaces it actually has,
-# and the board, the cameras and the LiDAR all land on one graph.
+# The DDS profile (ugv_dds_profile, below) decides where discovery goes; this
+# variable on top of it confines some processes and not others, and the failure
+# is silent on both sides: `ros2 topic list` shows a topic, `ros2 topic info`
+# counts zero publishers. Unset, the host, the per-script containers, the
+# cameras, the LiDAR driver and the V6X node all land on one graph.
 #
 # UGV_DDS_LAN=1 is still the switch for deliberate multi-machine DDS; crossing
 # machines normally goes over rosbridge (docs/network.md).
 #
 # UNSET, not just "not set": it is exported from this machine's login profile,
-# so leaving it alone means inheriting the very setting that hides the board.
+# so leaving it alone means inheriting the very setting that splits the graph.
 if [ "${UGV_DDS_LAN:-0}" != "1" ]; then
   unset ROS_LOCALHOST_ONLY
 fi
 UGV_DOCKER_DIR="${UGV_REPO}/docker"
-UGV_LOW_LEVEL="${UGV_PROJECT}/src/low_level"
 UGV_HIGH_LEVEL="${UGV_PROJECT}/src/high_level"
-export UGV_REPO UGV_PROJECT UGV_DOCKER_DIR UGV_LOW_LEVEL UGV_HIGH_LEVEL
+export UGV_REPO UGV_PROJECT UGV_DOCKER_DIR UGV_HIGH_LEVEL
 
 # ── Output ───────────────────────────────────────────────────────────────────
 # Colour only when a terminal is attached, so piping to a log file gives a log
@@ -120,7 +110,7 @@ in_container() {
 # metatrafficUnicastLocatorList, and that REPLACES the default locator set —
 # multicast included — while initialPeersList without a port sweeps only the
 # first few participant indices. On a machine running one or two nodes that is
-# invisible. Run the agent, two viewers, a camera and a LiDAR at once and the
+# invisible. Run the V6X node, two viewers, a camera and a LiDAR at once and the
 # later participants fall outside the sweep: the low-numbered ones work, the
 # high-numbered ones report a publisher they can never receive from. The camera
 # showed exactly that — "NO FRAMES" against a topic with a live publisher.
@@ -182,8 +172,8 @@ ugv_daemon_guard() {
 # vendor library from the screen. Here that is Mesa, for an AMD Rembrandt — and
 # inside the container Mesa cannot open /dev/dri/renderD*, which is group
 # `render`, a group the container user is not in. So it fell back to swrast and
-# rendered on the CPU. Measured with voxel.sh up: rviz2 at 238% CPU, then 495%
-# once the voxel boxes were drawing, the heaviest process on the machine —
+# rendered on the CPU. Measured with a 3-D occupancy view up: rviz2 at 238% CPU,
+# then 495% once its boxes were drawing, the heaviest process on the machine —
 # heavier than FAST-LIO2, and competing with it for the same cores.
 #
 # The RTX 4060 was sitting beside it. NVIDIA's PRIME render offload sends rviz's
@@ -306,7 +296,7 @@ source_ros() {
   # Rebuilding to add 13 MB re-runs every stage above it, PyTorch included. So
   # the packages are unpacked into install/_link instead, which is inside the
   # SAME named volume as the workspace overlay and is therefore already mounted
-  # by every service. One image still — camera, imu, gnss, fastlio2, voxel and
+  # by every service. One image still — camera, fastlio2, the terrain map and
   # the console all run from ugv:dev and all see this.
   #
   # It is a bridge, not a design. After the next image rebuild, delete the
@@ -509,10 +499,10 @@ find_python() {
 #     $ seq 1 100000 | grep -q "^5$" && echo yes || echo no
 #     no
 #
-# That is what made every viewer say "the board never appeared on the graph"
-# while `ros2 topic info` was printing "Publisher count: 1" right next to it:
-# agent_running could never return true, so each script started another agent,
-# fought for the serial port, and timed out.
+# That is what once made every viewer say "the board never appeared on the
+# graph" while `ros2 topic info` was printing "Publisher count: 1" right next to
+# it: the liveness check could never return true, so each script started
+# another bridge to the board, fought for the serial port, and timed out.
 #
 # Command substitution has no pipe to break. Capture, then match.
 #
@@ -524,133 +514,12 @@ out_matches() {
   printf '%s' "${out}" | grep -qE -- "${pattern}"
 }
 
-# ── The micro-ROS agent, started for you ─────────────────────────────────────
-#
-#   ensure_agent            starts it if the board's topics are not already there
-#
-# The board speaks XRCE-DDS; the agent turns that into ROS 2. Nothing above it
-# works without one — and asking someone who wanted to look at their IMU to go
-# and start a separate program first is a bad answer. So the sensor scripts call
-# this, and it does whatever is needed.
-#
-# It is a NO-OP when the topics are already live, so running two viewers at once
-# does not start two agents fighting over one serial port.
-#
-# The agent lives in the container. It is started there even when the caller is
-# on the host: /dev is bind-mounted and the network is shared, so the topics land
-# on the same graph either way — provided the RMW matches, which is why the image
-# carries both.
-UGV_AGENT_PID=""
-
-stop_agent() {
-  [ -n "${UGV_AGENT_PID}" ] || return 0
-  kill "${UGV_AGENT_PID}" 2>/dev/null || true
-  UGV_AGENT_PID=""
-}
-
-agent_running() {
-  # A LIVE PUBLISHER, not just a topic name.
-  #
-  # `ros2 topic list` keeps showing a topic for a while after the process that
-  # published it has gone: the name lingers in the discovery cache. Checking the
-  # name therefore says "the agent is up" about an agent that died a minute ago,
-  # ensure_agent declines to start a new one, and every viewer shows NO DATA
-  # against a topic list that looks perfectly healthy.
-  #
-  # Publisher count is the question actually being asked.
-  # A MESSAGE, not a topic name and not a publisher count. Both of those linger
-  # in the discovery cache after the publisher has gone, so both declare a dead
-  # agent healthy — ensure_agent then declines to start a new one and every
-  # window shows NO DATA against a graph that looks perfectly fine.
-  local py
-  py="$(find_python rclpy 2>/dev/null)" || return 1
-  "${py}" "${UGV_PROJECT}/tools/monitor/board_alive.py" 6 >/dev/null 2>&1
-}
-
-ensure_agent() {
-  local dev="${1:-$(find_mcu 2>/dev/null)}"
-
-  if agent_running; then
-    ok "the board's topics are already on the graph"
-    return 0
-  fi
-
-  [ -n "${dev}" ] && [ -e "${dev}" ] || {
-    warn "no board found — nothing to bridge"
-    return 1
-  }
-
-  # A board running a bring-up firmware speaks text, not XRCE-DDS, and no agent
-  # will ever get a session out of it. Say so instead of waiting.
-  local kind
-  kind="$(probe_firmware "${dev}" 3)"
-  if [ "${kind}" != "uros" ]; then
-    warn "the board is running a ${kind} firmware, not the flight one"
-    step "flashing sensor_hub so it can speak ROS 2"
-    "${UGV_REPO}/scripts/ugv.sh" flash sensor_hub >/dev/null 2>&1 \
-      || { warn "flash failed — is anything else holding the ST-LINK?"; return 1; }
-    sleep 3
-  fi
-
-  # ONE starter at a time. Two viewers opened together both find no agent, both
-  # try to start one, and they fight over a serial port only one can hold — so
-  # neither gets a session and both report the board missing. The loser here
-  # waits for the winner instead.
-  local lock="${TMPDIR:-/tmp}/ugv_agent.lock"
-  if ! mkdir "${lock}" 2>/dev/null; then
-    step "another viewer is already starting the agent — waiting for it"
-    local w
-    for w in $(seq 1 60); do
-      sleep 1
-      agent_running && { ok "the board is on the graph"; return 0; }
-    done
-    warn "the other viewer never brought the board up"
-    return 1
-  fi
-  # The lock is this process's responsibility from here on.
-  trap 'rmdir "'"${lock}"'" 2>/dev/null; stop_agent' EXIT INT TERM
-
-  step "starting the micro-ROS agent on ${dev}"
-  if in_container; then
-    ros2 run micro_ros_agent micro_ros_agent serial --dev "${dev}" -b 115200 \
-      >/tmp/ugv_agent.log 2>&1 &
-  else
-    # A normal background child, NOT setsid: setsid gives the agent a new
-    # session and a different pid, so $! names a process that has already gone
-    # and stop_agent would kill nothing — leaving an agent holding the serial
-    # port after the window closed, which the next run then cannot open.
-    "${UGV_REPO}/scripts/ugv.sh" run/uros.sh "${dev}" \
-      >/tmp/ugv_agent.log 2>&1 &
-  fi
-  UGV_AGENT_PID=$!
-
-  # 45 s, not 20. Starting the agent on the host is instant; starting it in the
-  # container means pulling up a compose service first, and 20 s expired while
-  # it was still coming up — printing "the board never appeared" seconds before
-  # it did, which is worse than saying nothing.
-  local i
-  for i in $(seq 1 45); do
-    sleep 1
-    if agent_running; then
-      rmdir "${lock}" 2>/dev/null || true
-      ok "the board is on the graph"
-      return 0
-    fi
-  done
-
-  rmdir "${lock}" 2>/dev/null || true
-  warn "the agent started but the board never appeared on the graph"
-  step "its log: /tmp/ugv_agent.log"
-  step "check the board is talking:  ./scripts/run/inspect/diagnose.sh"
-  return 1
-}
-
 # ── The LiDAR, started for you ───────────────────────────────────────────────
 #
 #   ensure_lidar [--for-lio]    starts the driver if it is not already streaming
 #
-# Same reasoning as ensure_agent: a node that cannot work without the sensor
-# should start the sensor, not print instructions. It is also the only place
+# A node that cannot work without the sensor should start the sensor, not print
+# instructions. It is also the only place
 # that knows the format rule — FAST-LIO2 needs CustomMsg, everything else needs
 # PointCloud2, and the two cannot coexist because one driver holds the ports.
 UGV_LIDAR_PID=""
@@ -688,9 +557,6 @@ ugv_release() {
         # so the work here is making sure it did. An orphaned capture node keeps
         # the LED on and the device busy for the next run.
         pkill -f "/capture_node[.]py( |$)" 2>/dev/null || true
-        ;;
-      agent)
-        stop_agent
         ;;
     esac
   done
@@ -740,7 +606,7 @@ ugv_teardown_container() {
 # every process in every container — `pgrep` on the host lists the driver by its
 # /workspace/... path — but a container sees only its own. So the question
 # "is a driver holding the sensor" gets a false NO when it is asked from inside
-# one `docker compose run` about a driver started by a different one: voxel.sh
+# one `docker compose run` about a driver started by a different one: fastlio2.sh
 # checking for a lidar.sh left running in another terminal, say.
 #
 # (This comment once blamed the host for that blindness, and the "could not
@@ -877,6 +743,57 @@ ensure_lidar() {
   return 1
 }
 
+# ── FAST-LIO2's TF bridge, from the URDF ────────────────────────────────────
+# FAST-LIO2 publishes camera_init -> body, with both names compiled in. Two
+# static transforms tie that to the vehicle:
+#
+#     odom -> camera_init   where the LiDAR's IMU was at the start, seen from the
+#                           ground under the vehicle (odom's origin, REP-105)
+#     body -> base_link     the IMU's pose on the vehicle, inverted
+#
+# so odom -> camera_init -> body -> base_link -> every sensor resolves. BOTH come
+# from the URDF through ugv/tools/urdf/mount.py, rotation included: the MID-360
+# hangs upside down on the rear hoop, and the hard-coded, translation-only
+# bridge this replaces would have hung the map upside down with it.
+#
+# Starts two static_transform_publisher in the background; their PIDs are in
+# UGV_LIO_BRIDGE_PIDS for stop_lio_bridge. Needs source_ros (and xacro, which the
+# container has). Returns 1, saying why, when the URDF cannot be read.
+UGV_LIO_BRIDGE_PIDS=""
+
+start_lio_bridge() {
+  local bridge a b
+  if ! bridge="$(python3 "${UGV_PROJECT}/tools/urdf/mount.py" lio-bridge 2>&1)"; then
+    warn "cannot read the LiDAR's mount from the URDF:"
+    echo "${bridge}" | tail -3 | sed 's/^/       /' >&2
+    return 1
+  fi
+  read -r -a a <<< "$(sed -n 1p <<< "${bridge}")"
+  read -r -a b <<< "$(sed -n 2p <<< "${bridge}")"
+  if [ "${#a[@]}" != 7 ] || [ "${#b[@]}" != 7 ]; then
+    warn "mount.py lio-bridge printed something unexpected: ${bridge}"
+    return 1
+  fi
+  ros2 run tf2_ros static_transform_publisher \
+    --x "${a[0]}" --y "${a[1]}" --z "${a[2]}" \
+    --qx "${a[3]}" --qy "${a[4]}" --qz "${a[5]}" --qw "${a[6]}" \
+    --frame-id odom --child-frame-id camera_init >/dev/null 2>&1 &
+  UGV_LIO_BRIDGE_PIDS="$!"
+  ros2 run tf2_ros static_transform_publisher \
+    --x "${b[0]}" --y "${b[1]}" --z "${b[2]}" \
+    --qx "${b[3]}" --qy "${b[4]}" --qz "${b[5]}" --qw "${b[6]}" \
+    --frame-id body --child-frame-id base_link >/dev/null 2>&1 &
+  UGV_LIO_BRIDGE_PIDS="${UGV_LIO_BRIDGE_PIDS} $!"
+  step "TF: odom -> camera_init -> body -> base_link (LiDAR $(printf '%.2f' "${a[2]}") m up, from the URDF)"
+}
+
+stop_lio_bridge() {
+  [ -n "${UGV_LIO_BRIDGE_PIDS}" ] || return 0
+  # shellcheck disable=SC2086
+  kill ${UGV_LIO_BRIDGE_PIDS} 2>/dev/null || true
+  UGV_LIO_BRIDGE_PIDS=""
+}
+
 # ── FAST-LIO2, started for you ───────────────────────────────────────────────
 # The EKF fuses odometry it does not produce. Starting without it yields a node
 # that advertises /odometry/filtered and publishes nothing, which reads as an
@@ -911,29 +828,6 @@ ensure_lio() {
   return 1
 }
 
-# ── Serial device ────────────────────────────────────────────────────────────
-# /dev/ugv_mcu is the udev alias; ttyACM0 is what you get before the rules are
-# installed. Resolving it here means no script has to hardcode either.
-find_mcu() {
-  local d
-  # /dev/ugv_mcu FIRST — the udev symlink, which follows the board whatever
-  # number the kernel gave it. The ttyACM fallbacks are for a machine where
-  # scripts/setup/machine/udev.sh has not been run; they are a convenience, not the
-  # answer, because ttyACM0 is whichever USB serial device enumerated first.
-  for d in "${UGV_DEVICE:-}" /dev/ugv_mcu; do
-    [ -n "${d}" ] && [ -e "${d}" ] && { echo "${d}"; return 0; }
-  done
-  # The ttyACM fallbacks accept an ST-LINK ONLY (USB vendor 0483). The CUAV V6X
-  # is a ttyACM too, and this used to return it: tablet_teleop.sh then started
-  # the micro-ROS agent on the flight controller's port, and ensure_agent tried
-  # to flash STM32 firmware at it.
-  for d in /dev/ttyACM0 /dev/ttyACM1 /dev/ttyACM2 /dev/ttyACM3; do
-    [ -e "${d}" ] || continue
-    [ "$(cat "/sys/class/tty/${d##*/}/device/../idVendor" 2>/dev/null)" = "0483" ] \
-      && { echo "${d}"; return 0; }
-  done
-  return 1
-}
 
 # ── The flight controller ────────────────────────────────────────────────────
 # The CUAV V6X (or any PX4/ArduPilot board), by its by-id name — stable across
@@ -1040,70 +934,5 @@ camera_label() {
   esac
 }
 
-# ── What is on the board right now? ──────────────────────────────────────────
-# Listens for a couple of seconds and reports which sentences arrive. This is
-# what lets `run/imu.sh` flash only when it has to: reflashing a board that is
-# already correct wastes thirty seconds every time and adds a power cycle to a
-# vehicle that was working.
-#
-# ── What is on the board? ────────────────────────────────────────────────────
-#
-# There is no text protocol to grep for any more. The flight firmware speaks
-# micro-ROS, which is BINARY, and the bring-up firmwares print plain lines for a
-# human. So the classification is by what the bytes LOOK like:
-#
-#   mostly printable, with [   1234] timestamps  ->  a bring-up firmware
-#   mostly non-printable                          ->  micro-ROS (sensor_hub)
-#   nothing at all                                ->  blank, or not running
-#
-# Crude, and right for the one question it answers: "do I need to reflash before
-# this script can do its job".
-probe_firmware() {
-  local dev="${1}" secs="${2:-3}" tmp printable total
-  tmp="$(mktemp)"
-  stty -F "${dev}" 115200 raw -echo 2>/dev/null || { rm -f "${tmp}"; echo "none"; return 1; }
-  timeout "${secs}" cat "${dev}" > "${tmp}" 2>/dev/null || true
 
-  total="$(wc -c < "${tmp}")"
-  if [ "${total}" -lt 16 ]; then rm -f "${tmp}"; echo "silent"; return 0; fi
 
-  printable="$(tr -dc '[:print:][:space:]' < "${tmp}" | wc -c)"
-  rm -f "${tmp}"
-
-  # 90%: micro-ROS frames carry readable topic names, so "some printable bytes"
-  # is not enough to call it text.
-  if [ $((printable * 100 / total)) -ge 90 ]; then echo "text"; else echo "uros"; fi
-}
-
-# Is the board running the kind of firmware this script needs?
-#   board_has uros /dev/ttyACM0
-board_has() {
-  [ "$(probe_firmware "${2}" "${3:-3}")" = "${1}" ]
-}
-
-# Flash `project` unless the board already runs the right KIND of firmware.
-#   ensure_firmware imu text /dev/ttyACM0
-ensure_firmware() {
-  local project="${1}" want="${2}" dev="${3}" seen
-
-  step "checking what is on the board"
-  seen="$(probe_firmware "${dev}" 3)"
-
-  if [ "${seen}" = "${want}" ]; then
-    case "${want}" in
-      uros) ok "already running micro-ROS firmware" ;;
-      text) ok "already running a bring-up firmware" ;;
-    esac
-    return 0
-  fi
-
-  case "${seen}" in
-    silent) warn "board is silent — flashing ${project}" ;;
-    uros)   warn "board is running micro-ROS; ${project} needs the port to itself" ;;
-    text)   warn "board is running a bring-up firmware, not ${project}" ;;
-  esac
-
-  step "flashing ${project}"
-  "${UGV_REPO}/scripts/ugv.sh" flash "${project}" || die "flash failed"
-  sleep 2
-}

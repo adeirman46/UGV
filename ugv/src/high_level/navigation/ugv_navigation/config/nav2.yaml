@@ -1,9 +1,9 @@
-# Nav2 — Nodes 3, 6, 7 and 8.
+# Nav2 — Stage E of the plan (docs/semantic_navigation.md).
 #
-#   Node 3  STVL voxel layer          LiDAR obstacles in 3-D
-#   Node 6  + the terrain layer       /ugv/terrain/costmap: elevation + VLM/SAM 3.1 risk, MAX
-#   Node 7  Smac Hybrid-A*            a path a skid-steer can actually drive
-#   Node 8  MPPI on the GPU, 50 Hz    smooth v and omega, no stop-and-go
+#   costmaps          /ugv/terrain/costmap: elevation_mapping_cupy's elevation +
+#                     the VLM/SAM 3.1 risk, max(geometric, semantic) — Stage D
+#   Smac Hybrid-A*    a path a skid-steer can actually drive (global)
+#   MPPI, 50 Hz       DiffDrive model: smooth v and omega, no stop-and-go (local)
 #
 # ── The vehicle's numbers, all in one place ─────────────────────────────────
 #
@@ -185,13 +185,17 @@ planner_server:
 #                  0..99, so MPPI prefers the dirt trail over the tall grass
 #                  instead of seeing both as free. trinary_costmap: false is what
 #                  keeps the grades; true would collapse them to free/lethal.
-#   stvl_layer     the LiDAR's own 3-D voxels: anything the vehicle would hit,
-#                  overhangs included, decaying when no longer seen.
 #
-# The terrain node publishes in `odom`, robot-centric, 24 m at 0.10 m — the
+# It is the ONLY obstacle source, as the plan has it: the LiDAR's geometry is
+# already in it (steps, slopes, overhangs below the vehicle's height — lethal),
+# and the semantic layer can only add to it, never clear a LiDAR obstacle.
+#
+# The terrain node publishes in `odom`, robot-centric, 20 m at 0.10 m — the
 # same window as the local costmap. Volatile QoS (map_subscribe_transient_local:
 # false): it is a stream, not a latched map, and a transient-local subscription
-# to a volatile publisher matches nothing, silently.
+# to a volatile publisher matches nothing, silently. The global costmap sees the
+# same 20 m window as it moves; beyond it is unknown, which Smac may plan
+# through (allow_unknown) and replans as the window shows what is there.
 
 local_costmap:
   local_costmap:
@@ -202,13 +206,13 @@ local_costmap:
       global_frame: odom
       robot_base_frame: base_link
       rolling_window: true
-      width: 24
-      height: 24
+      width: 20                   # = the terrain map (terrain.yaml size_m)
+      height: 20
       resolution: 0.1
       footprint: "[[1.28, 0.82], [1.28, -0.82], [-1.28, -0.82], [-1.28, 0.82]]"
       footprint_padding: 0.05
       trinary_costmap: false      # keep the terrain layer's grades (see above)
-      plugins: [terrain_layer, stvl_layer, inflation_layer]
+      plugins: [terrain_layer, inflation_layer]
 
       terrain_layer:
         plugin: nav2_costmap_2d::StaticLayer
@@ -217,56 +221,6 @@ local_costmap:
         map_subscribe_transient_local: false
         subscribe_to_updates: false
         transform_tolerance: 0.2
-
-      stvl_layer:
-        plugin: spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer
-        enabled: true
-        voxel_decay: 3.0          # seconds a voxel survives unobserved
-        decay_model: 0            # linear
-        voxel_size: 0.1
-        track_unknown_space: true
-        mark_threshold: 0
-        update_footprint_enabled: true
-        combination_method: 1     # MAX
-        origin_z: 0.0
-        # ON. The grid is the thing being reasoned about, and a costmap that
-        # disagrees with the LiDAR is not diagnosable from the 2-D projection
-        # alone — you need to see which voxels were marked and which decayed.
-        # It costs a MarkerArray at update_frequency and nothing else.
-        publish_voxel_map: true
-        transform_tolerance: 0.2
-        mapping_mode: false
-
-        # The LiDAR only. The camera's view of the ground reaches this costmap
-        # through terrain_layer, already fused with the elevation map — not as
-        # points in this grid.
-        observation_sources: livox_cloud
-        livox_cloud:
-          data_type: PointCloud2
-          topic: /livox/lidar
-          marking: true
-          clearing: true
-          obstacle_range: 20.0
-          # 0.2 m: below this is the ground itself, and marking the ground as an
-          # obstacle stops the vehicle where it is standing.
-          min_obstacle_height: 0.2
-          # 1.8 m, and it must NOT be lower. The vehicle is 1.753 m tall to the
-          # top of the mast — measured off the CAD — so anything below that is
-          # something it collides with, not something it drives under. A ceiling
-          # of 1.2 m would have quietly deleted every overhang that could take
-          # the mast off.
-          #
-          # The cost of a ceiling this high is that the LiDAR, at 1.089 m with a
-          # 59 degree vertical field of view, sees the vehicle's own mast. That
-          # is what update_footprint_enabled above is for: voxels inside the
-          # footprint are cleared every update, and the mast is inside it.
-          # Widen the footprint and this stops being true.
-          max_obstacle_height: 1.8
-          expected_update_rate: 0.3
-          observation_persistence: 0.0
-          inf_is_valid: false
-          voxel_filter: true
-          clear_after_reading: true
 
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
@@ -289,7 +243,7 @@ global_costmap:
       height: 200
       track_unknown_space: true
       trinary_costmap: false      # keep the terrain layer's grades (see above)
-      plugins: [terrain_layer, stvl_layer, inflation_layer]
+      plugins: [terrain_layer, inflation_layer]
 
       terrain_layer:
         plugin: nav2_costmap_2d::StaticLayer
@@ -298,27 +252,6 @@ global_costmap:
         map_subscribe_transient_local: false
         subscribe_to_updates: false
         transform_tolerance: 0.2
-
-      stvl_layer:
-        plugin: spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer
-        enabled: true
-        voxel_decay: 20.0
-        decay_model: 0
-        voxel_size: 0.1
-        track_unknown_space: true
-        combination_method: 1
-        observation_sources: livox_cloud     # the camera is in terrain_layer
-        livox_cloud:
-          data_type: PointCloud2
-          topic: /livox/lidar
-          marking: true
-          clearing: true
-          obstacle_range: 20.0
-          min_obstacle_height: 0.2
-          max_obstacle_height: 1.8
-          expected_update_rate: 0.3
-          voxel_filter: true
-          clear_after_reading: true
 
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer

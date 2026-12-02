@@ -16,9 +16,18 @@
   `sudo ip link set lo multicast on` fixes it and is undone by the next reboot.
   This does not need root and travels with the repository.
 
-  What it does: replaces multicast discovery with an explicit UNICAST peer at
+  What it does: replaces multicast discovery with explicit UNICAST peers on
   127.0.0.1. Every participant announces itself directly to loopback, which
   needs no multicast at all.
+
+  WITH PORTS, one per participant. A peer given without a port is probed only
+  at participant indices 0-4 (Fast DDS's maxInitialPeersRange), so the sixth
+  process started on this machine is found by the first five and by nobody
+  after it: two late starters — FAST-LIO2 and the terrain map, say — never see
+  each other, while both see the simulator that started first. Participant i
+  of domain 0 listens for discovery on UDP 7410 + 2i (the RTPS port formula:
+  7400 + 250 * domain + 10 + 2 * i); 0..63 are listed. Another ROS_DOMAIN_ID
+  needs these ports moved by 250 per domain.
 
   It is localhost-only by construction. For a vehicle where the Jetson and a
   laptop must see each other over a network, add the other machine's address as
@@ -36,14 +45,73 @@
               </udpv4>
             </locator>
           </metatrafficUnicastLocatorList>
-
-          <!-- Announce to loopback rather than to a multicast group. -->
+          <!-- Announce to loopback rather than to a multicast group: every
+               participant index 0..63 of domain 0, by port. -->
           <initialPeersList>
-            <locator>
-              <udpv4>
-                <address>127.0.0.1</address>
-              </udpv4>
-            </locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7410</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7412</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7414</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7416</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7418</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7420</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7422</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7424</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7426</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7428</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7430</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7432</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7434</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7436</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7438</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7440</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7442</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7444</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7446</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7448</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7450</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7452</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7454</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7456</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7458</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7460</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7462</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7464</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7466</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7468</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7470</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7472</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7474</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7476</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7478</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7480</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7482</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7484</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7486</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7488</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7490</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7492</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7494</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7496</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7498</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7500</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7502</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7504</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7506</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7508</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7510</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7512</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7514</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7516</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7518</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7520</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7522</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7524</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7526</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7528</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7530</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7532</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7534</port></udpv4></locator>
+            <locator><udpv4><address>127.0.0.1</address><port>7536</port></udpv4></locator>
           </initialPeersList>
         </builtin>
       </rtps>

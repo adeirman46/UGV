@@ -6,10 +6,9 @@
 #   ./scripts/run/operate/tablet_teleop.sh --devices 3       just one
 #   ./scripts/run/operate/tablet_teleop.sh --no-camera       vision already running
 #   ./scripts/run/operate/tablet_teleop.sh --no-semantics    raw video only, no SAM 3.1
-#   ./scripts/run/operate/tablet_teleop.sh --no-board        no V6X / Nucleo attached
+#   ./scripts/run/operate/tablet_teleop.sh --no-board        no V6X attached
 #
-# IMU and GNSS (the map) come from the CUAV V6X on the current vehicle, or the
-# old STM32 Nucleo if that is what is plugged in. The JOYSTICK drives the Teensy
+# IMU and GNSS (the map) come from the CUAV V6X. The JOYSTICK drives the Teensy
 # only through ugv_gcs_bridge with accept_cmd_vel: true and its two speed scales
 # measured — see docs/howto.md. Until then the console shows, it does not drive.
 #   ./scripts/run/operate/tablet_teleop.sh --port 8081
@@ -91,7 +90,7 @@ if [ -z "${DEVICES}" ]; then
     DEVICES="$("${PY_LIST}" \
       "${UGV_PROJECT}/src/high_level/sensing/ugv_camera/scripts/v4l2_devices.py" \
       2>/dev/null | awk '$1 ~ /^\/dev\/video[0-9]+$/ && $2 == "YES" {
-        gsub(/[^0-9]/, "", $1); print $1 }' | paste -sd, -)"
+        gsub(/[^0-9]/, "", $1); print $1 }' | paste -sd, - || true)"
   fi
   [ -n "${DEVICES}" ] || DEVICES="0"
 fi
@@ -164,74 +163,44 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
-# ── The board ───────────────────────────────────────────────────────────────
+# ── The board: the CUAV V6X ─────────────────────────────────────────────────
 #
-# The micro-ROS agent, started here for exactly the reason the cameras are: the
-# console is not usable without it, and running it in a second terminal is the
-# thing this script exists to remove.
+# ugv_fcu, started here for exactly the reason the cameras are: the console's
+# map has no position without it, and running it in a second terminal is the
+# thing this script exists to remove. It owns the V6X's USB port and publishes
+# /ugv/imu/data and /ugv/gnss/fix.
 #
-# What crosses this link is not a detail. The STM32 publishes gnss/fix,
-# imu/data, odom and odom/fused, and it SUBSCRIBES to /cmd_vel. With no agent,
-# the board is plugged in, powered, flashed — and absent from the ROS graph. The
-# map has no position and the joystick moves nothing.
+# Started only if nobody publishes the IMU yet — the console subscribing to a
+# topic creates it, so the names are always present and the publisher count is
+# the only tell. imu/data is the liveness test rather than gnss/fix,
+# deliberately: the IMU publishes from the moment the V6X boots, while GNSS
+# needs a sky view and a fix, so a missing GPS must not read as a missing board.
 #
-# Both halves fail SILENTLY, which is why this went unnoticed: the console
-# subscribing to a topic creates it, so the names are all present and the
-# counters are the only tell. Measured on this vehicle before the block below
-# existed, with the Nucleo connected the whole time:
-#
-#   /ugv/gnss/fix   Publisher count: 0   Subscription count: 1
-#   /cmd_vel        Publisher count: 1   Subscription count: 0
-#
-# imu/data is the liveness test rather than gnss/fix, deliberately: the IMU
-# publishes from the moment the board boots, while GNSS needs a sky view and a
-# fix, so a missing GPS must not be reported as a missing board.
-#
-# Not fatal without a board. Video and the risk view are worth having on their
-# own, and a vehicle on the bench with no MCU is a normal thing to look at.
+# Not fatal without it. Video and the risk view are worth having on their own,
+# and a vehicle on the bench with no V6X is a normal thing to look at.
 if [ "${START_BOARD}" = "1" ]; then
   if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
-    ok "the board is already on the graph"
+    ok "the V6X is already on the graph"
   elif find_fcu >/dev/null 2>&1; then
-    FCU_BOARD=1
     ensure_fcu || true
     [ -n "${UGV_FCU_PID}" ] && PIDS+=("${UGV_FCU_PID}")
-  elif MCU="$(find_mcu 2>/dev/null)" && [ -n "${MCU}" ]; then
-    step "starting the micro-ROS agent on ${MCU}"
-    HOST=1 "${UGV_REPO}/scripts/run/module/uros.sh" "${MCU}" >/dev/null 2>&1 &
-    PIDS+=("$!")
-    # The board announces its entities on connect, which takes a moment and is
-    # not instant on a cold boot. Wait for the IMU rather than sleeping.
-    for _ in $(seq 1 20); do
-      out_matches 'Publisher count: [1-9]' timeout 2 ros2 topic info /ugv/imu/data && break
-      sleep 1
-    done
-  else
-    MCU=""
   fi
 
   if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
-    if [ "${FCU_BOARD:-0}" = "1" ]; then
-      ok "V6X: telemetry in"
-      step "the joystick drives only via ugv_gcs_bridge with accept_cmd_vel (docs/howto.md)"
-    else
-      ok "board: telemetry in, /cmd_vel out"
-    fi
-    # Said separately from the board, because they fail separately. A board on
+    ok "V6X: telemetry in"
+    step "the joystick drives only via ugv_gcs_bridge with accept_cmd_vel (docs/howto.md)"
+    # Said separately from the board, because they fail separately. A V6X on
     # the graph with no GNSS fix is a working vehicle under a roof.
     if out_matches 'Publisher count: [1-9]' timeout 4 ros2 topic info /ugv/gnss/fix; then
       ok "gnss: /ugv/gnss/fix"
     else
       warn "no GNSS fix yet — the map will follow the tablet's own position"
-      step "the receiver needs a sky view; check it:  ./scripts/run/inspect/dashboard.sh"
+      step "the receiver needs a sky view; check it:  ./scripts/run/module/fcu.sh --probe"
     fi
-  elif [ -n "${MCU:-}" ]; then
-    warn "the agent started on ${MCU} but the board never appeared"
-    step "is it flashed?  ./scripts/ugv.sh flash sensor_hub"
-    step "watch the link:  ./scripts/run/module/uros.sh --verbose"
   else
-    warn "no V6X (or STM32) on USB — no position on the map"
-    step "plug the V6X in, then restart this. Or --no-board to say you meant it."
+    warn "no V6X on USB — no position on the map"
+    step "plug the V6X in (and close QGroundControl, which holds its port), then restart this."
+    step "Or --no-board to say you meant it."
   fi
 fi
 

@@ -7,8 +7,6 @@ the Android GCS. Every section is one task, laid out the same way:
 - what you should see;
 - what to do if you don't.
 
-The older STM32 workflow is in [running.md](running.md).
-
 ## Three things to know first
 
 **1. Everything runs in Docker, and the scripts take you there.** You run every
@@ -50,10 +48,11 @@ nothing has eight suspects.
 | keep QGroundControl open while the node runs | close QGC, start the node, reopen QGC | [3](#3-the-cuav-v6x-gps-and-imu) |
 | check the LiDAR | `run/module/lidar.sh --check` | [4](#4-lidar-and-camera) |
 | check a camera | `run/module/camera.sh --list` | [4](#4-lidar-and-camera) |
-| see where the vehicle is on a map | `run/system/ekf_gps_imu.sh` | [5](#5-where-is-the-vehicle) |
 | run LiDAR odometry | `run/system/fastlio2.sh` | [5](#5-where-is-the-vehicle) |
 | start, test or stop the VLM | `run/module/vlm.sh` | [6](#6-the-vlm) |
 | watch the VLM + SAM 3.1 on the camera | `run/module/sam3.sh` | [7](#7-sam-31) |
+| see the semantic elevation map work, no hardware | `run/system/terrain.sh --check` | [8](#8-the-semantic-terrain-map) |
+| run the map on the simulator | `run/sim/forest.sh`, `fastlio2.sh --sim`, `terrain.sh --sim` | [8](#8-the-semantic-terrain-map) |
 | run the whole semantic terrain stack | `run/system/semantic_terrain.sh` | [8](#8-the-semantic-terrain-map) |
 | drive from the Android GCS | `run/operate/gcs_bridge.sh` | [9](#9-drive-it) |
 | emergency stop | `ros2 topic pub … /ugv/estop …` | [9](#9-drive-it) |
@@ -118,11 +117,13 @@ python3 ugv/src/high_level/sensing/ugv_fcu/test/test_conversions.py        # NED
 python3 ugv/src/high_level/control/ugv_gcs_bridge/test/test_channels.py    # GCS mapping == the Pi's
 ```
 
-The other two need numpy and torch, which the container has and the host does not:
+The others need numpy, CuPy and the GPU, which the container has and the host
+does not:
 
 ```bash
 ./scripts/ugv.sh python3 /workspace/ugv/src/high_level/perception/ugv_semantics/test/test_semantics.py
-./scripts/ugv.sh python3 /workspace/ugv/src/high_level/mapping/ugv_terrain/test/test_terrain_map.py
+./scripts/run/system/terrain.sh --test      # the semantic elevation map: 34 tests, GPU
+./scripts/run/system/terrain.sh --check     # the map node end to end, no hardware
 ```
 
 ## 3. The CUAV V6X, GPS and IMU
@@ -177,13 +178,12 @@ The MID-360 is an Ethernet device. If `--check` says no interface holds a
 ## 5. Where is the vehicle?
 
 ```bash
-./scripts/run/system/ekf_gps_imu.sh       # V6X GNSS + IMU fused, on a map
 ./scripts/run/system/fastlio2.sh          # LiDAR-inertial odometry + rviz
+./scripts/run/system/localization.sh      # + the V6X's GPS: map -> odom
 ./scripts/run/system/fastlio2.sh --save-map    # ...and keep the map in outputs/map_pcd/
 ./scripts/run/inspect/map.sh              # look at a saved map
 ```
 
-`ekf_gps_imu.sh` starts the V6X node itself if nothing publishes the IMU yet.
 `fastlio2.sh` starts the LiDAR in the mode FAST-LIO2 needs, and bridges its
 frames to `odom → base_link`.
 
@@ -306,6 +306,54 @@ sudo journalctl -k --since "-10min" | grep -E "usb 3-|uvcvideo"
 
 ## 8. The semantic terrain map
 
+The map is **elevation_mapping_cupy** (ETH), as the plan has it: its GPU height
+filter, and the camera's risk fused into its semantic (MEM) layer. It is
+vendored at a pin and used as a library inside `ugv_terrain`; its own ROS 2 node
+is not used, and
+[semantic_navigation.md](semantic_navigation.md#how-the-lidar-and-the-camera-become-one-map)
+says why. Once, on a new machine:
+
+```bash
+./scripts/setup/assets/vendor_elevation_mapping.sh   # the source, at the pin, + the CuPy wheel
+./scripts/ugv.sh image                               # CuPy into the image
+./scripts/ugv.sh build
+./scripts/run/system/terrain.sh --check              # PASS / FAIL, no hardware
+```
+
+`--check` runs the real node on what the upside-down MID-360 on the rear hoop
+would return (ray-cast from the URDF: the ground, a rock, the vehicle's own
+deck) and a risk image, and checks the costmap it publishes: the rock lethal,
+the camera's risk on the right sides, the ground behind the deck unknown, the
+vehicle not mapped as an obstacle, and the update time.
+
+On the simulator, the same nodes on simulated scans:
+
+```bash
+./scripts/run/sim/forest.sh --headless
+./scripts/run/system/fastlio2.sh --sim --no-gui
+./scripts/run/system/terrain.sh --sim
+```
+
+The simulated vehicle does not drive on the DGX's Gazebo (Harmonic) yet — its
+pose stays put while `/sim/odom` counts metres — so this shows the map from a
+standing start.
+
+The LiDAR and the camera hang on the rear hoop: the MID-360 upside down, the
+IMX900 3 cm above it, the CCTV camera 15 cm below it. Once they are mounted,
+and before the map can be trusted:
+
+```bash
+./scripts/ugv.sh python3 /workspace/ugv/tools/urdf/mount.py report   # what the URDF says
+./scripts/run/module/lidar.sh --mount-check     # vehicle on level ground: real height and tilt
+./scripts/run/module/camera.sh --calibrate      # the lens, with a printed checkerboard
+```
+
+The mount check prints the lines to paste into `ugv.urdf.xacro`. Everything
+else (FAST-LIO2's TF bridge, the map's self-filter, the deck occlusion) follows
+from the URDF by itself. Then run `test_geometry_consistency.py` in the
+container; it says if a config fell behind. The whole story is in
+[the sensor cluster on the rear hoop](semantic_navigation.md#the-sensor-cluster-on-the-rear-hoop).
+
 ```bash
 ./scripts/run/module/vlm.sh                    # on the host, first
 ./scripts/run/system/semantic_terrain.sh       # everything else
@@ -332,7 +380,7 @@ Set the Fixed Frame to `odom`, then add:
 | Display | Topic | Shows |
 |---|---|---|
 | Map | `/ugv/terrain/costmap` | the cost Nav2 will read; grey = unknown |
-| GridMap | `/ugv/terrain/grid_map` | any layer in 3-D: elevation, slope, step, semantic risk |
+| GridMap | `/ugv/terrain/grid_map` | elevation, risk, geometric_cost, cost in 3-D (`gridmap_layers` in terrain.yaml picks them) |
 | Image | `/ugv/semantics/overlay` | what SAM 3.1 found |
 
 ## 9. Drive it
@@ -444,19 +492,3 @@ Logs are what a later fine-tune of SAM or the VLM learns from. Record into
 | the Teensy does nothing | not on the DGX's network | `ping 192.168.8.177`; check `teensy_host` in `gcs_bridge.yaml` |
 | the GCS drives nothing | wrong address or port | `gcs_bridge.sh --verbose` shows every packet; the GCS must send to the DGX's IP on 4210 |
 | the image build fails | a dropped download | run `./scripts/setup/machine/dgx.sh` again; it resumes |
-
-## Retired with the STM32
-
-These scripts are for the old Nucleo board and do nothing on the current vehicle.
-
-| Old | Use instead |
-|---|---|
-| `run/module/imu.sh`, `run/module/gps.sh` | `run/module/fcu.sh` (`--probe` for the numbers) |
-| `run/module/uros.sh`, `run/operate/vehicle.sh` | `run/module/fcu.sh` and `run/operate/gcs_bridge.sh` |
-| `run/operate/teleop.sh` | the Android GCS via `gcs_bridge.sh`, or `/cmd_vel` once section 10 is done |
-| `run/inspect/diagnose.sh` | `fcu.sh --probe`, then the table above |
-| `ugv.sh flash …` | nothing to flash: the V6X runs PX4, and the Teensy has its own firmware |
-
-The scripts that can use either board (`ekf_gps_imu.sh`, `tablet_teleop.sh`,
-`dashboard.sh`) now take the V6X. They never mistake it for the STM32: only a
-real ST-LINK counts as one.

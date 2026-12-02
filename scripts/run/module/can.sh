@@ -13,10 +13,10 @@
 #   /ugv/odom/wheel   nav_msgs/Odometry   from the sprocket speeds
 #   /diagnostics      the fault levels, in words
 #
-# MOTOR COMMANDS DO NOT GO THROUGH HERE. They go to the STM32 over micro-ROS,
-# which owns the e-stop and the 300 ms brake-on-silence. A second thing writing
-# to this bus would be a second thing that can move the vehicle, with none of
-# those rules.
+# MOTOR COMMANDS DO NOT GO THROUGH HERE. The tracks are driven through the
+# CUAV V6X -> S.Bus -> Teensy path, which owns the failsafes. A second thing
+# writing to this bus would be a second thing that can move the vehicle, with
+# none of those rules.
 # ── Load the shared library ─────────────────────────────────────────────────
 _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 # shellcheck source=../lib/common.sh
@@ -45,7 +45,7 @@ fi
 ip link show "${IFACE}" >/dev/null 2>&1 || die "no interface called ${IFACE}.
        A USB-CAN adapter appears as can0 once plugged in; an MCP2515 needs a
        device-tree overlay. Bring it up with:  ./scripts/run/module/can.sh --up
-       Wiring and which transceiver to buy: docs/canbus.md"
+       The bus itself: docs/reference/can-communication-protocol.pdf"
 
 # An interface that is DOWN reads exactly like a silent bus.
 state="$(ip -details link show "${IFACE}" 2>/dev/null | grep -oE 'state [A-Z-]+' | head -1)"

@@ -28,7 +28,7 @@ repos:
     hooks:
       - id: clang-format
         types_or: [c, c++]
-        exclude: '\.pio/|/build/|/install/'
+        exclude: '\.pio/|/build/|/install/|/vendor/'
 
   - repo: https://github.com/koalaman/shellcheck-precommit
     rev: v0.10.0

@@ -6,6 +6,8 @@
 #   ./scripts/run/module/camera.sh --no-gui        on a vehicle
 #   ./scripts/run/module/camera.sh --list          which /dev/video* can capture
 #   ./scripts/run/module/camera.sh --size 1280x720
+#   ./scripts/run/module/camera.sh --calibrate     the lens: a checkerboard, a live window
+#                                                 (--board 9x6 --square 0.025 --model fisheye|pinhole)
 #
 # What the camera MEANS is not here. The plan's semantic stage is the VLM
 # naming the terrain and SAM 3.1 segmenting it:
@@ -40,7 +42,7 @@ UGV_ARGV=("$@")
 ugv_claim camera
 trap ugv_release EXIT INT TERM
 
-DEVICES=""; SIZE=""; GUI=1; LIST=0; HOST=0
+DEVICES=""; SIZE=""; GUI=1; LIST=0; HOST=0; CALIBRATE=0; CAL_ARGS=()
 while [ $# -gt 0 ]; do
   case "${1}" in
     --list)      LIST=1 ;;
@@ -48,11 +50,42 @@ while [ $# -gt 0 ]; do
     --size)      SIZE="${2:?--size needs WxH, e.g. 1280x720}"; shift ;;
     --no-gui)    GUI=0 ;;
     --host)      HOST=1 ;;
-    -h|--help)   sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    # Everything after --calibrate is the calibration tool's own options.
+    --calibrate) CALIBRATE=1; shift; CAL_ARGS=("$@"); break ;;
+    -h|--help)   sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *)           die "unknown option: ${1}" ;;
   esac
   shift
 done
+
+# ── The lens ────────────────────────────────────────────────────────────────
+# OpenCV straight on the camera, no ROS: hold a printed checkerboard in front of
+# it and the tool keeps views, fits the lens (fisheye by default — the IMX900's
+# is wide) and writes ugv_camera/config/calibration/<name>.yaml, which the
+# capture node publishes as camera_info and the terrain map projects through.
+# The camera must be free: nothing else may be capturing from it.
+if [ "${CALIBRATE}" = "1" ]; then
+  DEV=""; REST=(); i=0
+  while [ "${i}" -lt "${#CAL_ARGS[@]}" ]; do
+    if [ "${CAL_ARGS[${i}]}" = "--device" ]; then
+      i=$((i + 1)); DEV="${CAL_ARGS[${i}]:-}"
+    else
+      REST+=("${CAL_ARGS[${i}]}")
+    fi
+    i=$((i + 1))
+  done
+  if ! in_container; then
+    DEV="$(camera_device "${DEV}")" || die "no camera found (ls /dev/video*)"
+    if [ "${HOST}" != "1" ]; then
+      relay_to_container --calibrate --device "${DEV}" "${REST[@]}" || true
+      die "the calibration runs in the ugv:dgx container, which could not be started (see above)"
+    fi
+  fi
+  [ -n "${DISPLAY:-}" ] || printf '%s\n' "${REST[@]}" | grep -qx -- "--from-images" \
+    || die "no DISPLAY: the calibration window needs a desktop (export DISPLAY=:1)"
+  heading "lens calibration: $(camera_label "${DEV}")"
+  exec python3 "${UGV_PROJECT}/tools/calib/camera_intrinsics.py" --device "${DEV}" "${REST[@]}"
+fi
 
 # EVERY capture-capable camera by default, not just the first. The window's
 # picker lists every camera the kernel reports, so starting a capture node for
@@ -70,9 +103,14 @@ if [ -z "${DEVICES}" ] && [ "${LIST}" != "1" ]; then
     DEVICES="$("${PY_LIST}" \
       "${UGV_PROJECT}/src/high_level/sensing/ugv_camera/scripts/v4l2_devices.py" \
       2>/dev/null | awk '$1 ~ /^\/dev\/video[0-9]+$/ && $2 == "YES" {
-        gsub(/[^0-9]/, "", $1); print $1 }' | paste -sd, -)"
+        gsub(/[^0-9]/, "", $1); print $1 }' | paste -sd, - || true)"
   fi
-  [ -n "${DEVICES}" ] || DEVICES="0"
+  # `|| true` above: with no camera v4l2_devices.py exits 1, and under
+  # set -e -o pipefail that used to end this script without a word.
+  if [ -z "${DEVICES}" ]; then
+    ls /dev/video* >/dev/null 2>&1 || die "no camera: nothing at /dev/video* (is it plugged in? lsusb)"
+    DEVICES="0"
+  fi
 fi
 
 # --list BEFORE anything else. It asks the kernel what each /dev/video node is,

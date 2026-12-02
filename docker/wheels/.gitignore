@@ -1,0 +1,4 @@
+# Wheels the image build installs from instead of downloading (see
+# docker/deps/install_elevation_mapping.sh). Fetched, not committed.
+*.whl
+parts/

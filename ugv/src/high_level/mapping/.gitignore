@@ -1,0 +1,5 @@
+# elevation_mapping_cupy is cloned, not committed — the pin in
+# elevation_mapping.repos identifies it exactly. `vendor/*`, not `vendor/`: git
+# never descends into an excluded directory, so the negation would be ignored.
+vendor/*
+!vendor/elevation_mapping.repos

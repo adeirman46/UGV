@@ -3,8 +3,7 @@
 #
 #   ./scripts/ugv.sh                 shell inside the right container
 #   ./scripts/ugv.sh build           build the ROS 2 workspace
-#   ./scripts/ugv.sh build firmware  build all four firmware projects
-#   ./scripts/ugv.sh flash <project> build and flash one: sensor_hub | gnss_rtk | imu | diag
+#   ./scripts/ugv.sh build <pkg>...  just these, and what they need
 #   ./scripts/ugv.sh test            everything checkable without hardware
 #   ./scripts/ugv.sh lint            formatting and shellcheck
 #   ./scripts/ugv.sh up / down       run as a service (for a deployed vehicle)
@@ -55,46 +54,20 @@ _in_build_ros() {
   # three URDF corrections were invisible because install/ was a week stale.
   #
   # With symlinks, editing a non-compiled file IS deploying it.
+  # The NGC base exports OPAL_PREFIX=/usr/local/mpi, which relocates EVERY
+  # OpenMPI wrapper — Ubuntu's /usr/bin/mpicc included — to an include
+  # directory that is not there. PCL -> VTK -> FindMPI then fails its
+  # try_compile in livox_ros_driver2 and fast_lio (see ugv/colcon.meta, which
+  # names Ubuntu's mpicc). Nothing built here uses MPI at run time.
+  unset OPAL_PREFIX
   heading "colcon build ${*:-(everything)}"
   colcon build --symlink-install "${args[@]}"
   ok "built — in a new shell: source ${UGV_WS:-/workspace/ugv}/install/setup.bash"
 }
 
-_in_build_firmware() {   # [project...] [--upload]
-  need_cmd pio
-  local githash upload=0 wanted=()
-  githash="$(git -C "${UGV_REPO}" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
-  git -C "${UGV_REPO}" diff --quiet 2>/dev/null || githash="${githash}+"
-  export UGV_FW_GITHASH="${githash}"
-
-  for a in "$@"; do
-    case "${a}" in
-      --upload) upload=1 ;;
-      diag)     wanted+=(diag_uart_probe) ;;
-      *)        wanted+=("${a}") ;;
-    esac
-  done
-  if [ ${#wanted[@]} -eq 0 ]; then
-    for d in "${UGV_LOW_LEVEL}"/projects/*/; do
-      [ -f "${d}platformio.ini" ] && wanted+=("$(basename "${d}")") || true
-    done
-  fi
-
-  for p in "${wanted[@]}"; do
-    [ -f "${UGV_LOW_LEVEL}/projects/${p}/platformio.ini" ] || die "no such project: ${p}"
-    heading "${p} @ ${UGV_FW_GITHASH}"
-    cd "${UGV_LOW_LEVEL}/projects/${p}"
-    if [ "${upload}" = "1" ]; then pio run -t upload && ok "flashed ${p}"
-    else                            pio run && ok "built ${p}"; fi
-  done
-}
-
 _in_test() {
-  heading "1/2  low-level host tests"
-  local build="${UGV_LOW_LEVEL}/.test-build"
-  cmake -S "${UGV_LOW_LEVEL}/tests" -B "${build}" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build "${build}" -j"$(nproc)" >/dev/null
-  ctest --test-dir "${build}" --output-on-failure
+  heading "1/2  the vehicle's numbers agree (URDF, Nav2, terrain map, FAST-LIO2)"
+  python3 "${UGV_PROJECT}/tests/test_geometry_consistency.py"
 
   heading "2/2  ROS 2 package tests"
   set +u; source "/opt/ros/${ROS_DISTRO}/setup.bash"; set -u
@@ -111,9 +84,10 @@ _in_docs() {
 }
 
 _in_lint() {
-  mapfile -t files < <(find "${UGV_PROJECT}/src" -type f \
+  # Our C++ only: vendored code (FAST-LIO2, the Livox driver) keeps its own style.
+  mapfile -t files < <(find "${UGV_PROJECT}" -type f \
     \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' \) \
-    -not -path '*/.pio/*' -not -path '*/build/*' -not -path '*/install/*')
+    -not -path '*/vendor/*' -not -path '*/build/*' -not -path '*/install/*' -not -path '*/log/*')
   heading "clang-format (${#files[@]} files)"
   if command -v clang-format >/dev/null 2>&1; then
     if [ "${1:-}" = "--fix" ]; then clang-format -i "${files[@]}"; ok "reformatted"
@@ -218,9 +192,7 @@ CMD="${1:-shell}"; shift || true
 
 if in_container; then
   case "${CMD}" in
-    build)  if [ "${1:-}" = "firmware" ]; then shift; _in_build_firmware "$@";
-            else _in_build_ros "$@"; fi ;;
-    flash)  _in_build_firmware "$@" --upload ;;
+    build)  _in_build_ros "$@" ;;
     test)   _in_test ;;
     lint)   _in_lint "$@" ;;
     docs)   _in_docs ;;
@@ -260,11 +232,10 @@ case "${CMD}" in
           heading "clearing build state"
           docker compose down 2>/dev/null || true
           docker volume rm ugv_ugv-build ugv_ugv-install ugv_ugv-log 2>/dev/null || true
-          rm -rf "${UGV_LOW_LEVEL}/.test-build"
           ok "cleared (images and ccache kept — pass --all to drop those too)"
           if [ "${1:-}" = "--all" ]; then
             docker image rm ugv:dev ugv:jetson ugv:dgx 2>/dev/null || true
-            docker volume rm ugv_ugv-ccache ugv_ugv-pio 2>/dev/null || true
+            docker volume rm ugv_ugv-ccache 2>/dev/null || true
             ok "images and caches cleared"
           fi ;;
   *)      _relay "${CMD}" "$@" ;;

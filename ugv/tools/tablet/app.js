@@ -220,9 +220,9 @@ function useFix(rosRef, live) {
   useEffect(() => {
     if (!live || !rosRef.current) return;
 
-    // Both sources, not one. /gps/filtered only exists while ekf_gps_imu.sh is
-    // running; /ugv/gnss/fix is the receiver's own position and is there
-    // whenever the board is. Subscribing to the filtered topic alone means an
+    // Both sources, not one. /gps/filtered only exists while localization.sh
+    // (robot_localization's navsat_transform) is running; /ugv/gnss/fix is the
+    // V6X's own position and is there whenever the V6X is. Subscribing to the filtered topic alone means an
     // operator driving without the EKF sees no coordinates at all, which reads
     // as a broken GPS rather than as a filter that was never started.
     //

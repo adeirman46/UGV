@@ -104,6 +104,9 @@ def make_nodes(context, *args, **kwargs):
                 # subscription counts in capture_node.py.
                 "compressed": compressed,
                 "jpeg_quality": jpeg_quality,
+                # The lens, by camera NAME: front.yaml for the front camera (the
+                # one the terrain map projects). Absent = uncalibrated, said so.
+                "calibration": f"package://ugv_camera/config/calibration/{name}.yaml",
             }],
         ))
 

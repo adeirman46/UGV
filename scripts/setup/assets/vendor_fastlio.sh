@@ -29,19 +29,9 @@ VENDOR="${UGV_PROJECT}/src/high_level/localization/vendor"
 REPOS="${VENDOR}/fastlio.repos"
 mkdir -p "${VENDOR}"
 
-[ -f "${REPOS}" ] || cat > "${REPOS}" <<'REPOS_EOF'
-# Vendored, not committed. PINNED to a commit: an odometry that changes under you
-# between two builds of the same vehicle is a variable nobody wants.
-repositories:
-  FAST_LIO:
-    type: git
-    url: https://github.com/hku-mars/FAST_LIO.git
-    # ROS2, NOT master. Upstream's default branch is the ROS 1 version and its
-    # CMakeLists does find_package(catkin) — which fails with "Could not find
-    # Findcatkin.cmake", an error that says nothing about being on the wrong
-    # branch of the right repository.
-    version: ROS2
-REPOS_EOF
+[ -f "${REPOS}" ] || die "missing ${REPOS}"
+URL="$(grep -E '^\s+url:' "${REPOS}" | head -1 | sed 's/.*url: *//')"
+PIN="$(grep -E '^\s+version:' "${REPOS}" | head -1 | sed 's/.*version: *//')"
 
 heading "FAST-LIO2"
 
@@ -51,23 +41,26 @@ ros2 pkg prefix livox_ros_driver2 >/dev/null 2>&1 || \
        ./scripts/setup/assets/vendor_livox.sh"
 
 DIR="${VENDOR}/FAST_LIO"
-if [ -d "${DIR}/.git" ]; then
-  step "already cloned; fetching"
-  git -C "${DIR}" fetch --quiet origin 2>/dev/null || true
-else
-  step "cloning the ROS2 branch"
-  git clone --quiet --recursive --branch ROS2 \
-    https://github.com/hku-mars/FAST_LIO.git "${DIR}" || die "clone failed"
+if [ ! -d "${DIR}/.git" ]; then
+  step "cloning at ${PIN:0:8} (the ROS2 branch; master is ROS 1)"
+  mkdir -p "${DIR}"
+  git -C "${DIR}" init -q
+  git -C "${DIR}" remote add origin "${URL}"
 fi
+if [ "$(git -C "${DIR}" rev-parse HEAD 2>/dev/null || true)" != "${PIN}" ]; then
+  git -C "${DIR}" fetch -q --depth 1 origin "${PIN}" || die "cannot fetch ${PIN}"
+  git -C "${DIR}" checkout -q --detach FETCH_HEAD || die "cannot check out ${PIN}"
+fi
+# ikd-Tree, its map structure, is a submodule.
+git -C "${DIR}" submodule update -q --init --depth 1 || die "cannot fetch its submodules"
+ok "FAST_LIO at ${PIN:0:8}"
 
-# An existing clone may be on master from before this was pinned.
-BRANCH="$(git -C "${DIR}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
-if [ "${BRANCH}" != "ROS2" ]; then
-  step "on '${BRANCH}' — switching to ROS2 (master is the ROS 1 version)"
-  git -C "${DIR}" fetch --quiet origin ROS2 || die "cannot fetch ROS2"
-  git -C "${DIR}" checkout --quiet ROS2 || die "cannot check out ROS2"
-fi
-ok "FAST_LIO at $(git -C "${DIR}" rev-parse --short HEAD)"
+# Jazzy's rclcpp headers need C++17 (std::is_same_v, std::is_convertible_v);
+# FAST_LIO forces -std=c++14 in four places, so a CMAKE_CXX_STANDARD on the
+# command line loses to it. Rewritten in the clone, every time — idempotent.
+sed -i 's/-std=c++14/-std=c++17/g; s/-std=c++0x/-std=c++17/g; s/CMAKE_CXX_STANDARD 14/CMAKE_CXX_STANDARD 17/' \
+  "${DIR}/CMakeLists.txt"
+ok "C++17 for Jazzy's rclcpp"
 
 # It needs PCL and Eigen, and its CMake reports their absence as a missing
 # header rather than as a missing package.

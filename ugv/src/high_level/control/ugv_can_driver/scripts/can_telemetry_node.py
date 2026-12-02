@@ -11,9 +11,10 @@ listening. This listens, decodes and publishes:
     /ugv/odom/wheel   nav_msgs/Odometry      from the sprocket speeds
     /diagnostics      the fault levels, in words
 
-RECEIVE ONLY. Motor commands go to the STM32 over micro-ROS, which owns the
-e-stop and the 300 ms brake-on-silence; a second thing writing to the same bus
-would be a second thing that can move the vehicle, with none of those rules.
+RECEIVE ONLY. The tracks are driven through the CUAV V6X -> S.Bus -> Teensy
+path, which owns the failsafes (RC override, the command watchdog, S.Bus
+loss); a second thing writing to this bus would be a second thing that can
+move the vehicle, with none of those rules.
 
 ── The wheel odometry is a CROSS-CHECK ─────────────────────────────────────
 
@@ -123,7 +124,7 @@ class CanTelemetryNode(Node):
                 f"    sudo ip link set {self.iface} type can bitrate 250000\n"
                 f"    sudo ip link set {self.iface} up\n"
                 f"  no interface at all? the transceiver may not be wired — "
-                f"see docs/canbus.md")
+                f"plug in the USB-CAN adapter (it appears as can0)")
             return None
 
     def drain(self):

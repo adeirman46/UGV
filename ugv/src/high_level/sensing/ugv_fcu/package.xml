@@ -5,8 +5,8 @@
   <version>0.1.0</version>
   <description>
     The CUAV V6X flight controller (PX4 or ArduPilot) over MAVLink: its IMU and
-    GNSS as sensor_msgs/Imu and NavSatFix on the topics the STM32 sensor hub
-    used to publish, link health on /diagnostics, and a two-way relay so
+    GNSS as sensor_msgs/Imu and NavSatFix (/ugv/imu/data, /ugv/gnss/fix),
+    link health on /diagnostics, and a two-way relay so
     QGroundControl keeps working while this node owns the USB port.
   </description>
   <maintainer email="adeirman2705@gmail.com">Irman</maintainer>

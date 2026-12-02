@@ -14,11 +14,12 @@
 # not an error. This file was written without it once, and the only symptom
 # would have been odometry that was subtly worse than it should be.
 #
-# ── The IMU is the LIVOX'S, not the MRA02 ──────────────────────────────────
+# ── The IMU is the LIVOX'S, not the V6X's ──────────────────────────────────
 #
-# 200 Hz and hardware-synchronised to the scan. The MRA02 on the MCU is 25 Hz
-# across a UART through a bridge; using it would put a variable, unmeasured
-# delay between the rotation and the points it is supposed to de-skew.
+# 200 Hz and hardware-synchronised to the scan. The CUAV V6X's IMU is not
+# (the plan says so: do not feed it into the LIO); using it would put a
+# variable, unmeasured delay between the rotation and the points it is
+# supposed to de-skew.
 
 /**:
     ros__parameters:
@@ -60,7 +61,7 @@
             # acceptable in simulation, and NOT how the real sensor is read.
             lidar_type: 2
             scan_line: 4
-            blind: 0.5                   # metres; returns from the vehicle's own body
+            blind: 2.45                  # the vehicle, seen from the rear hoop: see fastlio_mid360.yaml
             timestamp_unit: 3
             scan_rate: 10
 
@@ -92,15 +93,16 @@
             path_en: false
             effect_map_en: false
 
-            # CHANGED from true. Nav2 gets its obstacles from the STVL layer
-            # reading /livox/lidar directly; FAST-LIO2's accumulated map is for
-            # looking at, and publishing it costs bandwidth for no consumer.
+            # CHANGED from true. FAST-LIO2's accumulated map is for looking at,
+            # and publishing it costs bandwidth for no consumer.
             map_en: false
 
             scan_publish_en: true
             dense_publish_en: false
-            # CHANGED from true. Nothing subscribes to the body-frame scan.
-            scan_bodyframe_pub_en: false
+            # TRUE, as on the vehicle: the terrain map (elevation_mapping_cupy)
+            # reads this scan. It was false while the voxel layer read
+            # /livox/lidar directly — with it off, the map gets nothing.
+            scan_bodyframe_pub_en: true
 
         pcd_save:
             # CHANGED from true. Upstream defaults to writing every frame into

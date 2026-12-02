@@ -4,7 +4,7 @@
   <version>1.0.0</version>
   <description>
     The vehicle in Gazebo: a forest with real terrain, on the SAME URDF and the
-    SAME topics the hardware uses, so fastlio2, voxel and the costmaps run
+    SAME topics the hardware uses, so fastlio2, the terrain map and the costmaps run
     against it unchanged.
   </description>
   <maintainer email="adeirman2705@gmail.com">irman</maintainer>

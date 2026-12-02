@@ -1,0 +1,23 @@
+# Vendored, not committed. `./scripts/setup/assets/vendor_elevation_mapping.sh`
+# clones it here; the pin is in version control and the source is not.
+#
+# elevation_mapping_cupy (ETH / leggedrobotics) — Stage D of the plan: the GPU
+# elevation map with the multi-modal (MEM) semantic layers.
+#
+# WHICH BRANCH, and why not the obvious ones (checked 2026-12-01):
+#   main            ROS 1 (catkin, C++ node + pybind11).
+#   release/jazzy   ROS 2, but the semantic layers are REMOVED: its node refuses
+#   ros2            image subscribers / `channels`, and its map calls a
+#                   `semantic_map` that no longer exists.
+#   dev/jj/g1/ros2_humble   ROS 2 (rclpy) WITH SemanticMap and the image /
+#                   point-cloud fusion algorithms — what the plan needs.
+#
+# ugv_terrain uses its map as a LIBRARY (ElevationMap + SemanticMap), not its
+# node: that node's image callback passes the wrong arguments to input_image,
+# and the image->cell kernel indexes the map transposed (Row=X) against the
+# point kernels (Row=Y) — see ugv_terrain/emc_map.py. PINNED to a commit.
+repositories:
+  elevation_mapping_cupy:
+    type: git
+    url: https://github.com/leggedrobotics/elevation_mapping_cupy.git
+    version: a728e5498876bddce77ea72b1b478e42024cd3ce

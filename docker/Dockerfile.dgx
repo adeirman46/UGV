@@ -32,12 +32,12 @@
 #
 #  ── What changed: Teensy + CUAV V6X, and no Raspberry Pi ─────────────────────
 #
-#  The STM32 sensor hub is retired. IMU and GNSS come from the CUAV V6X over
-#  MAVLink (ugv_fcu); the tracks are driven by a Teensy; and this DGX replaces
-#  the Raspberry Pi, so it also runs what the Pi did — the Android GCS bridge
+#  IMU and GNSS come from the CUAV V6X over MAVLink (ugv_fcu); the tracks are
+#  driven by a Teensy behind the V6X's S.Bus; and this DGX replaces the
+#  Raspberry Pi, so it also runs what the Pi did — the Android GCS bridge
 #  (ugv_gcs_bridge), the Starlink/4G gateway switcher, the RTSP viewer. The
-#  micro-ROS agent and PlatformIO served only the STM32, so they are OFF by
-#  default — rebuild with WITH_MICROROS=1 / WITH_PLATFORMIO=1 to bring them back.
+#  STM32 board, its micro-ROS agent and its PlatformIO toolchain are gone; the
+#  Teensy firmware (scripts/low_level_control/) is flashed from the host.
 # ═══════════════════════════════════════════════════════════════════════════════
 
 # Pin a TAG that exists for arm64. 26.11 carries vLLM 0.33, CUDA 13.5 (runs on
@@ -48,8 +48,6 @@ FROM ${BASE_IMAGE}
 ARG ROS_DISTRO=jazzy
 ARG PROFILE=full
 ARG UGV_USER=ugv
-ARG WITH_MICROROS=0
-ARG WITH_PLATFORMIO=0
 ARG WITH_LIVOX=1
 # facebookresearch/sam3, pinned. SAM 3.1 checkpoints need the code from after
 # 2026-03-27; this commit is 2026-11-17.
@@ -100,22 +98,6 @@ RUN if [ "${PROFILE}" = "full" ]; then \
         /tmp/deps/install_ros_deps.sh ros_base.txt ; \
     fi
 
-# ── PlatformIO (off: the STM32 is retired) ───────────────────────────────────
-ENV PLATFORMIO_CORE_DIR=/opt/platformio
-RUN if [ "${WITH_PLATFORMIO}" = "1" ]; then \
-        python3 -m venv /opt/pio-venv \
-        && /opt/pio-venv/bin/pip install --no-cache-dir platformio \
-        && ln -s /opt/pio-venv/bin/pio /usr/local/bin/pio \
-        && ln -s /opt/pio-venv/bin/platformio /usr/local/bin/platformio ; \
-    fi \
-    && mkdir -p ${PLATFORMIO_CORE_DIR} && chmod 0777 ${PLATFORMIO_CORE_DIR}
-
-# ── micro-ROS agent (off: the STM32 is retired) ──────────────────────────────
-COPY deps/install_microros_agent.sh /tmp/deps/
-RUN if [ "${WITH_MICROROS}" = "1" ]; then \
-        /tmp/deps/install_microros_agent.sh ; \
-    fi
-
 # ── Livox-SDK2 ───────────────────────────────────────────────────────────────
 COPY deps/install_livox_sdk.sh /tmp/deps/
 RUN if [ "${WITH_LIVOX}" = "1" ]; then \
@@ -131,6 +113,13 @@ RUN /tmp/deps/install_semantics.sh "${SAM3_REF}" \
     && bash -c "source /opt/ros/${ROS_DISTRO}/setup.bash \
         && python3 -c 'from sensor_msgs.msg import Imu; Imu(); import rclpy; print(\"  ROS messages + numpy: ok\")'" \
     && rm -rf /tmp/deps
+
+# ── elevation_mapping_cupy: CuPy for CUDA 13 (Stage D, the semantic map) ─────
+# AFTER the semantics layer on purpose: adding it rebuilt nothing above. The
+# CuPy wheel comes from wheels/ when it was fetched there (see the script).
+COPY wheels/ /tmp/wheels/
+COPY deps/install_elevation_mapping.sh /tmp/deps/
+RUN /tmp/deps/install_elevation_mapping.sh && rm -rf /tmp/deps /tmp/wheels
 
 RUN printf '%s\n' \
     'build:' \

@@ -7,8 +7,8 @@
 # rendered). Put both machines on the same ROS_DOMAIN_ID and look at the vehicle
 # over the network.
 #
-# Fixed frame is `odom`, not `map`. Until stage 3 of docs/algorithms.md nothing
-# publishes map->odom, and an rviz config whose fixed frame does not exist shows
+# Fixed frame is `odom`, not `map`. Until localization.sh (GPS fusion) runs,
+# nothing publishes map->odom, and an rviz config whose fixed frame does not exist shows
 # an empty screen and a red error — which reads as "nothing is working" when in
 # fact everything is.
 Panels:
@@ -46,8 +46,7 @@ Visualization Manager:
       Show Arrows: false
       Marker Scale: 0.6
       # One publisher per edge. Two publishers of odom->base_link is a TF
-      # conflict, and here it looks like a vehicle vibrating in place — see
-      # docs/architecture.md.
+      # conflict, and here it looks like a vehicle vibrating in place.
 
     - Class: rviz_default_plugins/Odometry
       Name: Fused odometry

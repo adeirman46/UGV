@@ -178,11 +178,10 @@ map  → odom          GNSS / LiDAR. Jumps, and that is its job.
 
 Track odometry is **not** a position estimate. It is the smooth, continuous
 short-term motion that a controller differentiates and that bounds a scan match
-between corrections. It drifts, and bounding that drift is
-[stage 3](algorithms.md#6-build-it-in-this-order)'s problem, not this module's.
+between corrections. It drifts, and bounding that drift is FAST-LIO2's and the
+GPS fusion's problem (stage A of the plan), not this module's.
 
-Exactly one node may publish each edge — see
-[architecture.md](architecture.md).
+Exactly one node may publish each edge of the TF tree.
 
 ---
 
@@ -204,5 +203,5 @@ where no caller can forget it.
 > the live bus, not the document. The decoder accepts the message from **any**
 > source address and keeps the results apart by it, so both cases work unchanged.
 
-See [`ugv_can`](../ugv/src/low_level/modules/ugv_can/) and
+See [`ugv_can_driver`](../ugv/src/high_level/control/ugv_can_driver/) and
 [docs/reference/](reference/).

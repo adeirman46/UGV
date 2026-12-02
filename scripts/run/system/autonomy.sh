@@ -1,34 +1,33 @@
 #!/usr/bin/env bash
-# The whole vehicle. Eight stages, one command.
+# The whole vehicle: the plan's stages A-E, one command.
 #
 #   ./scripts/run/system/autonomy.sh
 #   ./scripts/run/system/autonomy.sh --no-vlm         SAM 3.1 with the fixed labels
 #   ./scripts/run/system/autonomy.sh --no-semantics   LiDAR geometry only
 #   ./scripts/run/system/autonomy.sh --check          what is missing, and stop
 #
-#   1  FAST-LIO2            LiDAR + its own IMU  ->  odom -> base_link, 100 Hz
-#   2  robot_localization   + GNSS + V6X yaw     ->  map -> odom
-#   3  STVL voxel layer     LiDAR obstacles in 3-D
-#   4  VLM + SAM 3.1        camera -> terrain labels and risk -> /ugv/semantics/risk
-#   5  terrain map          elevation + that risk  ->  /ugv/terrain/costmap
-#   6  Nav2 costmap 2-D     both layers, logical MAX
-#   7  Smac Hybrid-A*       a path a skid-steer can drive
-#   8  MPPI on the GPU      50 Hz, smooth v and omega
+#   A  FAST-LIO2              LiDAR + its own IMU   ->  odom -> base_link
+#   A  robot_localization     + GPS from the V6X    ->  map -> odom
+#   B  VLM (Cosmos-Reason2)   camera -> terrain labels + risk table, 0.5-2 Hz
+#   C  SAM 3.1                those labels -> per-pixel risk -> /ugv/semantics/risk
+#   D  elevation_mapping_cupy LiDAR elevation + that risk -> /ugv/terrain/costmap
+#   E  Nav2 Smac + MPPI       a path a skid-steer can drive; v and omega
 #
 # The VLM server first, on the host: ./scripts/run/module/vlm.sh
 #
 # ── Do not start here on a new vehicle ──────────────────────────────────────
 #
-# Bring the stages up ONE AT A TIME first. A fault in an eight-node launch has
-# eight suspects; the same fault in `./scripts/run/system/localization.sh` has one.
+# Bring the stages up ONE AT A TIME first. A fault in a whole-vehicle launch
+# has every node as a suspect; the same fault in `localization.sh` has one.
 #
-#   ./scripts/run/module/uros.sh            the board
-#   ./scripts/run/module/lidar.sh           the LiDAR
-#   ./scripts/run/system/localization.sh    nodes 1-2   ← does the TF tree resolve?
-#   ./scripts/run/module/sam3.sh            stage 4     ← does the VLM name the terrain, SAM find it?
-#   ./scripts/run/system/semantic_terrain.sh   4-5      ← is the terrain costmap sensible?
-#   ./scripts/run/system/navigation.sh      nodes 3,6-8 ← does it plan?
-#   ./scripts/run/system/autonomy.sh        all of it
+#   ./scripts/run/module/fcu.sh                the V6X: GPS + IMU
+#   ./scripts/run/module/lidar.sh              the LiDAR
+#   ./scripts/run/system/localization.sh       A  ← does the TF tree resolve?
+#   ./scripts/run/module/sam3.sh               B+C ← does the VLM name the terrain, SAM find it?
+#   ./scripts/run/system/terrain.sh --check    D  ← the map, no hardware
+#   ./scripts/run/system/semantic_terrain.sh   A-D ← is the terrain costmap sensible?
+#   ./scripts/run/system/navigation.sh         E  ← does it plan?
+#   ./scripts/run/system/autonomy.sh           all of it
 #
 # THE E-STOP IS ALWAYS AVAILABLE and does not go through any of this:
 #   ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: true}"
@@ -104,7 +103,7 @@ curl -sf http://127.0.0.1:8000/v1/models >/dev/null 2>&1 \
   || warn "no VLM server — SAM 3.1 will use the fixed labels (./scripts/run/module/vlm.sh starts it)"
 
 echo
-heading "autonomy — all eight stages"
+heading "autonomy — stages A-E"
 step "goal:  ros2 topic pub --once /goal_pose geometry_msgs/PoseStamped \\"
 step "         '{header: {frame_id: map}, pose: {position: {x: 10.0, y: 0.0}}}'"
 step "stop:  ros2 topic pub --once /ugv/estop std_msgs/Bool \"{data: true}\""

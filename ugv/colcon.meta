@@ -10,14 +10,31 @@
     "",
     "which names a variable nobody has heard of and says nothing about the",
     "cause. Setting them here means `./scripts/ugv.sh build` just works, and the",
-    "reason lives next to the fix instead of in someone's shell history."
+    "reason lives next to the fix instead of in someone's shell history.",
+    "",
+    "MPI: PCL pulls in VTK, VTK runs FindMPI, and FindMPI takes the first mpicc",
+    "on PATH \u2014 the NGC base image's /usr/local/mpi. The base also exports",
+    "OPAL_PREFIX=/usr/local/mpi, which makes EVERY OpenMPI wrapper report an",
+    "include directory that is not there, and the generate step dies inside",
+    "FindMPI.cmake's try_compile, three packages away from the cause. So: Ubuntu's",
+    "mpicc is named here for every package that finds PCL, and scripts/ugv.sh",
+    "unsets OPAL_PREFIX for the build."
   ],
   "names": {
     "livox_ros_driver2": {
       "cmake-args": [
         "-DROS_EDITION=ROS2",
         "-DDISTRO_ROS=humble",
-        "-DCMAKE_BUILD_TYPE=Release"
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DMPI_C_COMPILER=/usr/bin/mpicc",
+        "-DMPI_CXX_COMPILER=/usr/bin/mpicxx"
+      ]
+    },
+    "fast_lio": {
+      "cmake-args": [
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DMPI_C_COMPILER=/usr/bin/mpicc",
+        "-DMPI_CXX_COMPILER=/usr/bin/mpicxx"
       ]
     }
   }

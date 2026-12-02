@@ -1,6 +1,6 @@
-# robot_localization — Node 2.
+# robot_localization — Stage A of the plan: LIO + GPS.
 #
-# Fuses FAST-LIO2's local odometry with the GNSS fix and the MRA02's heading, and
+# Fuses FAST-LIO2's local odometry with the V6X's GNSS fix and heading, and
 # publishes the ONE transform Nav2 needs at the top of the tree:
 #
 #     map -> odom -> base_link
@@ -54,8 +54,8 @@ ekf_map:
     odom1_differential: false
     odom1_queue_size: 10
 
-    # The MRA02 on the MCU. Yaw only — its accelerometers are 25 Hz across a
-    # UART and add nothing next to the LiDAR's own 200 Hz IMU.
+    # The CUAV V6X (ugv_fcu). Yaw only: its accelerometers are not synchronised
+    # with the LiDAR and add nothing next to the MID-360's own 200 Hz IMU.
     imu0: /ugv/imu/data
     imu0_config: [false, false, false,
                   false, false, true,
@@ -96,7 +96,7 @@ navsat_transform:
     yaw_offset: 0.0
 
     # TRUE. The filter's own heading is used rather than the IMU's raw yaw,
-    # because the MRA02's magnetometer is not calibrated for this chassis and a
+    # because the V6X's compass is not calibrated for this chassis and a
     # heading that is 20 degrees out puts the whole map 20 degrees out with it.
     use_odometry_yaw: true
 

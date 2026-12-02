@@ -3,7 +3,7 @@
 build/
 install/
 log/
-# PlatformIO — per project, since each is its own project now
+# PlatformIO — the Teensy firmware projects (scripts/low_level_control/)
 .pio/
 # host tests
 .test-build/

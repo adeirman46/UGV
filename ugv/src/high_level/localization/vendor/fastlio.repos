@@ -1,11 +1,11 @@
-# Vendored, not committed. PINNED to a commit: an odometry that changes under you
-# between two builds of the same vehicle is a variable nobody wants.
+# Vendored, not committed. `./scripts/setup/assets/vendor_fastlio.sh` clones it.
+# PINNED to a commit: an odometry that changes under you between two builds of
+# the same vehicle is a variable nobody wants.
 repositories:
   FAST_LIO:
     type: git
     url: https://github.com/hku-mars/FAST_LIO.git
-    version: master
-  livox_ros_driver2_msgs:
-    type: git
-    url: https://github.com/Livox-SDK/livox_ros_driver2.git
-    version: master
+    # The ROS2 branch, not master: master is the ROS 1 version, whose CMake
+    # fails with "Could not find Findcatkin.cmake". This is its head on
+    # 2026-10-25. Its CustomMsg comes from livox_ros_driver2 (livox.repos).
+    version: cc3c9e8b1469b33b8072764d6db2348ed6dc597f

@@ -49,7 +49,9 @@ def generate_launch_description():
                 name="fast_lio",
                 output="screen",
                 parameters=[lio_params, {"use_sim_time": False}],
-                remappings=[("/Odometry", "/odom")],
+                # NO remap. It sent /Odometry to /odom, while ekf.yaml listens
+                # on /Odometry — which its own comment says is the one name that
+                # works — so the EKF started and published nothing.
             ),
         ]),
 

@@ -4,8 +4,7 @@
     ros2 launch ugv_fcu fcu.launch.py                       # USB, /dev/ttyACM0
     ros2 launch ugv_fcu fcu.launch.py url:=udpin:0.0.0.0:14540   # via a router
 
-Publishes exactly what the STM32 sensor hub used to, on the same topics, so
-robot_localization and everything downstream works with no change:
+The vehicle's IMU and GNSS, for robot_localization and everything downstream:
 
     /ugv/imu/data      sensor_msgs/Imu        HIGHRES_IMU + ATTITUDE_QUATERNION, FLU
     /ugv/gnss/fix      sensor_msgs/NavSatFix  GPS_RAW_INT — the receiver, unfused

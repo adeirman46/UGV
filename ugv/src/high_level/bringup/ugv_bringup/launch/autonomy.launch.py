@@ -4,23 +4,21 @@
     ros2 launch ugv_bringup autonomy.launch.py semantics:=false      # LiDAR geometry only
     ros2 launch ugv_bringup autonomy.launch.py use_vlm:=false        # SAM 3.1, fixed labels
 
-Eight stages, in the order they depend on each other — the plan's pipeline,
-camera -> VLM -> SAM 3.1 -> semantic elevation map -> MPPI:
+The plan's stages A-E, in the order they depend on each other — camera ->
+VLM -> SAM 3.1 -> semantic elevation map -> Nav2 Smac + MPPI:
 
-    1  FAST-LIO2            LiDAR + its own IMU  ->  odom -> base_link, 100 Hz
-    2  robot_localization   + GNSS + V6X yaw     ->  map -> odom
-    3  STVL voxel layer     LiDAR obstacles in 3-D
-    4  VLM + SAM 3.1        camera -> terrain labels and risk -> /ugv/semantics/risk
-    5  terrain map          elevation + that risk  ->  /ugv/terrain/costmap
-    6  Nav2 costmap 2-D     both layers, logical MAX
-    7  Smac Hybrid-A*       a path a skid-steer can drive
-    8  MPPI on the GPU      50 Hz, smooth v and omega
+     A  FAST-LIO2              LiDAR + its own IMU   ->  odom -> base_link
+     A  robot_localization     + GPS from the V6X    ->  map -> odom
+     B  VLM (Cosmos-Reason2)   camera -> terrain labels + risk table, 0.5-2 Hz
+     C  SAM 3.1                those labels -> per-pixel risk -> /ugv/semantics/risk
+     D  elevation_mapping_cupy LiDAR elevation + that risk -> /ugv/terrain/costmap
+     E  Nav2 Smac + MPPI       a path a skid-steer can drive; v and omega
 
 The VLM SERVER is not in here: it is the `vlm` compose service
 (./scripts/run/module/vlm.sh). Without it SAM 3.1 segments the fixed labels.
 
 Every stage can be run alone — see `scripts/run/`. That is not a convenience:
-bringing them up one at a time is how a fault gets one suspect instead of eight.
+bringing them up one at a time is how a fault gets one suspect instead of all.
 
 EVERY ARGUMENT DEFAULTS TO TRUE EXCEPT THE ONES THAT NEED HARDWARE YOU MAY NOT
 HAVE. A launch that half-starts and reports success is worse than one that

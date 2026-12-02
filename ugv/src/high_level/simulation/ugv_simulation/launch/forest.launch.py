@@ -1,7 +1,7 @@
 """The vehicle in a forest.
 
 Gazebo, the URDF, and a bridge that renames gz topics to the ones the real
-vehicle publishes — so fastlio2.sh, voxel.sh and the costmaps run against this
+vehicle publishes — so fastlio2.sh, terrain.sh and the costmaps run against this
 without knowing it is a simulation.
 
 The bridge is the part worth reading. gz and ROS 2 do not share a transport,
@@ -10,9 +10,11 @@ not an error: the topic simply never appears, and the node waiting for it waits
 forever.
 """
 import os
+import shutil
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
+from launch.conditions import IfCondition, UnlessCondition
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, SetEnvironmentVariable
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -67,21 +69,28 @@ def generate_launch_description():
     # installed share/ makes package:// and model:// mean the same thing.
     desc_parent = os.path.dirname(get_package_share_directory("ugv_description"))
 
-    resource_path = SetEnvironmentVariable(
-        "IGN_GAZEBO_RESOURCE_PATH",
-        os.pathsep.join([os.path.join(sim, "worlds"),
-                         os.path.join(sim, "models"), sim, desc_parent]))
+    resources = os.pathsep.join([os.path.join(sim, "worlds"),
+                                 os.path.join(sim, "models"), sim, desc_parent])
+    resource_path = SetEnvironmentVariable("IGN_GAZEBO_RESOURCE_PATH", resources)
 
-    gz = ExecuteProcess(
-        cmd=["ign", "gazebo", "-v", "2", world,
-             # -r starts the clock. Without it the world loads paused and
-             # every sensor is silent, which reads as a broken bridge.
-             "-r"],
-        additional_env={"IGN_GAZEBO_RESOURCE_PATH":
-                        os.pathsep.join([os.path.join(sim, "worlds"),
-                         os.path.join(sim, "models"), sim, desc_parent])},
-        output="screen",
-    )
+    # Fortress (Humble: `ign gazebo`, ignition.msgs) or Harmonic (Jazzy, the
+    # DGX: `gz sim`, gz.msgs) — whichever this image has. Harmonic still loads
+    # the SDF's "ignition-gazebo-*" plugin names, mapping them to gz-sim; the
+    # command and the bridge's message names it does NOT map.
+    harmonic = shutil.which("gz") is not None and shutil.which("ign") is None
+    gz_cmd = ["gz", "sim"] if harmonic else ["ign", "gazebo"]
+    env = {"IGN_GAZEBO_RESOURCE_PATH": resources, "GZ_SIM_RESOURCE_PATH": resources}
+    # -r starts the clock. Without it the world loads paused and every sensor is
+    # silent, which reads as a broken bridge. Headless = the server alone (-s);
+    # Harmonic then renders the LiDAR through EGL (--headless-rendering), with
+    # no window and no X server.
+    base_cmd = gz_cmd + ["-v", "2", world, "-r"]
+    headless_cmd = base_cmd + ["-s"] + (["--headless-rendering"] if harmonic else [])
+    gz = ExecuteProcess(cmd=base_cmd, additional_env=env, output="screen",
+                        condition=UnlessCondition(headless))
+    gz_server = ExecuteProcess(cmd=headless_cmd, additional_env=env, output="screen",
+                               condition=IfCondition(headless))
+    msgs = "gz.msgs" if harmonic else "ignition.msgs"
 
     rsp = Node(
         package="robot_state_publisher",
@@ -113,7 +122,7 @@ def generate_launch_description():
         package="ros_gz_bridge",
         executable="parameter_bridge",
         arguments=[
-            "/clock@rosgraph_msgs/msg/Clock[ignition.msgs.Clock",
+            "/clock@rosgraph_msgs/msg/Clock[" + msgs + ".Clock",
             # /livox/lidar/points, NOT /livox/lidar.
             #
             # A gpu_lidar publishes TWO topics: the LaserScan on the name given
@@ -122,14 +131,14 @@ def generate_launch_description():
             # reports nothing, and never passes a message — and FAST-LIO2 then
             # waits forever for a cloud that is being published one topic over.
             # The remapping below puts it back on /livox/lidar for ROS.
-            "/livox/lidar/points@sensor_msgs/msg/PointCloud2[ignition.msgs.PointCloudPacked",
-            "/livox/imu@sensor_msgs/msg/Imu[ignition.msgs.IMU",
-            "/ugv/imu/data@sensor_msgs/msg/Imu[ignition.msgs.IMU",
-            "/ugv/gnss/fix@sensor_msgs/msg/NavSatFix[ignition.msgs.NavSat",
-            "/sim/odom@nav_msgs/msg/Odometry[ignition.msgs.Odometry",
+            "/livox/lidar/points@sensor_msgs/msg/PointCloud2[" + msgs + ".PointCloudPacked",
+            "/livox/imu@sensor_msgs/msg/Imu[" + msgs + ".IMU",
+            "/ugv/imu/data@sensor_msgs/msg/Imu[" + msgs + ".IMU",
+            "/ugv/gnss/fix@sensor_msgs/msg/NavSatFix[" + msgs + ".NavSat",
+            "/sim/odom@nav_msgs/msg/Odometry[" + msgs + ".Odometry",
             # ROS -> gz. This is the one that makes teleop work, and the only
             # entry with a closing bracket.
-            "/cmd_vel@geometry_msgs/msg/Twist]ignition.msgs.Twist",
+            "/cmd_vel@geometry_msgs/msg/Twist]" + msgs + ".Twist",
         ],
         parameters=[{"use_sim_time": True}],
         remappings=[("/livox/lidar/points", "/livox/lidar")],
@@ -151,6 +160,7 @@ def generate_launch_description():
         DeclareLaunchArgument("paused", default_value="false"),
         resource_path,
         gz,
+        gz_server,
         rsp,
         spawn,
         bridge,

@@ -63,7 +63,6 @@ ARG UGV_USER=ugv
 ARG WITH_TENSORRT=1
 ARG WITH_TORCH=1
 ARG TORCH_VARIANT=cu126
-ARG WITH_MICROROS=1
 ARG WITH_LIVOX=1
 ARG WITH_SIM=1
 
@@ -96,13 +95,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-colcon-common-extensions python3-colcon-mixin \
         python3-rosdep python3-vcstool python3-pip python3-venv \
         gosu sudo \
-        # Serial and USB, for the low-level board (ST-LINK V3E on the
-        # Nucleo-G474RE) and for any CH340-bridged sensor read directly.
+        # Serial and USB: the CUAV V6X and the Teensys are USB ACM devices.
         udev usbutils setserial libusb-1.0-0 \
-        # ST-LINK command-line tools. PlatformIO carries its own uploader, but
-        # `st-info --probe` answers "is the debugger seen at all?" without
-        # involving a build, which is the first question when a flash fails.
-        stlink-tools \
         # The Livox MID-360 is an ETHERNET device. These are what
         # `run/lidar.sh --check` uses to say whether the host holds an address on
         # the sensor's subnet — the most common reason a working LiDAR is silent.
@@ -143,32 +137,6 @@ RUN if [ "${WITH_TENSORRT}" = "1" ]; then \
         apt-get update && apt-get install -y --no-install-recommends \
             libnvinfer-dev libnvinfer-plugin-dev libnvonnxparsers-dev \
         && rm -rf /var/lib/apt/lists/* ; \
-    fi
-
-# ── 5. PlatformIO ────────────────────────────────────────────────────────────
-# In its own venv so its pinned dependencies cannot collide with ROS's python.
-# It builds the STM32 firmware from inside this container, which means the only
-# thing anyone installs on their own machine is Docker.
-ENV PLATFORMIO_CORE_DIR=/opt/platformio
-RUN python3 -m venv /opt/pio-venv \
-    && /opt/pio-venv/bin/pip install --no-cache-dir platformio \
-    # micro_ros_platformio's build script imports yaml at SConscript time, and
-    # platformio does not pull it in. Without it the firmware build dies inside
-    # SCons with a bare ImportError and no mention of the missing package.
-    && /opt/pio-venv/bin/pip install --no-cache-dir pyyaml \
-    && ln -s /opt/pio-venv/bin/pio /usr/local/bin/pio \
-    && ln -s /opt/pio-venv/bin/platformio /usr/local/bin/platformio \
-    && mkdir -p ${PLATFORMIO_CORE_DIR} && chmod 0777 ${PLATFORMIO_CORE_DIR}
-
-# ── 6. micro-ROS agent ───────────────────────────────────────────────────────
-# The HOST half of micro-ROS, and NOT optional in practice: the firmware speaks
-# XRCE-DDS and nothing above it sees a single topic without this. It is built
-# into the image rather than fetched on first use, because a vehicle that has to
-# clone and compile an agent before it can read its own IMU is a vehicle that
-# does not work on a network it has never seen.
-COPY deps/install_microros_agent.sh /tmp/deps/
-RUN if [ "${WITH_MICROROS}" = "1" ]; then \
-        /tmp/deps/install_microros_agent.sh ; \
     fi
 
 # ── 6b. Livox-SDK2 ───────────────────────────────────────────────────────────

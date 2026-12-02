@@ -12,7 +12,7 @@ OFF here, and the terrain map reads FAST-LIO2's motion-compensated
 /cloud_registered_body.
 
     0  robot_state_publisher   the URDF: every sensor's extrinsics
-    1  ugv_fcu                 CUAV V6X -> /ugv/imu/data, /ugv/gnss/fix (was the STM32)
+    1  ugv_fcu                 CUAV V6X -> /ugv/imu/data, /ugv/gnss/fix
     2  ugv_lidar               MID-360 -> /livox/lidar
     3  ugv_camera              IMX900 -> /ugv/cam/front/image_raw
     4  ugv_localization        FAST-LIO2 + robot_localization -> map -> odom -> base_link

@@ -24,7 +24,7 @@
 #
 # which lives in the ugv-install NAMED VOLUME — the same one the colcon overlay
 # uses, already mounted by every service in docker-compose.yml. So there is
-# still exactly one image: the camera, the IMU, the GNSS, fastlio2, voxel and
+# still exactly one image: the camera, fastlio2, the terrain map and
 # the console all run ugv:dev, and all of them see this through source_ros in
 # scripts/lib/common.sh.
 #

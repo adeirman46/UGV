@@ -28,14 +28,9 @@ x-common-env: &common-env
   HOST_UID: "${HOST_UID:-1000}"
   HOST_GID: "${HOST_GID:-1000}"
 
-  # ROS 2 discovery. All three of these are forced by the board — see the long
-  # note in scripts/lib/common.sh, which must agree with this block exactly.
-  #
-  # DOMAIN 0, not 42: a micro-ROS client's participant takes its domain from the
-  # FIRMWARE, which uses 0, and no env var on the agent moves it. The 42 that
-  # used to be here made micro-ROS dead on arrival — the agent reported every
-  # entity created and `ros2 topic list` showed nothing. Measured: 42 → 0
-  # topics, 0 → 9 topics.
+  # ROS 2 discovery — see the note in scripts/lib/common.sh, which must agree
+  # with this block exactly. DOMAIN 0: the default, so a tool started without
+  # our environment is on the same graph.
   ROS_DOMAIN_ID: "${ROS_DOMAIN_ID:-0}"
   # Everything on one machine talks over loopback, and MUST match
   # scripts/lib/common.sh.
@@ -47,13 +42,11 @@ x-common-env: &common-env
   # could see the other or said a word about it.
   #
   # Machine-to-machine goes over rosbridge (docs/network.md), not raw DDS.
-  # Deliberately 0 — see the note in scripts/lib/common.sh. Confining ROS to
-  # loopback hides the micro-ROS agent, which is raw Fast DDS, ignores this
-  # variable, and never listens on lo.
+  # Deliberately 0 — see the note in scripts/lib/common.sh: the DDS profile, not
+  # this variable, decides where discovery goes.
   ROS_LOCALHOST_ONLY: "${ROS_LOCALHOST_ONLY:-0}"
-  # FastDDS: micro_ros_agent is built on Fast DDS directly and ignores this
-  # variable entirely. A host exporting rmw_cyclonedds_cpp sees none of the
-  # board's topics, so the scripts force this one on both sides.
+  # FastDDS: Jazzy's default and what docker/dds/ configures. This machine's
+  # .bashrc exports rmw_cyclonedds_cpp, so the scripts force this on both sides.
   RMW_IMPLEMENTATION: "${UGV_RMW:-rmw_fastrtps_cpp}"
 
   # rviz2 and rqt on the host's display.
@@ -79,7 +72,6 @@ x-common-volumes: &common-volumes
   - ugv-install:/workspace/ugv/install
   - ugv-log:/workspace/ugv/log
   - ugv-ccache:/home/ugv/.ccache
-  - ugv-pio:/opt/platformio
 
   # Model weights, on the HOST. SAM 3.1 and the VLM are ~20 GB together; inside
   # an image or a volume they are re-downloaded whenever either is rebuilt, and
@@ -135,9 +127,9 @@ x-common: &common
   devices:
     - /dev/net/tun:/dev/net/tun                 # required for ROS 2 shared-memory transport
   privileged: false
-  # Hot-plugging the board must not require restarting the container: cgroup
-  # rules let it see character devices that appear later. 166 is USB ACM
-  # (the ST-LINK VCP), 188 is USB serial (CH340 and friends).
+  # Hot-plugging must not require restarting the container: cgroup rules let it
+  # see character devices that appear later. 166 is USB ACM (the CUAV V6X, the
+  # Teensys), 188 is USB serial (CH340 and friends).
   device_cgroup_rules:
     - 'c 166:* rmw'
     - 'c 188:* rmw'
@@ -181,8 +173,6 @@ services:
         WITH_SIM: "${WITH_SIM:-1}"
         TORCH_VARIANT: cu126 # MUST match CUDA_TAG — a mismatched wheel imports
                              # fine and fails at the first kernel launch
-        WITH_MICROROS: "1"   # the agent — the firmware speaks micro-ROS, so this
-                             # does not use it by default
         WITH_LIVOX: "1"      # Livox-SDK2, for the MID-360
     image: ugv:dev
     container_name: ugv-dev
@@ -191,7 +181,7 @@ services:
       # `all`, not the CUDA image's default of compute,utility. That default
       # mounts the libraries for inference and nothing for drawing, so rviz2
       # found no NVIDIA GL, fell back to Mesa's software rasteriser, and did its
-      # rendering on the CPU. Measured with voxel.sh running: rviz2 at 238% CPU,
+      # rendering on the CPU. Measured with a 3-D occupancy view up: rviz2 at 238% CPU,
       # swrast in its memory map, the heaviest process on the machine — more
       # than FAST-LIO2, the cameras and the segmentation model. `graphics` is the capability
       # that puts libGLX_nvidia in the container; `all` also covers `display`.
@@ -218,7 +208,6 @@ services:
         #   cat /etc/nv_tegra_release
         L4T_TAG: "${L4T_TAG:-r35.4.1}"
         PROFILE: base        # headless vehicle — see the note in Dockerfile.jetson
-        WITH_MICROROS: "1"
         WITH_LIVOX: "1"      # the vehicle that actually carries the MID-360
         # No PyTorch here on purpose: Jetson wheels come from NVIDIA's own index
         # and must match the JetPack, and inference on this machine goes through
@@ -249,10 +238,6 @@ services:
         # shared layers download twice. See the header of Dockerfile.dgx.
         BASE_IMAGE: "${UGV_NGC_IMAGE:-nvcr.io/nvidia/vllm:26.11-py3}"
         PROFILE: full
-        # The STM32 is retired (Teensy + CUAV V6X now, and the DGX replaces the
-        # Raspberry Pi): no micro-ROS agent, no PlatformIO.
-        WITH_MICROROS: "0"
-        WITH_PLATFORMIO: "0"
         WITH_LIVOX: "1"
     image: ugv:dgx
     container_name: ugv-dgx
@@ -464,7 +449,6 @@ volumes:
   ugv-install:
   ugv-log:
   ugv-ccache:
-  ugv-pio:
   ugv-tailscale:
   ugv-gradle:
   ugv-npm:

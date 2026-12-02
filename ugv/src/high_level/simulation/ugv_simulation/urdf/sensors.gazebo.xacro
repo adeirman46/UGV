@@ -7,7 +7,7 @@
      and every hour spent tuning against it is spent on the wrong problem.
 
      The topics match the real ones too — /livox/lidar, /livox/imu,
-     /ugv/cam/index_0/image_raw, /ugv/gnss/fix — so fastlio2.sh, voxel.sh and
+     /ugv/cam/index_0/image_raw, /ugv/gnss/fix — so fastlio2.sh, terrain.sh and
      the costmap run against the simulator with no change at all. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="ugv_sim">
 
@@ -105,9 +105,10 @@
           <vertical>
             <samples>40</samples>
             <resolution>1</resolution>
-            <!-- -7 to +52 degrees, the MID-360's actual vertical field. It
-                 sees well above the horizon, which is how the vehicle's own
-                 mast ends up in the cloud. -->
+            <!-- -7 to +52 degrees, the MID-360's actual vertical field, in
+                 the SENSOR's frame. The URDF hangs it upside down on the rear
+                 hoop, so in the world this is -52..+7: mostly ground, and the
+                 deck below it, which FAST-LIO2's blind (2.45 m) removes. -->
             <min_angle>-0.1222</min_angle>
             <max_angle>0.9076</max_angle>
           </vertical>
@@ -184,9 +185,9 @@
     </sensor>
   </gazebo>
 
-  <!-- The hull IMU, the Yahboom's stand-in. Noisier than the LiDAR's on
-       purpose: it is a cheaper part, and ekf_gps_imu.sh is tuned against what
-       it actually delivers. -->
+  <!-- The hull IMU, the CUAV V6X's stand-in. Noisier than the LiDAR's on
+       purpose: only its yaw reaches robot_localization, and it should not look
+       better here than it is on the vehicle. -->
   <gazebo reference="imu_link">
     <sensor name="hull_imu" type="imu">
       <topic>/ugv/imu/data</topic>
@@ -255,5 +256,14 @@
   </xacro:macro>
   <xacro:track_surface link="track_left"/>
   <xacro:track_surface link="track_right"/>
+
+  <!-- KNOWN BROKEN on Gazebo Harmonic (the DGX, 2026-12-01): the vehicle does
+       not drive. /sim/odom integrates the commanded wheel speeds and counts
+       metres while Gazebo's own pose (gz model -m ugv -p) and FAST-LIO2 both
+       say it has not moved. The hull's collision box reaches the ground
+       (ugv.urdf.xacro, ground to deck) level with the two drive wheels, and
+       drags. A frictionless hull let it slide down the spawn slope instead,
+       and four wheels 1 cm proud did not drive it either: it needs a
+       simulator-only collision model of the tracks. -->
 
 </robot>

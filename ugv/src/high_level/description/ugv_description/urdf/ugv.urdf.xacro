@@ -8,16 +8,21 @@
 
     base_footprint   ground-projected, REP-105. Nav2 plans in this plane.
     base_link        the hull. Everything is measured from here.
-    livox_frame      the MID-360's own origin
-    front_camera_optical_frame
-    imu_link         the MRA02 on the MCU
+    rear_hoop        the rear roll bar, which carries the sensor cluster
+    livox_frame      the MID-360's own origin — mounted UPSIDE DOWN
+    livox_imu        its built-in IMU: FAST-LIO2's `body`
+    front_camera_optical_frame   the IMX900, 3 cm above the LiDAR
+    cctv_camera_link the CCTV camera, 15 cm below the LiDAR
+    imu_link         the CUAV V6X (its IMU; ugv_fcu)
     gnss_link        the antenna, not the receiver
 
   ── Two ways to draw it ────────────────────────────────────────────────────
 
     use_meshes:=false   primitives, from the dimensions below. Always works.
     use_meshes:=true    meshes/base_link.stl, tessellated from the STEP by
-                        scripts/setup/convert_cad.sh
+                        scripts/setup/convert_cad.sh. That CAD predates the
+                        roll-bar hoops: it shows the hull, not the hoop or the
+                        sensors on it, which are drawn as primitives either way.
 
   The KINEMATICS are identical either way. A mesh is what it looks like; the
   joints are what everything else depends on, and those come from the numbers
@@ -102,8 +107,8 @@
     </xacro:if>
     <xacro:unless value="${use_meshes}">
       <visual>
-        <origin xyz="0 0 ${hull_height/2 - hull_z/2}"/>
-        <geometry><box size="${hull_length} ${hull_width} ${hull_height}"/></geometry>
+        <origin xyz="0 0 ${(hull_height - hull_z)/2}"/>
+        <geometry><box size="${hull_length} ${hull_width} ${hull_height + hull_z}"/></geometry>
         <material name="hull_grey"/>
       </visual>
     </xacro:unless>
@@ -121,9 +126,16 @@
          vehicle rested on that gap and hovered by exactly that much, and a
          planner asking "does the footprint clear this" got an answer 74 mm too
          generous. -->
+    <!-- From the ground to the DECK: -hull_z to +hull_height, 1.119 m. It was
+         hull_height tall, i.e. it stopped 149 mm below the deck, because
+         hull_height is measured from base_link and the box started at the
+         ground. Nothing minded until the camera moved up the rear hoop: this
+         box is now what hides the ground the deck blocks from the camera
+         (the terrain map), and a deck 149 mm too low let the camera "see"
+         ground the deck covers. -->
     <collision>
-      <origin xyz="0 0 ${hull_height/2 - hull_z}"/>
-      <geometry><box size="${hull_length} ${hull_width} ${hull_height}"/></geometry>
+      <origin xyz="0 0 ${(hull_height - hull_z)/2}"/>
+      <geometry><box size="${hull_length} ${hull_width} ${hull_height + hull_z}"/></geometry>
     </collision>
 
     <inertial>
@@ -169,10 +181,112 @@
   <xacro:track side="left"  reflect="1"/>
   <xacro:track side="right" reflect="-1"/>
 
-  <!-- ── Livox MID-360 ───────────────────────────────────────────────────────
+  <!-- ── The rear roll bar and the sensor cluster under it ──────────────────
+       The plan mounts the LiDAR and the camera on the REAR hoop, high, looking
+       over the deck (UGV_VLM_Navigation_Plan.pdf, "rear sensor hoop"). From the
+       top down, hanging under the hoop's top frame on the centreline:
+
+           IMX900 camera      3 cm above the LiDAR
+           MID-360 LiDAR      upside down (rolled 180 deg about its x axis)
+           CCTV camera        15 cm below the LiDAR
+
+       ESTIMATED FROM THE RENDER, not yet measured: the hoop's position and
+       height, and so the LiDAR's. Only the 3 cm and 15 cm are given. MEASURE
+       these five on the vehicle and put them here; everything else follows:
+
+           lidar_x, lidar_z   the MID-360's origin, from base_link (the hull's
+                              centre, 0.149 m above the ground)
+           rear_hoop_top      the top of the hoop, above base_link
+           camera_pitch_deg   how far the IMX900 looks down
+           cctv_pitch_deg     how far the CCTV camera looks down
+
+       Once it is mounted, lidar.sh's mount check measures the LiDAR's height
+       and tilt from the ground itself (docs/semantic_navigation.md). XML
+       comments cannot hold a double hyphen, so the option is not spelled here.
+
+       Nothing else carries a copy. The TF bridge FAST-LIO2 needs, the terrain
+       map's self-filter and deck occlusion, and FAST-LIO2's blind distance all
+       come from these numbers (ugv_terrain/urdf_geometry.py), and
+       test_geometry_consistency.py fails if a config disagrees with them. -->
+  <xacro:property name="rear_hoop_x_min"      value="-1.20"/>   <!-- the hoop frame's rear face -->
+  <xacro:property name="rear_hoop_x_max"      value="-0.80"/>   <!-- ...and its front face -->
+  <xacro:property name="rear_hoop_half_width" value="0.74"/>    <!-- tube centres, either side -->
+  <xacro:property name="rear_hoop_top"        value="2.10"/>    <!-- above base_link: 2.25 m above ground -->
+  <xacro:property name="hoop_tube"            value="0.05"/>
+
+  <xacro:property name="lidar_x"            value="-0.85"/>
+  <xacro:property name="lidar_z"            value="1.85"/>      <!-- above base_link: 2.00 m above ground -->
+  <xacro:property name="lidar_upside_down"  value="true"/>
+  <!-- Small tilts of the mount, from the mount check (the ground plane, seen by
+       the LiDAR with the vehicle on level ground). Roll about x, then pitch
+       about y, in the vehicle's frame, before the upside-down flip. -->
+  <xacro:property name="lidar_trim_roll_deg"  value="0.0"/>
+  <xacro:property name="lidar_trim_pitch_deg" value="0.0"/>
+  <xacro:property name="camera_above_lidar" value="0.03"/>
+  <xacro:property name="camera_ahead_of_lidar" value="0.0"/>
+  <xacro:property name="camera_pitch_deg"   value="20.0"/>      <!-- down from level -->
+  <xacro:property name="cctv_below_lidar"   value="0.15"/>
+  <xacro:property name="cctv_ahead_of_lidar" value="0.0"/>
+  <xacro:property name="cctv_pitch_deg"     value="20.0"/>
+  <xacro:property name="cctv_yaw_deg"       value="0.0"/>       <!-- 180 if it faces backwards -->
+
+  <!-- The hoop: two side frames (front and rear tube, each from the deck up)
+       and the top frame across them. Collision boxes, because the terrain map
+       crops the vehicle out of every LiDAR scan using the URDF's collision
+       geometry — "a self-filter crop box from the CAD model", as the plan has
+       it. A box that CONTAINS a tube is the safe direction to be wrong in. -->
+  <link name="rear_hoop">
+    <xacro:macro name="hoop_box" params="x y z sx sy sz">
+      <visual>
+        <origin xyz="${x} ${y} ${z}"/>
+        <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+        <material name="track_dark"/>
+      </visual>
+      <collision>
+        <origin xyz="${x} ${y} ${z}"/>
+        <geometry><box size="${sx} ${sy} ${sz}"/></geometry>
+      </collision>
+    </xacro:macro>
+    <!-- side frames, from the deck to the top -->
+    <xacro:hoop_box x="${(rear_hoop_x_min + rear_hoop_x_max)/2}" y="${rear_hoop_half_width}"
+                    z="${(hull_height + rear_hoop_top)/2}"
+                    sx="${rear_hoop_x_max - rear_hoop_x_min}" sy="${hoop_tube}"
+                    sz="${rear_hoop_top - hull_height}"/>
+    <xacro:hoop_box x="${(rear_hoop_x_min + rear_hoop_x_max)/2}" y="${-rear_hoop_half_width}"
+                    z="${(hull_height + rear_hoop_top)/2}"
+                    sx="${rear_hoop_x_max - rear_hoop_x_min}" sy="${hoop_tube}"
+                    sz="${rear_hoop_top - hull_height}"/>
+    <!-- the top frame -->
+    <xacro:hoop_box x="${(rear_hoop_x_min + rear_hoop_x_max)/2}" y="0"
+                    z="${rear_hoop_top - hoop_tube/2}"
+                    sx="${rear_hoop_x_max - rear_hoop_x_min}" sy="${2*rear_hoop_half_width + hoop_tube}"
+                    sz="${hoop_tube}"/>
+  </link>
+  <joint name="rear_hoop_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rear_hoop"/>
+    <origin xyz="0 0 0"/>
+  </joint>
+
+  <!-- ── Livox MID-360, upside down ──────────────────────────────────────────
+       Rolled 180 degrees about its own x axis: x still points forward, y and z
+       are flipped. Its 59-degree vertical field, -7..+52 degrees upright,
+       becomes -52..+7: from 2 m up it sees the ground from ~1.6 m out to
+       ~16 m, which is what an elevation map wants, and very little sky.
+
        The pose is HERE. The extrinsic in ugv_localization/config is
-       LiDAR-to-its-own-IMU, from the datasheet — a different thing, and mixing
-       the two puts half the geometry in a file nothing else reads. -->
+       LiDAR-to-its-own-IMU, from the datasheet — a different thing (livox_imu
+       below), and mixing the two puts half the geometry in a file nothing
+       else reads. -->
+  <!-- Where the sensor is bolted, level apart from the measured trims... -->
+  <link name="livox_mount"/>
+  <joint name="livox_mount_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="livox_mount"/>
+    <origin xyz="${lidar_x} 0.0 ${lidar_z}"
+            rpy="${lidar_trim_roll_deg*pi/180} ${lidar_trim_pitch_deg*pi/180} 0"/>
+  </joint>
+  <!-- ...and the sensor on it, flipped. -->
   <link name="livox_frame">
     <visual>
       <geometry><cylinder radius="0.033" length="0.065"/></geometry>
@@ -180,28 +294,34 @@
     </visual>
   </link>
   <joint name="livox_joint" type="fixed">
-    <parent link="base_link"/>
+    <parent link="livox_mount"/>
     <child link="livox_frame"/>
-    <!-- MEASURED off the CAD, not estimated. The unfiltered mesh (convert_cad.sh
-         with all parts) holds a 65 x 70 x 58 mm body at x 0.88..0.95, y +-0.03,
-         z 1.060..1.118 above ground — a MID-360 to within a millimetre. Its
-         centre is 0.915 forward, 1.089 above ground, so 0.940 above base_link.
-
-         The old 0.70 / hull_height+0.10 put it 215 mm too far back and 130 mm
-         too high — floating over a deck it is in fact bolted to. Every LiDAR
-         point was displaced by that, consistently, with nothing reporting a
-         fault. The default mesh does not show this: convert_cad.sh drops
-         solids under 200 cm3, and a MID-360 is right on that line. -->
-    <origin xyz="0.915 0.0 0.940" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="${pi if lidar_upside_down else 0.0} 0 0"/>
   </joint>
 
-  <!-- ── Front camera ────────────────────────────────────────────────────────
-       THIS joint is where the camera is, for everything: the terrain map
-       projects SAM 3.1's risk image onto the ground through TF, from here. An
-       error in it puts every patch of mud or grass at the wrong distance.
+  <!-- Its IMU, where FAST-LIO2 puts `body`. From the MID-360 datasheet: the IMU
+       sits at (11.0, 23.29, -44.12) mm in the point-cloud frame — the inverse of
+       extrinsic_T in fastlio_mid360.yaml, which is the LiDAR seen FROM the IMU.
+       FAST-LIO2 publishes /cloud_registered_body in THIS frame, so treating it
+       as livox_frame would move every point 4.4 cm vertically — downwards,
+       with the sensor upside down. -->
+  <link name="livox_imu"/>
+  <joint name="livox_imu_joint" type="fixed">
+    <parent link="livox_frame"/>
+    <child link="livox_imu"/>
+    <origin xyz="0.011 0.02329 -0.04412" rpy="0 0 0"/>
+  </joint>
 
-       height = hull_z + 0.55 = 0.149 + 0.55 = 0.699 m above the ground
-       pitch  = -12 deg = -0.2094 rad -->
+  <!-- ── The IMX900 camera: what SAM 3.1 and the VLM see ─────────────────────
+       3 cm above the LiDAR, looking forward over the deck. THIS joint is where
+       the camera is, for everything: the terrain map projects SAM 3.1's risk
+       image onto the ground through TF, from here, and hides the ground the
+       deck blocks from it. An error in it puts every patch of mud or grass at
+       the wrong distance.
+
+       x-forward, like every frame here (the terrain map applies the optical
+       rotation itself: camera_frame_convention: body). Pitch is positive DOWN,
+       REP-103: a rotation about +y turns +x towards -z. -->
   <link name="front_camera_optical_frame">
     <visual>
       <geometry><box size="0.03 0.09 0.03"/></geometry>
@@ -211,30 +331,31 @@
   <joint name="front_camera_joint" type="fixed">
     <parent link="base_link"/>
     <child link="front_camera_optical_frame"/>
-    <!-- ON the front face, not above it. The face slopes, so x and z are not
-         independent. Measured off the unfiltered mesh, along the centreline:
-
-             z 0.600 m over ground  ->  face at x 0.826
-             z 0.650                              1.002
-             z 0.675                              1.196
-             z 0.700                              1.222   (furthest forward)
-
-         Below 0.60 the face falls away rearward and there is nothing to bolt to.
-
-         The old 1.175 / 0.949 sat 108 mm IN FRONT of the hull at that height —
-         a frame floating in air ahead of the vehicle.
-
-         VERIFY WITH A TAPE MEASURE once the camera is mounted: ground to the
-         centre of the lens, and its pitch. Nothing else holds a copy. -->
-    <!-- 1.25, not 1.19: the face at this height is at 1.196, so 1.19 buried the
-         frame 6 mm INSIDE the hull and the axes vanished into the bodywork. A
-         camera bolted to that face stands proud of it, and its optical centre is
-         in front of the metal, not behind it. -->
-    <origin xyz="1.25 0.0 0.526" rpy="0 0.2094 0"/>
+    <origin xyz="${lidar_x + camera_ahead_of_lidar} 0.0 ${lidar_z + camera_above_lidar}"
+            rpy="0 ${camera_pitch_deg*pi/180} 0"/>
   </joint>
 
-  <!-- ── The MRA02 on the MCU. Only its yaw reaches the filter, but the frame
-         has to exist for the transform to resolve. ── -->
+  <!-- ── The CCTV camera, 15 cm below the LiDAR ──────────────────────────────
+       For the operator (RTSP), not for the map. In the tree so its pose is
+       known and drawn, and inside the hoop's crop box like the rest of the
+       cluster. -->
+  <link name="cctv_camera_link">
+    <visual>
+      <geometry><box size="0.06 0.06 0.06"/></geometry>
+      <material name="sensor_blue"/>
+    </visual>
+  </link>
+  <joint name="cctv_camera_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="cctv_camera_link"/>
+    <origin xyz="${lidar_x + cctv_ahead_of_lidar} 0.0 ${lidar_z - cctv_below_lidar}"
+            rpy="0 ${cctv_pitch_deg*pi/180} ${cctv_yaw_deg*pi/180}"/>
+  </joint>
+
+  <!-- ── The CUAV V6X flight controller. ugv_fcu stamps its IMU here; only
+         its yaw reaches the filter, and the V6X reports attitude already in
+         the vehicle's axes, so this needs a translation only. Where it sits
+         on the vehicle is NOT measured — the old MCU's spot is kept. ── -->
   <link name="imu_link"/>
   <joint name="imu_joint" type="fixed">
     <parent link="base_link"/>

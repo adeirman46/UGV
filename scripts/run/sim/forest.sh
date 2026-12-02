@@ -15,7 +15,7 @@
 # /ugv/gnss/fix — so this works against it unchanged:
 #
 #   ./scripts/run/system/fastlio2.sh      odometry, from simulated scans
-#   ./scripts/run/system/voxel.sh         the 3-D grid, from simulated sensors
+#   ./scripts/run/system/terrain.sh       the semantic elevation map, from simulated scans
 #   ./scripts/run/operate/teleop.sh       drive it
 #
 # ── What it is NOT ──────────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ fi
 
 source_ros
 
-command -v ign >/dev/null 2>&1 || die "gazebo is not in this image.
+{ command -v ign || command -v gz; } >/dev/null 2>&1 || die "gazebo is not in this image.
    It is development-only, so make sure WITH_SIM is not 0:
      cd docker && docker compose build dev"
 

@@ -1,43 +1,35 @@
 # The autonomy stack
 
-Eight stages — the plan's pipeline, camera → VLM → SAM 3.1 → semantic elevation
-map → MPPI. Each one runs on its own, and that is not a convenience — a fault
-in an eight-stage launch has eight suspects.
+The plan's stages A–E: FAST-LIO2 + GPS → the VLM → SAM 3.1 → the semantic
+elevation map → Nav2 Smac + MPPI. Each one runs on its own, and that is not a
+convenience — a fault in a whole-vehicle launch has every node as a suspect.
 
 ```
   Livox MID-360 + its IMU                   IMX900 camera (front)
             │                                        │ JPEG
             ▼                                        ▼
    ┌─────────────────┐                 ┌───────────────────────────┐
-   │ 1  FAST-LIO2    │                 │ 4  VLM (Cosmos-Reason2-8B)│ on scene change, ~4 s
-   │    100 Hz       │                 │    → labels + risk table  │
-   └────────┬────────┘                 │    SAM 3.1 segments them  │ 2–3 Hz
+   │ A  FAST-LIO2    │                 │ B  VLM (Cosmos-Reason2-8B)│ on scene change, ~4 s
+   │                 │                 │    → labels + risk table  │
+   └────────┬────────┘                 │ C  SAM 3.1 segments them  │ 2–3 Hz
             │ odom → base_link         │    → /ugv/semantics/risk  │
             ▼                          └─────────────┬─────────────┘
    ┌─────────────────────────┐                       │ risk image
-   │ 2  robot_localization   │                       ▼
-   │    + GNSS + V6X yaw     │         ┌───────────────────────────┐
-   └────────┬────────────────┘         │ 5  terrain map            │ elevation, slope,
-            │ map → odom    deskewed ─►│    → /ugv/terrain/costmap │ step + that risk
-            ▼               scan       └─────────────┬─────────────┘
-   ┌─────────────────────────┐                       │
-   │ 3  STVL voxel layer     │                       │
-   └────────┬────────────────┘                       │
+   │ A  robot_localization   │                       ▼
+   │    + GPS from the V6X   │         ┌───────────────────────────┐
+   └────────┬────────────────┘         │ D  elevation_mapping_cupy │ elevation + the risk in
+            │ map → odom    deskewed ─►│    → /ugv/terrain/costmap │ its semantic layer; cost =
+            │               scan       └─────────────┬─────────────┘ max(geometric, semantic)
             └──────────────┬─────────────────────────┘
                            ▼
             ┌──────────────────────────┐
-            │ 6  Nav2 costmap 2-D      │  logical MAX
-            └──────────────┬───────────┘
-                           ▼
-            ┌──────────────────────────┐
-            │ 7  Smac Hybrid-A*        │
-            └──────────────┬───────────┘
-                           ▼
-            ┌──────────────────────────┐
-            │ 8  MPPI, GPU, 50 Hz      │
+            │ E  Nav2 costmaps         │  the terrain layer + inflation
+            │    Smac Hybrid-A*        │  global
+            │    MPPI, GPU, 50 Hz      │  local, DiffDrive
             └──────────────┬───────────┘
                            ▼
                     /cmd_vel → ugv_gcs_bridge → the Teensy
+                    (the plan: MAVROS → the V6X in OFFBOARD → S.Bus → the Teensy)
 ```
 
 ---
@@ -49,11 +41,12 @@ Each stage checks its own inputs and says which one is missing.
 ```bash
 ./scripts/run/module/fcu.sh --probe       # the V6X: IMU, GNSS
 ./scripts/run/module/lidar.sh --headless  # /livox/lidar and /livox/imu
-./scripts/run/system/localization.sh      # 1, 2   ← does the TF tree resolve?
-./scripts/run/module/vlm.sh               # the VLM server, once
-./scripts/run/module/sam3.sh              # 4      ← does the VLM name the terrain, SAM find it?
-./scripts/run/system/semantic_terrain.sh  # 4, 5   ← is the terrain costmap sensible?
-./scripts/run/system/navigation.sh        # 3, 6, 7, 8     ← does it plan?
+./scripts/run/system/localization.sh      # A      ← does the TF tree resolve?
+./scripts/run/module/vlm.sh               # B: the VLM server, once
+./scripts/run/module/sam3.sh              # B+C    ← does the VLM name the terrain, SAM find it?
+./scripts/run/system/terrain.sh --check   # D, no hardware
+./scripts/run/system/semantic_terrain.sh  # A-D    ← is the terrain costmap sensible?
+./scripts/run/system/navigation.sh        # E      ← does it plan?
 ./scripts/run/system/autonomy.sh          # all of it
 ```
 
@@ -62,14 +55,14 @@ and stops.
 
 ---
 
-## 1 — FAST-LIO2
+## A — FAST-LIO2
 
 Odometry from the LiDAR and **its own IMU**, at 100 Hz.
 
-The IMU here is the **Livox's**, not the MRA02 on the MCU. It is 200 Hz and
-hardware-synchronised to the scan; the MRA02 is 25 Hz across a UART through a
-bridge, and using it would put a variable, unmeasured delay between the rotation
-and the points it de-skews.
+The IMU here is the **Livox's**, not the V6X's. It is 200 Hz and
+hardware-synchronised to the scan; the V6X's is not (the plan: do not feed it
+into the LIO), and using it would put a variable, unmeasured delay between the
+rotation and the points it de-skews.
 
 Publishes `odom → base_link`. **Nothing else may publish that edge.**
 
@@ -77,7 +70,7 @@ Publishes `odom → base_link`. **Nothing else may publish that edge.**
 ./scripts/setup/assets/vendor_fastlio.sh    # once
 ```
 
-## 2 — robot_localization
+## A — robot_localization (GPS)
 
 Anchors the local odometry to the earth and publishes `map → odom`.
 
@@ -85,24 +78,13 @@ Anchors the local odometry to the earth and publishes `map → odom`.
 |---|---|
 | `/odom` | FAST-LIO2 — velocities and yaw, **not** position |
 | `/odometry/gps` | the GNSS, through `navsat_transform` |
-| `/ugv/imu/data` | the MRA02 — **yaw only** |
+| `/ugv/imu/data` | the CUAV V6X — **yaw only** |
 
 `navsat_transform` has `broadcast_utm_transform: false`. It publishes a *topic*,
 not a transform: the EKF owns `map → odom`, and a second publisher on one edge
 looks like a vehicle vibrating in place rather than like a configuration error.
 
-## 3 — STVL voxel layer
-
-10 cm voxels from `/livox/lidar`, raytraced to 20 m.
-
-Two heights decide what is an obstacle:
-
-| | |
-|---|---|
-| `min_obstacle_height: 0.2` | below this is the ground. Marking the ground stops the vehicle where it stands. |
-| `max_obstacle_height: 1.8` | above this is a branch it drives under. Without a ceiling, an overhanging tree closes an open road. |
-
-## 4 — VLM + SAM 3.1
+## B + C — VLM + SAM 3.1
 
 Two nodes, a slow one and a fast one, as the plan has it
 ([semantic_navigation.md](semantic_navigation.md) has the detail):
@@ -121,34 +103,43 @@ Two nodes, a slow one and a fast one, as the plan has it
 ./scripts/run/module/sam3.sh              # the same loop, live in a window, no ROS
 ```
 
-## 5 — Terrain map
+## D — the semantic elevation map
 
-The LiDAR's deskewed scan becomes an elevation map (24 m around the vehicle,
-10 cm cells), with slope, step height and roughness per cell. The risk image is
-projected onto it through TF — the camera's pose in the URDF, at the frame's
-own timestamp — and the two combine into one cost per cell, published as
-`/ugv/terrain/costmap` (0–99 graded, 100 lethal, −1 unknown).
+**elevation_mapping_cupy** (ETH), as the plan names it, on the GPU: FAST-LIO2's
+deskewed scan becomes its elevation map (20 × 20 m around the vehicle, 10 cm
+cells), and the risk image is fused into its semantic (MEM) layer, projected
+through TF — the camera's pose in the URDF, at the frame's own timestamp —
+through the calibrated lens. Per cell: slope, step height and roughness against
+the vehicle's limits give the geometric cost; the camera's risk can only add to
+it; a cell with no return is unknown, not free. Published as
+`/ugv/terrain/costmap` (0–99 graded, 100 lethal, −1 unknown), about 6 ms per
+20 000-point scan on the GB10.
 
-This replaces the earlier flat-ground projection, which assumed level ground
-and stopped at 12 m. Projected onto the measured elevation, the risk lands where
-the ground actually is, slope or not.
+Which parts are elevation_mapping_cupy's and which are ours — the self-filter,
+canopy and overhangs, and the camera projection, where its own ROS 2 code is
+broken — is in
+[semantic_navigation.md](semantic_navigation.md#how-the-lidar-and-the-camera-become-one-map).
 
-## 6 — Costmap fusion
+```bash
+./scripts/run/system/terrain.sh --check   # end to end, no hardware
+./scripts/run/system/terrain.sh --test    # its tests, on the GPU
+```
 
-Two layers, **logical MAX**: `terrain_layer` (a StaticLayer on
-`/ugv/terrain/costmap`) and the STVL voxels. A cell either one calls lethal *is*
-lethal.
+## E — the costmaps
 
-That is the right way round. The camera sees mud the LiDAR cannot; the LiDAR
-sees a branch the camera misses. Taking the maximum means each gets its way, and
-the failure mode is refusing to drive somewhere passable — not driving into
-something.
+One layer and inflation: `terrain_layer`, a StaticLayer on
+`/ugv/terrain/costmap`. It is the only obstacle source, as the plan has it — the
+LiDAR's geometry is already in it (steps, slopes, and anything between a step
+and the vehicle's 2.25 m height, branches included, as lethal), and the
+semantic layer can only add to it, never clear a LiDAR obstacle.
 
-`trinary_costmap: false` keeps the terrain layer's grades: tall grass at 60 and
-a dirt trail at 10 stay different costs, so MPPI prefers the trail rather than
-seeing both as free.
+`trinary_costmap: false` keeps the grades: tall grass at 60 and a dirt trail at
+10 stay different costs, so MPPI prefers the trail rather than seeing both as
+free. The local costmap is the terrain map's own 20 m window; the global one
+sees that window as it moves, and Smac plans through the unknown beyond it
+(`allow_unknown`), replanning as the window shows what is there.
 
-## 7 — Smac Hybrid-A*
+## E — Smac Hybrid-A*
 
 A path that is **kinematically feasible**: `minimum_turning_radius: 1.2 m`.
 
@@ -156,7 +147,7 @@ A skid-steer *can* turn on the spot, but at speed it tears the tracks and the
 ground. A finite radius makes the planner produce paths that can be driven
 without stopping to pivot.
 
-## 8 — MPPI
+## E — MPPI
 
 2000 trajectories, 1.5 s horizon, **50 Hz on the GPU**.
 
@@ -189,8 +180,8 @@ The vehicle's dimensions are **measured from the CAD**, not estimated:
 | sprocket pitch diameter | 0.298 m |
 
 They appear in the URDF, in Nav2's config, in the terrain map's config and in the
-firmware, because those cannot share a header.
-[`test_geometry_consistency.py`](../ugv/src/low_level/tests/test_geometry/test_geometry_consistency.py)
+CAN driver's, because those cannot share a header.
+[`test_geometry_consistency.py`](../ugv/tests/test_geometry_consistency.py)
 asserts that the copies still agree — every check in it was wrong at some point,
 and none of them produced an error at runtime.
 
@@ -202,6 +193,8 @@ and none of them produced an error at runtime.
 ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: true}"
 ```
 
-It goes straight to the STM32, which also brakes on its own if `/cmd_vel` stops
-arriving for 300 ms. Nav2 crashing, the agent dying and the container being
-rebuilt all look identical from the board's side, and all three stop the vehicle.
+`ugv_gcs_bridge` takes it directly, ahead of everything else, and also stops the
+Teensy on its own when commands stop arriving for 0.5 s. Nav2 crashing, the
+bridge's input dying and the container being rebuilt all look identical from the
+vehicle's side, and all three stop it. Behind that, the plan's layers: the V6X's
+RC override and command watchdog, and the Teensy's own S.Bus failsafe.

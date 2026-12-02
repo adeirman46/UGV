@@ -6,9 +6,6 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
-  msg/McuStatus.msg
-  msg/FusedFix.msg
-  msg/VehicleCommand.msg
   msg/TerrainRegion.msg
   msg/TerrainAssessment.msg
   DEPENDENCIES std_msgs

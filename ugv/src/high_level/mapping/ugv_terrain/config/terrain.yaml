@@ -14,30 +14,68 @@ terrain_map_node:
     # (z forward), point camera_frame at it and set "optical".
     camera_frame: front_camera_optical_frame
     camera_frame_convention: body
-    device: cuda
     publish_rate_hz: 5.0
-    tf_timeout_s: 0.1
+    update_variance_hz: 5.0
+    tf_timeout_s: 0.2                       # FAST-LIO2's TF can trail its scan
     base_height_m: 0.149                    # base_link above the ground: sprocket_diameter / 2 (URDF)
+    # GridMap for rviz: every layer is 160 kB at 200x200, so only these. Any of
+    # elevation variance risk slope step roughness geometric_cost overhang cost.
+    gridmap_layers: [elevation, risk, geometric_cost, cost]
 
+    # ── the map: elevation_mapping_cupy (ugv_terrain/emc_map.py) ────────────
     resolution: 0.10
-    size_m: 24.0
+    size_m: 20.0                            # the plan: robot-centric, 20 x 20 m
+    # Its height filter — its parameter names, its core_param.yaml values.
+    sensor_noise_factor: 0.05
+    mahalanobis_thresh: 2.0
+    outlier_variance: 0.01
+    time_variance: 0.0001
+    time_interval: 0.1
+    max_variance: 100.0
+    initial_variance: 1000.0
+    initialized_variance: 10.0
+    dilation_size: 3
+    wall_num_thresh: 20
+    max_ray_length: 10.0
+    cleanup_step: 0.1
+    cleanup_cos_thresh: 0.1
+    enable_edge_sharpen: true
+    enable_visibility_cleanup: true         # clears ghosts; overhangs are kept by our layer
+    enable_drift_compensation: false        # FAST-LIO2's z does not drift like leg odometry
+    enable_overlap_clearance: false         # one level, outdoors
 
-    # The vehicle cuts itself out of every scan: hull, tracks, both roll-bar
-    # hoops (2.45 x 1.59 x 1.12 m measured, hoops to ~1.45 m above base_link).
-    self_box_min: [-1.40, -0.95, -0.40]
-    self_box_max: [1.40, 0.95, 1.60]
+    # ── what a scan may contribute ──────────────────────────────────────────
+    # The vehicle's geometry comes from the URDF (ugv_description), read once at
+    # start: the self-filter box = every collision box (hull, tracks, the rear
+    # hoop with the sensors under it) + self_box_margin_m; the hull box, which
+    # hides the ground from the camera on the hoop; the footprint, whose cells
+    # start known (the ground the tracks stand on); and the vehicle's height,
+    # which sets what counts as canopy. The node logs what it derived.
+    # false = use the numbers below as they are.
+    geometry_from_urdf: true
+    urdf_path: ""                           # empty = ugv_description's ugv.urdf.xacro
+    self_box_margin_m: 0.10
+    canopy_margin_m: 0.15
+    camera_occlusion: true                  # the deck hides the ground ahead of it
+
+    # FALLBACK only (geometry_from_urdf false, or no xacro): the vehicle with the
+    # rear hoop, 2.45 x 1.59 m, 2.25 m to the top of the hoop.
+    self_box_min: [-1.33, -0.90, -0.25]
+    self_box_max: [1.33, 0.90, 2.20]
     min_range_m: 0.6
     max_range_m: 18.0
-    max_height_above_base_m: 3.0            # canopy, absolutely
-    canopy_clearance_m: 1.7                 # canopy, per cell (above its lowest return)
+    # Canopy: above the ground of its cell by more than this. NEVER less than
+    # the vehicle's height (2.25 m with the hoop): a branch below that hits the
+    # hoop. From the URDF the node raises it to the vehicle's top + 0.15.
+    canopy_clearance_m: 2.40
+    ceiling_slope_deg: 15.0                 # where a cell's ground is unknown
+    # Overhangs (between a step and the vehicle's height) are lethal; a scan
+    # that sees the cell without one fades the mark: 3.4 s half-life at 10 Hz.
+    overhang_fade_per_scan: 0.98
+    overhang_min: 0.5
 
-    sensor_sigma_m: 0.03
-    sigma_per_metre: 0.003
-    outlier_gate_sigma: 4.0
-    process_sigma_m_per_sqrt_s: 0.02
-    max_sigma_m: 0.4
-
-    # The vehicle's limits. Lethal at the limit; cost = (value/limit)^2 below it.
+    # ── the vehicle's limits -> geometric cost ──────────────────────────────
+    # Lethal at the limit; cost = (value/limit)^2 below it.
     max_slope_deg: 25.0
     slope_window_cells: 2
     max_step_m: 0.20
@@ -45,9 +83,10 @@ terrain_map_node:
     roughness_window_cells: 2
     cost_exponent: 2.0
 
+    # ── semantics: projected here, fused by elevation_mapping_cupy ──────────
     semantic_max_range_m: 15.0
-    semantic_alpha: 0.5
-    semantic_forget_s: 30.0
     occlusion_tolerance_m: 0.6
     zbuffer_stride_px: 4
+    max_view_angle_deg: 95.0                # a fisheye's edge: beyond, no painting
+    semantic_min_seen: 0.5
     semantic_unknown_threshold: 0.7         # no-return cells take semantic cost only above this

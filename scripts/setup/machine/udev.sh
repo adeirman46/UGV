@@ -64,37 +64,14 @@ fi
 RULES=/etc/udev/rules.d/99-ugv.rules
 
 cat > "${RULES}" <<'RULE'
-# UGV low-level board — ST Nucleo over its on-board ST-LINK virtual COM port.
+# The CUAV V6X and the Teensys are USB ACM devices and are found by
+# /dev/serial/by-id (ugv_fcu, rear_camera.sh), which needs no rule.
 #
-# Vendor 0483 is STMicroelectronics. The product id identifies the ST-LINK
-# GENERATION, not the MCU, and it differs across Nucleo revisions — matching only
-# one is the reason a rule like this "stops working" when a second board arrives:
-#
-#   374b   ST-LINK/V2-1   older Nucleo-64
-#   374e   ST-LINK/V3E    NUCLEO-G474RE and other recent Nucleo-64  <- this one
-#   374f   ST-LINK/V3S
-#   3752   ST-LINK/V3 (no MSD)
-#   3753   ST-LINK/V3 (dual VCP)
-#   3754   ST-LINK/V3 (no bridge)
-#
-# All of them are listed so any board in the family works — which is what you
-# want for a spare at three in the morning.
-SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", \
-  ATTRS{idProduct}=="374b|374e|374f|3752|3753|3754", \
-  SYMLINK+="ugv_mcu", MODE="0660", GROUP="dialout"
-
-# Two vehicles from one computer? Give each board its own name by serial:
-#
-#   udevadm info -a -n /dev/ttyACM0 | grep '{serial}'
-#   SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{serial}=="0041002D...", \
-#     SYMLINK+="ugv_mcu_rover1", MODE="0660", GROUP="dialout"
-
-# Yahboom MRA02 and other CH340-bridged sensors, when read directly by the host
-# rather than through the MCU.
+# CH340-bridged adapters, read directly by the host.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", \
   SYMLINK+="ugv_ch340", MODE="0660", GROUP="dialout"
 
-# CP2102 and FT232 adapters — a second MCU, a CAN dongle, a GNSS receiver read
+# CP2102 and FT232 adapters — a CAN dongle, a radio, anything read
 # directly. Named by SERIAL, because two identical adapters are the normal case
 # and idVendor:idProduct cannot tell them apart.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", \

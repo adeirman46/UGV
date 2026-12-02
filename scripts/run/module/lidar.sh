@@ -4,6 +4,7 @@
 #   ./scripts/run/module/lidar.sh              driver + rviz (the point cloud, live)
 #   ./scripts/run/module/lidar.sh --headless   driver only (on a vehicle)
 #   ./scripts/run/module/lidar.sh --for-lio    publish CustomMsg, which FAST-LIO2 needs
+#   ./scripts/run/module/lidar.sh --mount-check  its height and tilt, from the ground (vehicle LEVEL)
 #   ./scripts/run/module/lidar.sh --hz 5       fewer, DENSER messages (see below)
 #
 # ── How many points you get ─────────────────────────────────────────────────
@@ -48,9 +49,9 @@
 # 192.168.1.1xx where xx comes from its serial number. `--check` tells you
 # whether that is the problem before you look anywhere else.
 #
-# USE THE LIDAR'S OWN IMU for LiDAR-inertial odometry, not the MRA02 on the MCU.
-# It is at 200 Hz and hardware-synchronised to the scan; the MRA02 is 25 Hz
-# across a UART through a bridge. See docs/algorithms.md §3.
+# USE THE LIDAR'S OWN IMU for LiDAR-inertial odometry, not the V6X's. It is at
+# 200 Hz and hardware-synchronised to the scan; the V6X's is not (the plan:
+# "do not feed the V6X IMU into the LIO").
 # ── Load the shared library ─────────────────────────────────────────────────
 # Resolved ABSOLUTELY, so this works from any working directory, and FATAL on
 # failure — because `set -euo pipefail` lives inside common.sh. A source that
@@ -599,6 +600,7 @@ step "rviz opens with the cloud; --headless to skip it on a vehicle"
 # On a vehicle the LIO path is the one that matters: everything downstream then
 # consumes FAST-LIO2's /cloud_registered, which IS PointCloud2 and is deskewed.
 NO_STANDBY=0
+MOUNT_CHECK=0
 args=()
 prev=""
 for a in "$@"; do
@@ -610,6 +612,7 @@ for a in "$@"; do
     --for-lio)  args+=(xfer_format:=1 rviz:=false) ;;
     --hz)       prev="--hz" ;;
     --no-standby) NO_STANDBY=1 ;;
+    --mount-check) MOUNT_CHECK=1; args+=(rviz:=false) ;;
   esac
 done
 [ "${prev}" = "--hz" ] && die "--hz needs a number, e.g. --hz 5"
@@ -619,4 +622,22 @@ done
 # driver holds the sensor's ports until it exits, and the container is removed
 # the moment it does. The HOST shell does the standby, after the container is
 # gone — see the relay above.
+# ── The mount check ─────────────────────────────────────────────────────────
+# The driver in PointCloud2 mode, a few seconds of scans, and the ground plane
+# in them: the sensor's real height and tilt against the URDF, and the lines to
+# paste into ugv.urdf.xacro (ugv/tools/calib/lidar_mount.py).
+if [ "${MOUNT_CHECK}" = "1" ]; then
+  heading "mount check: the MID-360's height and tilt, measured from the ground"
+  step "the vehicle on LEVEL, open ground; nothing but ground within ~4 m"
+  ros2 launch ugv_lidar lidar.launch.py "${args[@]}" >/tmp/ugv_lidar_mount.log 2>&1 &
+  DRV=$!
+  trap 'kill ${DRV} 2>/dev/null || true' EXIT INT TERM
+  for _ in $(seq 1 20); do
+    out_matches 'Publisher count: [1-9]' timeout 2 ros2 topic info /livox/lidar && break
+    sleep 1
+  done
+  python3 "${UGV_PROJECT}/tools/calib/lidar_mount.py" --topic /livox/lidar --seconds 3
+  exit $?
+fi
+
 exec ros2 launch ugv_lidar lidar.launch.py "${args[@]}"

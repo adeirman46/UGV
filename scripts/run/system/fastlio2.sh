@@ -7,6 +7,7 @@
 #   ./scripts/run/system/fastlio2.sh --voxel 0.3     coarser map, less CPU
 #   ./scripts/run/system/fastlio2.sh --no-gui        no rviz, for a vehicle  
 #   ./scripts/run/system/fastlio2.sh --host          run outside the container
+#   ./scripts/run/system/fastlio2.sh --sim           on ./scripts/run/sim/forest.sh's scans
 #
 # ── It needs CustomMsg ──────────────────────────────────────────────────────
 #
@@ -55,7 +56,7 @@ case "${1:-}" in
   -h|--help) sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
 esac
 
-DECIMATE=""; VOXEL=""; HOST=0; RVIZ=1; SAVE_MAP=0; prev=""
+DECIMATE=""; VOXEL=""; HOST=0; RVIZ=1; SAVE_MAP=0; SIM=0; prev=""
 for a in "$@"; do
   case "${prev}" in
     --decimate) DECIMATE="${a}"; prev=""; continue ;;
@@ -66,6 +67,7 @@ for a in "$@"; do
     --voxel)    prev="--voxel" ;;
     --host)     HOST=1 ;;
     --save-map) SAVE_MAP=1 ;;
+    --sim)      SIM=1 ;;
     --no-gui)   RVIZ=0 ;;
     --rviz)     RVIZ=1 ;;
     *)          die "unknown option: ${a}" ;;
@@ -88,7 +90,7 @@ if [ "${HOST}" != "1" ]; then
   # The driver holds the sensor's UDP ports until it dies, and `docker compose
   # run --rm` removes the container the instant it does — a trap INSIDE has no
   # window to run in. The host shell does, and the tool it needs is built here.
-  if ! in_container; then
+  if ! in_container && [ "${SIM}" != "1" ]; then
     UGV_RELAY_KEEP_SHELL=1 relay_to_container "${UGV_ARGV[@]}" || true
     ugv_lidar_standby && ok "the scan motor is stopped" \
       || warn "the scan motor may still be spinning — ./scripts/run/module/lidar.sh --standby"
@@ -103,69 +105,85 @@ ros2 pkg prefix fast_lio >/dev/null 2>&1 \
   || die "fast_lio is not built. Run: ./scripts/ugv.sh build"
 
 CFG="${UGV_HIGH_LEVEL}/localization/ugv_localization/config/fastlio_mid360.yaml"
+LAUNCH_EXTRA=()
+if [ "${SIM}" = "1" ]; then
+  # The simulator publishes /livox/lidar (PointCloud2) and /livox/imu itself,
+  # so the driver must NOT run. Its cloud has no per-point `time`, and
+  # FAST-LIO2's handler does not merely warn about that — PCL prints "Failed to
+  # find match for field 'time'" and the process dies on SIGABRT. This adds one,
+  # reconstructed from each point's azimuth, on /livox/lidar_timed.
+  CFG="${UGV_HIGH_LEVEL}/localization/ugv_localization/config/fastlio_sim.yaml"
+  LAUNCH_EXTRA=(use_sim_time:=true)
+  python3 "${UGV_PROJECT}/tools/sim/add_point_time.py" --ros-args \
+    -p input:=/livox/lidar -p output:=/livox/lidar_timed -p use_sim_time:=true >/dev/null 2>&1 &
+  TIMER_PID=$!
+  step "waiting for the simulator's scan (./scripts/run/sim/forest.sh)"
+  for _ in $(seq 1 30); do
+    out_matches 'Publisher count: [1-9]' timeout 2 ros2 topic info /livox/lidar_timed && break
+    sleep 1
+  done
+fi
 [ -f "${CFG}" ] || die "missing ${CFG}"
 
 # Start the sensor, do not lecture about it. FAST-LIO2 cannot work without the
 # LiDAR in CustomMsg mode, so getting it there is this script's job — including
 # restarting a driver that is up in the other format.
-ensure_lidar --for-lio || die "could not get the LiDAR streaming CustomMsg"
+if [ "${SIM}" != "1" ]; then
+  ensure_lidar --for-lio || die "could not get the LiDAR streaming CustomMsg"
+fi
 
 heading "FAST-LIO2"
 step "odom -> base_link, /Odometry and /cloud_registered at 10 Hz"
 [ -n "${DECIMATE}" ] && step "keeping 1 point in ${DECIMATE}" || true
 [ -n "${VOXEL}" ] && step "map voxel ${VOXEL} m" || true
 
-args=(config_file:="${CFG}" rviz:=false)
-[ -n "${DECIMATE}" ] && args+=(-p "point_filter_num:=${DECIMATE}") || true
-[ -n "${VOXEL}" ] && args+=(-p "filter_size_surf:=${VOXEL}" \
-                            -p "filter_size_map:=${VOXEL}") || true
+# Overrides go into a COPY of the config (lio_config, below), not onto the
+# command line: `ros2 launch` takes launch arguments, not parameters, and its
+# `-p` is --print. They used to be passed that way and were never applied.
+OVR=()
+[ -n "${DECIMATE}" ] && OVR+=("point_filter_num=${DECIMATE}") || true
+[ -n "${VOXEL}" ] && OVR+=("filter_size_surf=${VOXEL}" "filter_size_map=${VOXEL}") || true
+
+lio_config() {
+  [ "${#OVR[@]}" -gt 0 ] || { echo "${CFG}"; return 0; }
+  local out
+  out="$(mktemp /tmp/ugv_fastlio.XXXX.yaml)"
+  python3 - "${CFG}" "${out}" "${OVR[@]}" <<'PY' || die "could not write ${out}"
+import sys, yaml
+src, dst, *pairs = sys.argv[1:]
+doc = yaml.safe_load(open(src))
+params = doc["/**"]["ros__parameters"]
+for pair in pairs:
+    key, value = pair.split("=", 1)
+    *path, leaf = key.split(".")
+    node = params
+    for k in path:
+        node = node.setdefault(k, {})
+    node[leaf] = yaml.safe_load(value)
+yaml.safe_dump(doc, open(dst, "w"), sort_keys=False)
+PY
+  echo "${out}"
+}
 
 # ── The frames FAST-LIO2 will not name ──────────────────────────────────────
 #
 # It publishes camera_init -> body, and both names are hardcoded in
 # laserMapping.cpp: no parameter renames them. Nav2, the costmaps and every TF
-# lookup in this repo want odom -> base_link.
+# lookup in this repo want odom -> base_link. start_lio_bridge (scripts/lib/
+# common.sh) ties the two together with two static transforms computed from the
+# URDF — the MID-360 upside down on the rear hoop, its IMU (`body`) 4.4 cm from
+# its optical centre — so moving the sensor is one edit in ugv.urdf.xacro:
 #
-# Two static transforms bridge it, and no code:
-#
-#     odom -> camera_init   (0.915, 0, 1.089). camera_init is where the LiDAR
-#                           was when FAST-LIO2 started — 0.915 m ahead of
-#                           base_link and 1.089 m above the ground. odom's
-#                           origin is where the VEHICLE started, on the ground
-#                           (REP-105), so the two differ by exactly the LiDAR's
-#                           mounting position from the URDF.
-#
-#                           This was identity, which put odom 1.089 m in the
-#                           air. Every height in the costmap is measured in
-#                           odom, so the STVL window "0.2 to 1.8 m" meant 1.29 to
-#                           2.89 m above the ground: the camera's obstacle cells,
-#                           which lie on the ground, were all below it, and so
-#                           was anything shorter than a person.
-#     body -> base_link     the inverse of base_link -> livox_frame from the
-#                           URDF, because `body` is where FAST-LIO2 puts the
-#                           sensor and base_link is where the vehicle is.
-#
-# Chain: odom -> camera_init -> body -> base_link -> every sensor. base_link is
-# the URDF root precisely so this can attach; if base_footprint were still its
-# parent, base_link would have two and tf2 would answer with silence.
-#
-# `body` is the MID-360's IMU, a few millimetres from the optical centre. The
-# datasheet extrinsic in fastlio_mid360.yaml covers that offset; this uses the
-# URDF's LiDAR pose, which is the same point to within that error.
+#     odom -> camera_init   the IMU's pose at the start, from the ground under the
+#                           vehicle. Identity would put odom in the air, and every
+#                           height in the costmap is measured in odom.
+#     body -> base_link     the IMU's pose on the vehicle, inverted.
 start_tf_bridge() {
-  ros2 run tf2_ros static_transform_publisher \
-    --x 0.915 --y 0 --z 1.089 --qx 0 --qy 0 --qz 0 --qw 1 \
-    --frame-id odom --child-frame-id camera_init >/dev/null 2>&1 &
-  TF_ODOM_PID=$!
-  ros2 run tf2_ros static_transform_publisher \
-    --x -0.915 --y 0 --z -0.940 --qx 0 --qy 0 --qz 0 --qw 1 \
-    --frame-id body --child-frame-id base_link >/dev/null 2>&1 &
-  TF_BASE_PID=$!
-  step "TF: odom -> camera_init -> body -> base_link"
+  start_lio_bridge || die "no TF bridge, so no odom -> base_link: fix the URDF first"
 }
 
 stop_tf_bridge() {
-  kill ${TF_ODOM_PID:-} ${TF_BASE_PID:-} 2>/dev/null || true
+  stop_lio_bridge
 }
 
 # ── Saving the map ──────────────────────────────────────────────────────────
@@ -202,13 +220,15 @@ if [ "${SAVE_MAP}" = "1" ]; then
     ln -s "${MAP_DIR}" "${VENDOR_PCD}" 2>/dev/null \
       || warn "could not link ${VENDOR_PCD} — the map will land in the vendor tree"
   fi
-  args+=(-p "pcd_save.pcd_save_en:=true"
-         -p "map_file_path:=${MAP_DIR}/scans.pcd")
+  OVR+=("pcd_save.pcd_save_en=true" "map_file_path=${MAP_DIR}/scans.pcd")
   step "map: outputs/map_pcd/scans.pcd"
   step "written when this stops CLEANLY — Ctrl-C, not kill -9"
   step "to bank it mid-drive, from another terminal:"
   step "   ./scripts/ugv.sh bash -lc \"ros2 service call /map_save std_srvs/srv/Trigger\""
 fi
+
+args=(config_file:="$(lio_config)" rviz:=false "${LAUNCH_EXTRA[@]}")
+[ "${#OVR[@]}" -gt 0 ] && step "config overrides: ${OVR[*]}" || true
 
 if [ "${RVIZ}" = "1" ]; then
   # FAST-LIO2's own config, NOT the sensor's. Its map lives in camera_init, a
@@ -224,7 +244,7 @@ if [ "${RVIZ}" = "1" ]; then
 # this script powered up keeps drawing current after the program is gone.
 # INT and a wait, not a bare kill: FAST-LIO2 writes the map in its shutdown
 # path, and killing it outright discards the entire drive silently.
-trap 'kill -INT ${LIO_PID} 2>/dev/null || true; wait ${LIO_PID} 2>/dev/null || true; stop_tf_bridge; stop_lidar; ugv_release' EXIT INT TERM
+trap 'kill -INT ${LIO_PID} 2>/dev/null || true; wait ${LIO_PID} 2>/dev/null || true; stop_tf_bridge; [ -n "${TIMER_PID:-}" ] && kill ${TIMER_PID} 2>/dev/null; stop_lidar; ugv_release' EXIT INT TERM
   step "waiting for the first odometry"
   for _ in $(seq 1 40); do
     sleep 1
@@ -238,6 +258,6 @@ fi
 
 # NOT exec: that replaces this shell and the exit trap with it, and the scan
 # motor would keep turning after the process is gone.
-trap 'stop_tf_bridge; stop_lidar; ugv_release' EXIT INT TERM
+trap 'stop_tf_bridge; [ -n "${TIMER_PID:-}" ] && kill ${TIMER_PID} 2>/dev/null; stop_lidar; ugv_release' EXIT INT TERM
 start_tf_bridge
 ros2 launch fast_lio mapping.launch.py "${args[@]}"

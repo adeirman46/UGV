@@ -62,7 +62,7 @@ if command -v nvpmodel >/dev/null 2>&1; then
   step "current: $(sudo nvpmodel -q 2>/dev/null | tail -1)"
   warn "for autonomy, use the 6-core mode and pin the clocks:"
   warn "  sudo nvpmodel -m 2 && sudo jetson_clocks"
-  warn "docs/algorithms.md budgets the edge profile at ~3 of 6 cores."
+  warn "the autonomy stack needs at least ~3 of 6 cores."
 else
   warn "nvpmodel not found — is this really a Jetson?"
 fi
@@ -101,6 +101,5 @@ step "brings the vehicle back after a power cut. To disable: docker compose stop
 heading "Ready"
 cat <<'NEXT'
    ./scripts/ugv.sh build            build the workspace (on the Jetson)
-   ./scripts/run/operate/vehicle.sh      bring the vehicle up
-   ./scripts/run/inspect/diagnose.sh  is everything healthy?
+   ./scripts/run/system/autonomy.sh --check   what is built, what is publishing
 NEXT

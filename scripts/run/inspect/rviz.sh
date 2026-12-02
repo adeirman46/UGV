@@ -8,7 +8,7 @@
 # through every deploy and never rendered. Put both machines on the same
 # ROS_DOMAIN_ID and look at the vehicle over the network.
 #
-# The fixed frame is `odom`. Until stage 3 of docs/algorithms.md nothing
+# The fixed frame is `odom`. Until localization.sh (GPS fusion) runs, nothing
 # publishes map->odom, and a config whose fixed frame does not exist shows an
 # empty screen with a red error — which reads as "nothing is working" when in
 # fact everything is.

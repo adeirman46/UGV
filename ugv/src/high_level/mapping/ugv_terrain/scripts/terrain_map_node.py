@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""The semantic elevation map: LiDAR geometry + the camera's risk, one costmap.
+"""Stage D: the semantic elevation map — elevation_mapping_cupy on the GPU,
+LiDAR geometry + the camera's risk, one costmap for Nav2.
 
     ros2 launch ugv_terrain terrain.launch.py
 
     in   /cloud_registered_body             sensor_msgs/PointCloud2 (FAST-LIO2's deskewed scan)
-         /ugv/semantics/risk                sensor_msgs/Image 32FC1 (risk_segmentation_node)
-         /ugv/semantics/risk/camera_info    its intrinsics, at its size
+         /ugv/semantics/risk                sensor_msgs/Image 32FC1 (SAM 3.1 + the VLM's table)
+         /ugv/semantics/risk/camera_info    its intrinsics and lens model, at its size
          TF  odom -> camera_init -> body -> base_link (fastlio2.sh), base_link -> sensors (URDF)
+         the URDF itself (ugv_description), once at start: the vehicle's extent
+             for the self-filter, the hull that hides the ground from the
+             camera, and how tall the vehicle is (what is canopy and what is not)
     out  /ugv/terrain/costmap               nav_msgs/OccupancyGrid   0..99 graded, 100 lethal, -1 unknown
-         /ugv/terrain/grid_map              grid_map_msgs/GridMap    every layer, for rviz
+         /ugv/terrain/grid_map              grid_map_msgs/GridMap    the layers, for rviz
          /ugv/terrain/cloud                 sensor_msgs/PointCloud2  x y z cost, for rviz without plugins
 
-The costmap is robot-centric (size_m square around base_link) in the map frame
-(`odom` by default). Nav2 takes it through a StaticLayer with
-map_topic: /ugv/terrain/costmap and trinary_costmap: false — see
-docs/semantic_navigation.md.
-
-All GPU work is in ugv_terrain/terrain_map.py; this node is TF and messages.
+The map itself is elevation_mapping_cupy's, used as a library — what is its
+and what is ours, and why, is in ugv_terrain/emc_map.py. This node is TF and
+messages. The costmap is robot-centric (size_m square around base_link) in the
+map frame (`odom`); Nav2 takes it through a StaticLayer with
+map_topic: /ugv/terrain/costmap and trinary_costmap: false.
 """
 
 from __future__ import annotations
@@ -25,7 +28,6 @@ import time
 
 import numpy as np
 import rclpy
-import torch
 from nav_msgs.msg import OccupancyGrid
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -35,14 +37,27 @@ from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 from std_msgs.msg import Header
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from ugv_terrain.cost import CostLimits
+from ugv_terrain.emc_map import MapConfig, SemanticElevationMap
+from ugv_terrain.projection import body_to_optical
 from ugv_terrain.ros_convert import as_array, cloud_xyz, fill_gridmap, occupancy_data, transform_to_matrix
-from ugv_terrain.terrain_map import TerrainConfig, TerrainMap, body_to_optical
+from ugv_terrain.urdf_geometry import VehicleGeometry
 
 try:  # optional: rviz's GridMap view
     from grid_map_msgs.msg import GridMap
     from std_msgs.msg import Float32MultiArray, MultiArrayDimension
 except ImportError:  # pragma: no cover
     GridMap = None
+
+
+def _declare(node: Node, obj) -> None:
+    """Every field of a config dataclass is a ROS parameter of the same name."""
+    for name, f in obj.__dataclass_fields__.items():
+        default = getattr(obj, name)
+        if not isinstance(default, (bool, int, float, str, tuple, list)):
+            continue
+        value = node.declare_parameter(name, list(default) if isinstance(default, tuple) else default).value
+        setattr(obj, name, tuple(value) if isinstance(default, tuple) else value)
 
 
 class TerrainMapNode(Node):
@@ -55,29 +70,40 @@ class TerrainMapNode(Node):
         # The URDF's front_camera_optical_frame is x-forward despite its name;
         # "body" applies the optical rotation here, "optical" trusts the frame.
         self.camera_convention = p("camera_frame_convention", "body").value
-        self.tf_timeout = Duration(seconds=p("tf_timeout_s", 0.1).value)
+        self.tf_timeout = Duration(seconds=p("tf_timeout_s", 0.2).value)
         # base_link above the ground under the tracks: sprocket_diameter / 2 in
         # the URDF. Where a cell with no LiDAR return (water) is assumed to be.
         self.base_height = p("base_height_m", 0.149).value
-        device = p("device", "cuda").value
-        if device.startswith("cuda") and not torch.cuda.is_available():
-            self.get_logger().warn("no CUDA here — running the map on the CPU")
-            device = "cpu"
+        self.gridmap_layers = list(p("gridmap_layers", ["elevation", "risk", "geometric_cost", "cost"]).value)
 
-        cfg = TerrainConfig()
-        for name in cfg.__dataclass_fields__:
-            default = getattr(cfg, name)
-            value = p(name, list(default) if isinstance(default, tuple) else default).value
-            setattr(cfg, name, tuple(value) if isinstance(default, tuple) else value)
+        cfg = MapConfig()
+        _declare(self, cfg)
+        _declare(self, cfg.limits)
         self.cfg = cfg
-        self.map = TerrainMap(cfg, device=device)
+        self.camera_occlusion = p("camera_occlusion", True).value
+        self._hull = None
+        self._footprint = None
+        if p("geometry_from_urdf", True).value:
+            self._geometry_from_urdf(p("urdf_path", "").value or None,
+                                     p("self_box_margin_m", 0.10).value,
+                                     p("canopy_margin_m", 0.15).value)
+        try:
+            self.map = SemanticElevationMap(cfg)
+        except Exception as exc:
+            self.get_logger().fatal(f"elevation_mapping_cupy will not start: {exc}")
+            raise
 
         self.tf = Buffer()
-        self.tf_listener = TransformListener(self.tf, self)
+        # Its own thread. FAST-LIO2 publishes the scan and the TF for the same
+        # instant on two topics, and the scan often lands first; a lookup with a
+        # timeout can only wait for the TF if something else is receiving it.
+        # On the callback's own thread it waited for nothing and dropped scans
+        # ("extrapolation into the future").
+        self.tf_listener = TransformListener(self.tf, self, spin_thread=True)
         self._risk_info: CameraInfo | None = None
-        self._lidar_in_base = None
-        self._scans = self._sem_updates = 0
-        self._t0 = time.monotonic()
+        self._footprint_done = False
+        self._scans = self._sem_updates = self._points = 0
+        self._scan_ms = 0.0
 
         self.create_subscription(PointCloud2, p("cloud_topic", "/cloud_registered_body").value,
                                  self._on_cloud, qos_profile_sensor_data)
@@ -89,12 +115,40 @@ class TerrainMapNode(Node):
         self.pub_cloud = self.create_publisher(PointCloud2, "/ugv/terrain/cloud", 2)
         self.pub_gridmap = self.create_publisher(GridMap, "/ugv/terrain/grid_map", 2) if GridMap else None
         self.create_timer(1.0 / p("publish_rate_hz", 5.0).value, self._publish)
+        # elevation_mapping_cupy's own clocks: variance grows, the time layer ages.
+        self.create_timer(1.0 / p("update_variance_hz", 5.0).value, self.map.update_variance)
+        self.create_timer(cfg.time_interval, self.map.update_time)
         self.create_timer(5.0, self._report)
         self.get_logger().info(
-            f"terrain map {cfg.size_m:.0f} m @ {cfg.resolution:.2f} m in {self.map_frame} on {device}")
+            f"elevation_mapping_cupy map {cfg.size_m:.0f} m @ {cfg.resolution:.2f} m in {self.map_frame} "
+            f"({self.map.n}x{self.map.n} cells, GPU)")
 
-    def _now(self) -> float:
-        return time.monotonic() - self._t0
+    def _geometry_from_urdf(self, path, margin, canopy_margin) -> None:
+        """The self-filter box, the deck that hides the ground from the camera,
+        the vehicle's footprint and its height — from the URDF, so the rear
+        hoop and the sensors on it are described once. The YAML values stay as
+        the fallback."""
+        cfg = self.cfg
+        try:
+            g = VehicleGeometry.from_xacro(path)
+        except Exception as exc:  # no xacro, a broken URDF: say so, keep the YAML's numbers
+            self.get_logger().warn(f"cannot read the URDF ({exc}); using the self-box in the YAML")
+            return
+        lo, hi = g.self_box(margin)
+        cfg.self_box_min, cfg.self_box_max = tuple(float(v) for v in lo), tuple(float(v) for v in hi)
+        top = g.top_height_above_ground()
+        # Above the ground of a cell, anything lower than the vehicle's top is
+        # something it would hit — a branch at 2 m takes the hoop off.
+        cfg.canopy_clearance_m = max(cfg.canopy_clearance_m, top + canopy_margin)
+        self.base_height = -g.ground_z()
+        hlo, hhi = g.hull_box()
+        self._hull = (tuple(float(v) for v in hlo), tuple(float(v) for v in hhi))
+        self._footprint = ((float(hlo[0]), float(hlo[1])), (float(hhi[0]), float(hhi[1])))
+        self.get_logger().info(
+            f"from the URDF: self-box x {lo[0]:+.2f}..{hi[0]:+.2f} y {lo[1]:+.2f}..{hi[1]:+.2f} "
+            f"z {lo[2]:+.2f}..{hi[2]:+.2f}; vehicle {top:.2f} m tall -> canopy above "
+            f"{cfg.canopy_clearance_m:.2f} m; deck {hhi[2] + self.base_height:.2f} m hides the ground "
+            f"from the camera")
 
     def _lookup(self, target: str, source: str, stamp) -> np.ndarray | None:
         try:
@@ -107,18 +161,21 @@ class TerrainMapNode(Node):
     # ── LiDAR ───────────────────────────────────────────────────────────────
 
     def _on_cloud(self, msg: PointCloud2) -> None:
-        T_base_cloud = self._lookup(self.base_frame, msg.header.frame_id, msg.header.stamp)
+        frame = msg.header.frame_id
+        T_map_cloud = self._lookup(self.map_frame, frame, msg.header.stamp)
+        T_base_cloud = self._lookup(self.base_frame, frame, msg.header.stamp)
         T_map_base = self._lookup(self.map_frame, self.base_frame, msg.header.stamp)
-        if T_base_cloud is None or T_map_base is None:
+        if T_map_cloud is None or T_base_cloud is None or T_map_base is None:
             return
-        xyz = cloud_xyz(msg)
-        pts_base = xyz @ T_base_cloud[:3, :3].T + T_base_cloud[:3, 3]
-        self._lidar_in_base = tuple(T_base_cloud[:3, 3])
-        self.map.recenter(T_map_base[0, 3], T_map_base[1, 3])
-        self.map.integrate_scan(torch.from_numpy(pts_base.astype(np.float32)),
-                                torch.from_numpy(T_map_base.astype(np.float32)),
-                                self._lidar_in_base, self._now())
+        t0 = time.monotonic()
+        ground_z = float(T_map_base[2, 3]) - self.base_height
+        self.map.move_to(T_map_base)
+        if not self._footprint_done and self._footprint is not None:
+            self.map.init_footprint(T_map_base, *self._footprint, ground_z)
+            self._footprint_done = True
+        self._points += self.map.input_scan(cloud_xyz(msg), T_map_cloud, T_base_cloud, ground_z)
         self._scans += 1
+        self._scan_ms += 1000.0 * (time.monotonic() - t0)
 
     # ── camera ──────────────────────────────────────────────────────────────
 
@@ -133,51 +190,59 @@ class TerrainMapNode(Node):
             return  # intrinsics for a different size; wait for the matching one
         frame = self.camera_frame or msg.header.frame_id
         T_map_cam = self._lookup(self.map_frame, frame, msg.header.stamp)
-        if T_map_cam is None:
+        T_map_base = self._lookup(self.map_frame, self.base_frame, msg.header.stamp)
+        if T_map_cam is None or T_map_base is None:
             return
         T_cam_map = np.linalg.inv(T_map_cam)
         if self.camera_convention == "body":
-            T_cam_map = body_to_optical().numpy() @ T_cam_map
+            T_cam_map = body_to_optical() @ T_cam_map
         risk = np.frombuffer(msg.data, dtype=np.float32).reshape(msg.height, msg.step // 4)[:, :msg.width]
-        T_map_base = self._lookup(self.map_frame, self.base_frame, msg.header.stamp)
         # Unknown cells (water) are projected at the ground under the vehicle.
-        ground_z = None if T_map_base is None else float(T_map_base[2, 3]) - self.base_height
+        ground_z = float(T_map_base[2, 3]) - self.base_height
         k = info.k
-        self._sem_updates += self.map.integrate_semantics(
-            torch.from_numpy(np.ascontiguousarray(risk)), (k[0], k[4], k[2], k[5]),
-            torch.from_numpy(T_cam_map.astype(np.float32)), self._now(), ground_z=ground_z)
+        occluder = None
+        if self.camera_occlusion and self._hull is not None:
+            occluder = (np.linalg.inv(T_map_base), *self._hull)
+        # The lens as calibrated: a wide-angle IMX900 through a pinhole is
+        # metres wrong at the image edges. No coefficients = an ideal pinhole.
+        self._sem_updates += self.map.input_risk(
+            np.ascontiguousarray(risk), (k[0], k[4], k[2], k[5]), info.distortion_model or "plumb_bob",
+            list(info.d), T_cam_map, ground_z=ground_z, occluder=occluder)
 
     # ── output ──────────────────────────────────────────────────────────────
 
     def _publish(self) -> None:
-        if self.map._centre_idx is None:
+        if self.map.scans == 0:
             return
-        layers = {k: v.detach().cpu().numpy() for k, v in self.map.compute(self._now()).items()}
+        layers = self.map.layers()
         header = Header(frame_id=self.map_frame, stamp=self.get_clock().now().to_msg())
-        res, n = self.cfg.resolution, self.map.n
-        ox, oy = float(self.map.origin[0]), float(self.map.origin[1])
+        res, n = self.map.res, self.map.n
+        ox, oy = self.map.origin()
 
         occ = OccupancyGrid()
         occ.header = header
         occ.info.resolution = float(res)
         occ.info.width = occ.info.height = n
-        occ.info.origin.position.x, occ.info.origin.position.y = ox, oy
+        occ.info.origin.position.x, occ.info.origin.position.y = float(ox), float(oy)
         occ.info.origin.orientation.w = 1.0
         occ.data = as_array(occupancy_data(layers["cost"]), "b")
         self.pub_costmap.publish(occ)
 
         if self.pub_gridmap is not None and self.pub_gridmap.get_subscription_count():
             centre = (ox + n * res / 2.0, oy + n * res / 2.0)
+            chosen = {k: layers[k] for k in self.gridmap_layers if k in layers}
             self.pub_gridmap.publish(fill_gridmap(GridMap, Float32MultiArray, MultiArrayDimension,
-                                                  header, layers, res, centre, n))
+                                                  header, chosen, res, centre, n))
         if self.pub_cloud.get_subscription_count():
-            self.pub_cloud.publish(self._cloud(header, layers))
+            self.pub_cloud.publish(self._cloud(header, layers, ox, oy, res, n))
 
-    def _cloud(self, header, layers) -> PointCloud2:
-        X, Y = (t.cpu().numpy() for t in self.map.cell_centres())
-        z, c = layers["elevation"], layers["cost"]
+    @staticmethod
+    def _cloud(header, layers, ox, oy, res, n) -> PointCloud2:
+        c = (np.arange(n) + 0.5) * res
+        X, Y = np.meshgrid(ox + c, oy + c, indexing="ij")
+        z, cost = layers["elevation"], layers["cost"]
         m = np.isfinite(z)
-        pts = np.stack([X[m], Y[m], z[m], np.nan_to_num(c[m], nan=-1.0)], axis=1).astype(np.float32)
+        pts = np.stack([X[m], Y[m], z[m], np.nan_to_num(cost[m], nan=-1.0)], axis=1).astype(np.float32)
         msg = PointCloud2(header=header, height=1, width=pts.shape[0], is_bigendian=False,
                           point_step=16, row_step=16 * pts.shape[0], is_dense=True)
         msg.fields = [PointField(name=nm, offset=4 * i, datatype=PointField.FLOAT32, count=1)
@@ -186,9 +251,16 @@ class TerrainMapNode(Node):
         return msg
 
     def _report(self) -> None:
-        self.get_logger().info(f"{self._scans} scans, {self._sem_updates} semantic cell updates in 5 s",
-                               throttle_duration_sec=30.0)
-        self._scans = self._sem_updates = 0
+        if self._scans:
+            self.get_logger().info(
+                f"{self._scans} scans ({self._points // max(self._scans, 1)} points kept each, "
+                f"{self._scan_ms / self._scans:.1f} ms each), {self._sem_updates} semantic cell "
+                f"updates in 5 s")
+        else:
+            self.get_logger().info("no scan reached the map in 5 s (cloud topic? TF?)",
+                                   throttle_duration_sec=30.0)
+        self._scans = self._sem_updates = self._points = 0
+        self._scan_ms = 0.0
 
 
 def main() -> None:

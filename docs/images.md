@@ -73,7 +73,7 @@ CUDA devel base        ~4.3 GB   nvcc, headers — needed to BUILD, not to run
 TensorRT              ~2.0 GB    libnvinfer + the Python bindings
 ROS 2 Humble desktop  ~2.5 GB    rviz2 and Qt are most of it
 PyTorch + CUDA wheels ~3.0 GB    training and ONNX export
-the rest              ~1.0 GB    PlatformIO, micro-ROS agent, Livox SDK
+the rest              ~1.0 GB    Livox SDK, CuPy, SAM 3.1's libraries
 ```
 
 **`PROFILE=base` drops rviz2 and Nav2's GUI pieces.** On a vehicle whose entire
@@ -89,7 +89,7 @@ PROFILE=base docker compose -f docker/docker-compose.yml build dev
 ## Moving between devices
 
 The image is the unit that moves. Nothing needs installing on the target — not
-ROS, not CUDA, not PlatformIO.
+ROS, not CUDA.
 
 ```bash
 # from the machine that built it

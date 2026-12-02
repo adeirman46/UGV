@@ -5,7 +5,7 @@
   <description>
     Where the vehicle is. FAST-LIO2 supplies odom-&gt;base_link at 100 Hz from the
     LiDAR and its own IMU; robot_localization anchors that to the earth with the
-    GNSS fix and the MRA02's heading, and publishes map-&gt;odom.
+    CUAV V6X's GNSS fix and heading, and publishes map-&gt;odom.
   </description>
   <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
   <license>Apache-2.0</license>
