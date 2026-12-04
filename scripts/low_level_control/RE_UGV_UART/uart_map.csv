@@ -1,0 +1,7 @@
+field,bytes,channel,values,recorded in
+gear (CH7),10,byte 10,0x82 R / 0x86 N / 0x8A D,DNR.log
+steering (CH1),6-7,C,0 full left / 20000 rest / 40000 full right,D_steer.log
+throttle (CH2),8-9,D,0 min (not used) / 20097 stop / 40000 max throttle,D_throttle.log
+"throttle (CH2), gear R",8-9,D,0 min (not used) / 20097 stop / 40000 max throttle,R_throttle.log
+"rotate (CH4, left stick)",2-3,A,0 rotate left / 20000 no rotation / 40000 rotate right,N_rotate.log
+"rotation speed (CH3, right stick in N)",4-5,B,0 min (not used) / 20048 stop / 40000 max speed,N_rotate_speed.log

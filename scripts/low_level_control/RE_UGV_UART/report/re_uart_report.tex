@@ -1,0 +1,595 @@
+% Reverse engineering of the CH32V003 S.Bus-to-UART link: technical report.
+%   make    (two pdflatex passes; see the Makefile)
+% Figures come from ../img/, written by ../uart_reverse.ipynb.
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage[margin=2.0cm,headheight=13pt]{geometry}
+\usepackage[protrusion=true,expansion=false]{microtype}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\usepackage{amsmath}
+\usepackage[font=small,labelfont=bf,labelsep=period]{caption}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{positioning,arrows.meta,calc}
+\tcbuselibrary{skins}
+
+\definecolor{ink}{HTML}{1A1A1A}
+\definecolor{accent}{HTML}{0B6E99}
+\definecolor{warn}{HTML}{B54708}
+\definecolor{soft}{HTML}{F4F6F8}
+\definecolor{rule}{HTML}{D5DBE1}
+\definecolor{good}{HTML}{2E6F40}
+\color{ink}
+
+\titleformat{\section}{\large\bfseries\color{accent}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{2.2ex plus .6ex}{1.0ex}
+\titlespacing*{\subsection}{0pt}{1.6ex plus .4ex}{0.6ex}
+
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\footnotesize\color{gray}Reverse engineering: CH32V003 S.Bus-to-UART link}
+\fancyhead[R]{\footnotesize\color{gray}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\lstdefinestyle{code}{
+  basicstyle=\ttfamily\footnotesize,
+  columns=fullflexible, keepspaces=true,
+  backgroundcolor=\color{soft},
+  frame=leftline, framerule=1.4pt, rulecolor=\color{rule},
+  xleftmargin=8pt, framexleftmargin=6pt,
+  aboveskip=6pt, belowskip=6pt,
+  breaklines=true, showstringspaces=false,
+  commentstyle=\color{gray}, keywordstyle=\color{accent}\bfseries,
+}
+\lstset{style=code}
+
+\newtcolorbox{keybox}{enhanced, colback=soft, colframe=accent, boxrule=0pt,
+  leftrule=2.5pt, arc=0pt, left=8pt, right=8pt, top=5pt, bottom=5pt}
+\newtcolorbox{warnbox}{enhanced, colback=soft, colframe=warn, boxrule=0pt,
+  leftrule=2.5pt, arc=0pt, left=8pt, right=8pt, top=5pt, bottom=5pt}
+
+\newcommand{\code}[1]{\texttt{\footnotesize #1}}
+\newcommand{\hx}[1]{\texttt{0x#1}}
+\newcommand{\us}{\,\textmu s}
+\newcommand{\fig}[3]{%
+  \begin{figure}[htbp]\centering
+  \includegraphics[width=#2\linewidth]{../img/#1}
+  \caption{#3}\label{fig:#1}
+  \end{figure}}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.18}
+\setlist{itemsep=2pt, topsep=4pt}
+
+\begin{document}
+
+% ── Title page ─────────────────────────────────────────────────────────────
+\begin{titlepage}
+\thispagestyle{empty}
+\setlength{\parindent}{0pt}
+\vspace*{3.2cm}
+{\color{accent}\rule{\linewidth}{1.4pt}}\par\vspace{0.7cm}
+{\fontsize{24}{30}\selectfont\bfseries Reverse Engineering of the\\[4pt] CH32V003 S.Bus-to-UART Link\par}
+\vspace{0.5cm}
+{\Large The serial protocol between the radio-receiver module and the UGV controller\par}
+\vspace{0.7cm}
+{\color{accent}\rule{\linewidth}{1.4pt}}\par
+\vspace{1.6cm}
+\begin{tabularx}{\linewidth}{@{}>{\bfseries}p{3.4cm}X@{}}
+Document     & Technical report \\
+Project      & UGV, low-level control \\
+Subject      & CH32V003 S.Bus-to-UART converter module \\
+Date         & 3 December 2026 \\
+Revision     & 1.0 \\
+Status       & Protocol fully decoded; validated against 7\,322 recorded frames \\
+Companion    & \code{scripts/low\_level\_control/RE\_UGV\_UART/uart\_reverse.ipynb}\newline
+               \code{scripts/low\_level\_control/RE\_UGV\_UART/alt\_codes/sbus\_to\_uart.cpp} (replacement firmware)
+\end{tabularx}
+\vfill
+{\small\color{gray}All figures and numbers in this report are produced from recordings stored in
+\code{RE\_UGV\_UART/logs/}; re-running the companion notebook regenerates them.}
+\end{titlepage}
+
+% ── Abstract and contents ───────────────────────────────────────────────────
+\section*{Abstract}
+The UGV is driven from a RadioMaster TX16S through a BAYCKRC receiver whose S.Bus output is converted by a
+small CH32V003 module into a serial (UART) stream for the UGV controller. The module is undocumented. This
+report establishes its output protocol by passive observation and controlled stick movements. The link runs
+at \textbf{100\,000 baud, 8E2, non-inverted}, carrying one \textbf{15-byte frame every 22\,ms}. Each frame
+holds four 16-bit big-endian channels (rotation, rotation speed, steering, throttle) scaled as
+$v = 40\,(t - 1000)$ for a stick pulse width $t$ in microseconds, a gear byte, a link flag, two constant
+bytes and two CRC-8 check bytes (polynomial \hx{07}). When S.Bus stops, the module emits a fixed failsafe
+frame. A reference encoder reproduces every one of the 7\,322 recorded frames byte for byte, and a Teensy~4.1
+firmware built on it is provided to replace the module.
+
+\tableofcontents
+\newpage
+
+% ── 1 ───────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+\subsection{Background}
+The radio path of the UGV is shown in Figure~\ref{fig:chain}. The receiver outputs S.Bus, the standard
+16-channel serial format of hobby radio systems. A small converter board based on the WCH CH32V003 RISC-V
+microcontroller translates S.Bus into a proprietary serial stream understood by the UGV controller. No
+documentation of that stream was available.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[>=Stealth, box/.style={draw=accent, fill=soft, rounded corners=2pt, minimum height=1.05cm,
+    minimum width=2.75cm, align=center, font=\small}, lab/.style={font=\scriptsize, midway, above}]
+  \node[box] (tx) {RadioMaster\\TX16S};
+  \node[box, right=1.25cm of tx] (rx) {BAYCKRC receiver\\(ExpressLRS)};
+  \node[box, right=1.25cm of rx] (mod) {CH32V003\\converter module};
+  \node[box, right=1.25cm of mod] (ugv) {UGV\\controller};
+  \draw[->, dashed] (tx) -- node[lab]{radio} (rx);
+  \draw[->, thick] (rx) -- node[lab]{S.Bus} (mod);
+  \draw[->, thick] (mod) -- node[lab]{UART} (ugv);
+  \node[box, draw=warn, below=1.0cm of $(mod)!0.5!(ugv)$, minimum width=3.4cm] (ftdi)
+       {USB-TTL adapter\\(RX and GND only) $\rightarrow$ PC};
+  \draw[->, warn, thick] ($(mod.east)!0.5!(ugv.west)$) -- (ftdi.north);
+\end{tikzpicture}
+\caption{The radio path, and where the module's output was observed. The adapter only listens.}
+\label{fig:chain}
+\end{figure}
+
+\subsection{Objective and scope}
+The objective is to describe the module's output precisely enough that another controller (a Teensy~4.1)
+can generate it, so that the module can be removed and the UGV can also be driven from the onboard computer
+over Starlink or 4G. The scope is the module-to-controller direction: line settings, frame format,
+integrity checks, the meaning and scaling of every field, and the behaviour when the radio is lost.
+
+% ── 2 ───────────────────────────────────────────────────────────────────────
+\section{Summary of findings}
+
+\begin{keybox}
+\textbf{Line.} 100\,000 baud, 8 data bits, even parity, 2 stop bits (8E2), idle high (not inverted);
+one 15-byte frame every 21.95\,ms (45.5 frames per second).\\[3pt]
+\textbf{Frame.} \hx{DC} $\cdot$ CRC $\cdot$ rotation $\cdot$ rotation speed $\cdot$ steering $\cdot$ throttle
+$\cdot$ gear $\cdot$ \hx{00} $\cdot$ link $\cdot$ \hx{CD} $\cdot$ CRC; channels are unsigned 16-bit,
+big-endian.\\[3pt]
+\textbf{Scale.} $v = 40\,(t-1000)$: 1000 / 1500 / 2000\us{} become 0 / 20\,000 / 40\,000.\\[3pt]
+\textbf{Validation.} 7\,322 recorded frames, all with valid CRCs, all reproduced byte for byte by the
+reference encoder.
+\end{keybox}
+
+\begin{table}[htbp]\centering
+\caption{The frame. Byte numbers count from the start byte.}\label{tab:frame}
+\begin{tabularx}{\linewidth}{@{}l l X l@{}}
+\toprule
+Bytes & Field & Encoding & Source (S.Bus) \\
+\midrule
+0     & start            & \hx{DC} & -- \\
+1     & check            & CRC-8 of bytes 2--12 (Section~\ref{sec:crc}) & -- \\
+2--3  & rotation         & 0 rotate left $\cdot$ 20\,000 none $\cdot$ 40\,000 rotate right & CH4 (rudder) \\
+4--5  & rotation speed   & 20\,000 stop $\cdot$ 40\,000 maximum (0--20\,000 unused) & CH3 \\
+6--7  & steering         & 0 full left $\cdot$ 20\,000 centre $\cdot$ 40\,000 full right & CH1 (aileron) \\
+8--9  & throttle         & 20\,000 stop $\cdot$ 40\,000 maximum (0--20\,000 unused); same in D and R & CH2 \\
+10    & gear             & \hx{82} R $\cdot$ \hx{86} N $\cdot$ \hx{8A} D $\cdot$ \hx{00} radio lost & CH7 (switch SC) \\
+11    & constant         & \hx{00} & -- \\
+12    & link             & \hx{FF} S.Bus arriving $\cdot$ \hx{00} radio lost & -- \\
+13    & constant         & \hx{CD} & -- \\
+14    & check            & CRC-8 of bytes 0--13 & -- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\fig{02_frame_layout.png}{1.0}{A frame as transmitted (gear D, sticks at rest), with its fields.}
+
+% ── 3 ───────────────────────────────────────────────────────────────────────
+\section{Equipment and method}
+
+\subsection{Equipment}
+The equipment is listed in Table~\ref{tab:equipment}, and the remote's channel assignment, which the
+measurements refer to throughout, in Table~\ref{tab:remote}.
+
+\begin{table}[htbp]\centering
+\caption{Equipment.}\label{tab:equipment}
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+Item & Role \\
+\midrule
+RadioMaster TX16S (EdgeTX)           & transmitter; channel assignment in Table~\ref{tab:remote} \\
+BAYCKRC dual-band receiver (ExpressLRS) & S.Bus source \\
+CH32V003 converter module            & device under test \\
+Teensy~4.1                           & powers and feeds the S.Bus chain during the tests (\code{read\_sbus.cpp}) \\
+USB-TTL adapter, FT232R (USB 0403:6001) & passive observation of the module's UART output, RX and GND only \\
+PC software                          & \code{uart\_sniff.py} (capture), \code{uart\_table.py}, \code{rc\_detect.py},
+                                       the companion notebook \code{uart\_reverse.ipynb} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]\centering
+\caption{The remote's channel assignment, as configured for the UGV.}\label{tab:remote}
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+Channel & Control & Function & Range used (\textmu s) \\
+\midrule
+CH1 & aileron  & steering        & 1000 -- 1500 -- 2000 \\
+CH2 & throttle & throttle        & 1500 -- 2000 \\
+CH3 & elevator & throttle pivot  & 1500 -- 2000 \\
+CH4 & rudder   & steering pivot  & 1000 -- 1500 -- 2000 \\
+CH5 & slider RS & aim up / down  & 1000 -- 2000 \\
+CH6 & slider LS & aim left / right & 1000 -- 2000 \\
+CH7 & switch SC & gear: R / N / D & 1000 / 1500 / 2000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig{00_remote_controls.png}{0.62}{The controls as operated for rotating in place: the left stick's left/right
+position selects the direction; the right stick's vertical position sets the speed (or the throttle in D and
+R).}
+
+\subsection{Procedure}
+\begin{enumerate}
+\item \textbf{Line settings.} The adapter was swept over baud rates (1\,200 to 3\,000\,000, 3\,\% steps) and
+      framings, scoring how consistently the same packet was received.
+\item \textbf{Frame structure.} Packets were separated by the idle gap between them (the adapter's latency
+      timer reduced to 1\,ms), and every byte position was examined for constant bytes, lengths and check
+      values.
+\item \textbf{Field meaning.} One control at a time was moved through its range while every frame was logged
+      with a time stamp (Table~\ref{tab:logs}). The byte that followed the control, its extremes and its rest
+      value were then read from the log.
+\end{enumerate}
+
+\begin{table}[htbp]\centering
+\caption{Recordings. All frames passed both CRCs.}\label{tab:logs}
+\begin{tabular}{@{}l l l r r@{}}
+\toprule
+Recording & Gear & Movement & Frames & Duration \\
+\midrule
+\code{framing\_8E2.log}      & D & sticks at rest (framing test)                     &   222 &  5.0\,s \\
+\code{DNR.log}               & D/N/R & gear switch D, N, R, N, D, twice              &   973 & 21.9\,s \\
+\code{D\_steer.log}          & D & steering: left, centre, right, centre, three times &  736 & 16.5\,s \\
+\code{D\_throttle.log}       & D & throttle: max, stop, min, stop, twice             & 1\,665 & 37.4\,s \\
+\code{R\_throttle.log}       & R & throttle: max, stop, min, stop, twice             & 1\,579 & 35.4\,s \\
+\code{N\_rotate.log}         & N & left stick: left, centre, right, centre, three times & 1\,131 & 25.4\,s \\
+\code{N\_rotate\_speed.log}  & N & left stick held left; right stick max, stop, min   & 1\,016 & 22.6\,s \\
+\midrule
+\multicolumn{3}{@{}l}{Total} & 7\,322 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{warnbox}
+\textbf{Pitfalls met during the work.} (1) Without S.Bus at its input, the module sends one fixed frame
+forever; early recordings showed no response to the sticks for this reason (the Teensy feeding the chain was
+unpowered). (2) The adapter, an FT232R clone, reports neither framing nor parity errors, so error counters
+cannot identify the baud rate. (3) Two programs reading the same serial port split the bytes between them,
+which looks exactly like a corrupted line.
+\end{warnbox}
+
+% ── 4 ───────────────────────────────────────────────────────────────────────
+\section{Physical layer}
+
+The bit time is 10\us{}: at 100\,000 baud the packets were read identically over 97\,500--101\,500 baud and
+degraded on either side, the $\pm 2$\,\% window expected of an asynchronous serial link. The line idles
+high.
+
+The framing is \textbf{8E2}. The CH32V003 has a single USART; it receives S.Bus, which is 100\,000 baud 8E2,
+on that USART's input, so its output necessarily uses the same settings. Read as 8N1, the parity bit is taken
+for the first bit of a following byte, and the byte boundaries shift by an amount that depends on the data:
+the same frame then appears as two or three different 13- and 14-byte packets that change by themselves.
+Read as 8E2, every frame is 15 bytes (Figure~\ref{fig:01_framing.png}).
+
+\fig{01_framing.png}{0.86}{The same five seconds of the same line, read with the wrong (8N1) and the right
+(8E2) framing.}
+
+Frames are sent every 21.95\,ms (median; 21.53 to 22.26\,ms over 91 frames), that is 45.5 frames per second,
+regardless of the S.Bus frame rate.
+
+% ── 5 ───────────────────────────────────────────────────────────────────────
+\section{Frame format and integrity}\label{sec:crc}
+
+The layout is given in Table~\ref{tab:frame}. Byte~1 protects the payload and byte~14 the whole frame; both
+are the plain CRC-8 below. Searching every position and every byte range for the common 8- and 16-bit
+checks (sums, XOR, CRC-8 variants, CRC-16 variants) left exactly these two, and both hold for every frame
+recorded.
+
+\begin{table}[htbp]\centering
+\caption{The CRC used for bytes 1 and 14.}\label{tab:crcparams}
+\begin{tabular}{@{}l l@{}}
+\toprule
+Parameter & Value \\
+\midrule
+Width / polynomial      & 8 bits / \hx{07} ($x^8 + x^2 + x + 1$) \\
+Initial value           & \hx{00} \\
+Input / output reflected & no / no \\
+Final XOR               & \hx{00} \\
+Check value (ASCII \code{123456789}) & \hx{F4} (also known as CRC-8/SMBUS) \\
+Byte 1 covers           & bytes 2--12 (the payload) \\
+Byte 14 covers          & bytes 0--13 (start byte and byte 1 included) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{lstlisting}[language=C++]
+uint8_t crc8(const uint8_t *d, size_t n) {      // poly 0x07, init 0
+  uint8_t c = 0;
+  for (size_t i = 0; i < n; i++) {
+    c ^= d[i];
+    for (int k = 0; k < 8; k++) c = (c & 0x80) ? (uint8_t)((c << 1) ^ 0x07) : (uint8_t)(c << 1);
+  }
+  return c;
+}
+\end{lstlisting}
+
+% ── 6 ───────────────────────────────────────────────────────────────────────
+\section{Field semantics}
+
+\subsection{Scaling of the channels}\label{sec:scale}
+All four channels share one scale. With $t$ the pulse width the remote reports for the stick, in
+microseconds,
+\[
+  v = 40\,(t - 1000), \qquad t = 1000,\ 1500,\ 2000\ \text{\textmu s} \ \mapsto\ v = 0,\ 20\,000,\ 40\,000 .
+\]
+In terms of the raw 11-bit S.Bus value $r$, with the receiver's calibration $r_{lo} = 174$,
+$r_{mid} = 992$, $r_{hi} = 1811$ (sticks), the module's values are reproduced by two straight lines through
+the centre, truncated to an integer:
+\[
+  v = \begin{cases}
+    \left\lfloor 20\,000\,(r - r_{lo}) / (r_{mid} - r_{lo}) \right\rfloor & r \le r_{mid} \\[2pt]
+    20\,000 + \left\lfloor 20\,000\,(r - r_{mid}) / (r_{hi} - r_{mid}) \right\rfloor & r > r_{mid}
+  \end{cases}
+  \quad\text{clamped to } [0, 40\,000].
+\]
+This matches the values the module sent for sticks resting a few steps off centre (raw 994, 996, 989, 987
+give 20\,048, 20\,097, 19\,926, 19\,877, all observed). One S.Bus step is therefore about 24.4 counts, the
+smallest step seen in the recordings: the module passes the receiver's full resolution through.
+
+\subsection{Gear (byte 10)}
+Only byte 10 changes with the gear switch (Figure~\ref{fig:03_gear_DNR.png}). Bits 3--2 hold the gear and
+bits 7 and 1 are set while the radio link is up.
+
+\begin{table}[htbp]\centering
+\caption{The gear byte.}\label{tab:gear}
+\begin{tabular}{@{}l l l c@{}}
+\toprule
+Gear & Byte 10 & Bits 7..0 & (byte $\gg$ 2) \& 3 \\
+\midrule
+R & \hx{82} & \code{1000\,0010} & 0 \\
+N & \hx{86} & \code{1000\,0110} & 1 \\
+D & \hx{8A} & \code{1000\,1010} & 2 \\
+radio lost & \hx{00} & \code{0000\,0000} & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig{03_gear_DNR.png}{0.92}{Gear switch moved D, N, R, N, D, twice: byte 10 follows it exactly; the four
+channels show only the receiver's $\pm 1$-step jitter.}
+
+\subsection{Steering (bytes 6--7)}
+Recorded in D, moving only the steering stick. Full left gives 0, centre exactly 20\,000, full right
+40\,000 (Figure~\ref{fig:04_steering_D.png}).
+
+\fig{04_steering_D.png}{0.92}{Steering in gear D: channel C (bytes 6--7) through three left--centre--right
+cycles.}
+
+\subsection{Throttle (bytes 8--9), in D and in R}
+The throttle occupies bytes 8--9: 20\,000 at stop and 40\,000 at maximum
+(Figure~\ref{fig:05_throttle_D_percent.png}). The lower half, 0--20\,000, corresponds to the stick below
+centre; the module transmits it, but the UGV does not use it (the remote's table gives CH2 a working range of
+1500--2000\us{}). Throttle as a percentage is therefore $(v - 20\,000)/200$.
+
+\fig{05_throttle_D_percent.png}{0.92}{Throttle in gear D, as a percentage of the useful range; the unused
+lower half is shaded.}
+
+The throttle stick has no centring spring, so ``stop'' is wherever the operator leaves it: between 19\,535
+and 20\,488 in these recordings, mostly within $\pm 150$ counts of 20\,000
+(Figure~\ref{fig:05_throttle_D_stop.png}).
+
+\fig{05_throttle_D_stop.png}{0.86}{Where the throttle comes to rest when stopped.}
+
+In reverse the throttle bytes are \emph{identical} to forward (Table~\ref{tab:dr},
+Figure~\ref{fig:06_throttle_R_gear.png}). The direction of travel is carried by the gear byte alone: full
+reverse is gear \hx{82} with throttle 40\,000.
+
+\begin{table}[htbp]\centering
+\caption{Throttle values in D and in R.}\label{tab:dr}
+\begin{tabular}{@{}l l r r r r@{}}
+\toprule
+Gear & Byte 10 & Maximum & Stop (most often) & Minimum & Frames \\
+\midrule
+D & \hx{8A} & 40\,000 & 20\,097 & 0 & 1\,665 \\
+R & \hx{82} & 40\,000 & 20\,097 & 0 & 1\,513 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig{06_throttle_R_gear.png}{0.92}{Gear R: the gear byte (top; the switch was flicked through N and D in the
+first 5.4\,s) and the throttle (bottom), with the same values as in D.}
+
+\subsection{Rotation in place (bytes 2--3 and 4--5)}
+Rotating in place is done in N. The left stick's left/right position (rudder, CH4) selects the direction; its
+up/down position is not used. Bytes 2--3 carry it: 0 rotate left, 20\,000 none, 40\,000 rotate right
+(Figure~\ref{fig:07_rotate_N.png}).
+
+\fig{07_rotate_N.png}{0.92}{Rotation direction in N: channel A (bytes 2--3), left--centre--right, three times.}
+
+The speed of rotation is set with the right stick's vertical position, the same stick that is the throttle in
+D and R. In N it does not drive the throttle bytes but bytes 4--5: 20\,000 stop, 40\,000 maximum, the lower
+half unused (Figure~\ref{fig:07_rotate_speed_N.png}). This corresponds to the remote's CH3, ``throttle
+pivot''.
+
+\fig{07_rotate_speed_N.png}{0.92}{Rotation speed in N, with the left stick held at rotate-left: channel B
+(bytes 4--5).}
+
+\subsection{Link flag and failsafe (bytes 10 and 12)}\label{sec:failsafe}
+During the last recording the S.Bus input was lost at 9.2\,s. The module did not stop transmitting: it kept
+sending, at the same rate, a fixed frame with every channel at 20\,000 and bytes 10 and 12 at \hx{00}
+(Figure~\ref{fig:08_radio_lost.png}); 603 frames, byte for byte identical:
+\begin{center}\code{DC E4 4E 20 4E 20 4E 20 4E 20 00 00 00 CD 99}\end{center}
+Byte 12 is therefore a link flag, \hx{FF} while S.Bus arrives and \hx{00} when it does not; the gear byte
+also reads \hx{00} in this state.
+
+\fig{08_radio_lost.png}{0.92}{The radio link lost at 9.2\,s: link and gear bytes drop to \hx{00} and every
+channel returns to 20\,000.}
+
+% ── 7 ───────────────────────────────────────────────────────────────────────
+\section{Validation}
+
+A reference encoder, \code{build()} in \code{alt\_codes/sbus\_to\_uart.cpp}, constructs a frame from
+the four channel values, the gear byte and the link byte, and computes both CRCs. Every recorded frame was
+decoded and re-encoded with it.
+
+\begin{table}[htbp]\centering
+\caption{Reference encoder against the recordings (host test \code{alt\_codes/test\_sbus\_to\_uart.cpp}).}
+\label{tab:validation}
+\begin{tabular}{@{}l r r@{}}
+\toprule
+Check & Cases & Passed \\
+\midrule
+Recorded frames rebuilt byte for byte           & 7\,322 & 7\,322 \\
+Failsafe frame equal to the module's            & 1      & 1 \\
+CRC-8 check value (\code{123456789} $\to$ \hx{F4}) & 1   & 1 \\
+S.Bus-to-value mapping against observed resting values & 9 & 9 \\
+Random fields: encode, then decode             & 100\,000 & 100\,000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Example frames produced by the encoder:
+
+\begin{table}[htbp]\centering
+\caption{Example frames.}\label{tab:examples}
+\begin{tabular}{@{}l l@{}}
+\toprule
+Situation & Frame (hex) \\
+\midrule
+N, everything centred          & \code{DC 61 4E 20 4E 20 4E 20 4E 20 86 00 FF CD 30} \\
+D, everything centred          & \code{DC 9B 4E 20 4E 20 4E 20 4E 20 8A 00 FF CD C0} \\
+D, steering full left          & \code{DC C3 4E 20 4E 20 00 00 4E 20 8A 00 FF CD 77} \\
+D, steering full right         & \code{DC 73 4E 20 4E 20 9C 40 4E 20 8A 00 FF CD 1E} \\
+D, half throttle               & \code{DC 15 4E 20 4E 20 4E 20 75 30 8A 00 FF CD 5F} \\
+D, maximum throttle            & \code{DC 67 4E 20 4E 20 4E 20 9C 40 8A 00 FF CD 53} \\
+R, maximum throttle (full reverse) & \code{DC 36 4E 20 4E 20 4E 20 9C 40 82 00 FF CD F3} \\
+N, rotate left at maximum speed & \code{DC C6 00 00 9C 40 4E 20 4E 20 86 00 FF CD A6} \\
+N, rotate right at half speed  & \code{DC 40 9C 40 75 30 4E 20 4E 20 86 00 FF CD BD} \\
+Radio lost (failsafe)          & \code{DC E4 4E 20 4E 20 4E 20 4E 20 00 00 00 CD 99} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ── 8 ───────────────────────────────────────────────────────────────────────
+\section{Replacing the module: Teensy 4.1 firmware}
+
+The firmware \code{RE\_UGV\_UART/alt\_codes/sbus\_to\_uart.cpp} performs the module's function and
+adds remote control from the onboard computer (Figure~\ref{fig:teensy}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[>=Stealth, box/.style={draw=accent, fill=soft, rounded corners=2pt, minimum height=1.0cm,
+    minimum width=2.7cm, align=center, font=\small}, lab/.style={font=\scriptsize, midway, above}]
+  \node[box] (rx) {BAYCKRC\\receiver};
+  \node[box, right=2.3cm of rx, minimum height=2.6cm, minimum width=3.0cm, draw=good] (t) {\bfseries Teensy 4.1\\[2pt]
+       \footnotesize map, CRC,\\\footnotesize failsafe, overrides};
+  \node[box, right=2.3cm of t, yshift=0.75cm] (ugv) {UGV\\controller};
+  \node[box, right=2.3cm of t, yshift=-0.75cm, draw=gray] (mod) {CH32V003\\(optional)};
+  \node[box, below=0.8cm of t, draw=gray] (dgx) {onboard computer\\(Starlink / 4G)};
+  \draw[->, thick] (rx) -- node[lab]{S.Bus, pin 0} (t);
+  \draw[->, thick] (t.east |- ugv) -- node[lab]{UART frame, pin 1} (ugv);
+  \draw[->, gray] ($(t.east |- mod)+(0,0.18)$) -- node[lab]{S.Bus, pin 8} ($(mod.west)+(0,0.18)$);
+  \draw[<-, gray] ($(t.east |- mod)+(0,-0.18)$) -- node[font=\scriptsize, midway, below]{compare, pin 7} ($(mod.west)+(0,-0.18)$);
+  \draw[<->, gray] (dgx) -- node[font=\scriptsize, midway, right]{USB: overrides} (t);
+\end{tikzpicture}
+\caption{The replacement. Serial1 takes S.Bus (inverted) on pin 0 and sends the UGV frame (plain) on pin 1,
+both at 100\,000 baud 8E2, exactly as the module's single UART did.}
+\label{fig:teensy}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{Mapping.} Rotation $\leftarrow$ CH4, rotation speed $\leftarrow$ CH3, steering $\leftarrow$ CH1,
+      throttle $\leftarrow$ CH2, gear $\leftarrow$ CH7 (thresholds halfway between the switch positions), with
+      the scaling of Section~\ref{sec:scale}. One frame every 22\,ms from the newest S.Bus frame.
+\item \textbf{Failsafe.} No S.Bus for 100\,ms, or the receiver's failsafe bit set: the module's own failsafe
+      frame (Section~\ref{sec:failsafe}).
+\item \textbf{Remote control.} The onboard computer may override any S.Bus channel over USB
+      (\code{C <ch> <us>}); overrides lapse 500\,ms after its last command, so a lost link or a crashed
+      program cannot leave the vehicle moving.
+\item \textbf{Change-over.} The receiver's S.Bus is also forwarded on pin 8, so the CH32V003 can stay in
+      place. In compare mode its UART output on pin 7 is checked against the Teensy's frame; with the sticks
+      still they must agree byte for byte before the module is removed.
+\item \textbf{Levels.} The Teensy's outputs are 3.3\,V. Most 5\,V UART inputs accept this; otherwise a level
+      shifter is needed on pin 1.
+\end{itemize}
+
+% ── 9 ───────────────────────────────────────────────────────────────────────
+\section{Limitations and open items}
+\begin{itemize}
+\item \textbf{Aim (CH5, CH6)} does not appear in this frame: its four channels are taken by rotation,
+      rotation speed, steering and throttle. The turret is driven by another path.
+\item \textbf{Right-stick routing.} In D and R the right stick moves the throttle bytes; in N, the rotation
+      speed bytes. Whether the remote's mixer or the module performs this switch is not visible on the UART.
+      The firmware maps CH2 and CH3 directly; compare mode will confirm it on the vehicle.
+\item \textbf{Bits 7 and 1 of byte 10} are set whenever the link is up; their separate meaning is unknown.
+      Sending the observed values \hx{82}, \hx{86}, \hx{8A} reproduces the module exactly.
+\item \textbf{Failsafe timing.} The module's delay before switching to the failsafe frame was not measured;
+      the firmware uses 100\,ms.
+\item \textbf{Electrical levels} of the module's output were not measured; the observations were made with
+      the adapter at 3.3\,V.
+\item The controller's own response (dead band around 20\,000, ramping, timeouts) was outside the scope of
+      this work.
+\end{itemize}
+
+% ── 10 ──────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+The CH32V003 module's output has been fully decoded: a 100\,000-baud, 8E2 stream of 15-byte frames at
+45.5\,Hz, protected by two CRC-8 bytes, carrying four 16-bit channels, a gear byte and a link flag. Every
+recorded frame is reproduced exactly by the reference encoder. The accompanying Teensy~4.1 firmware generates
+the same stream from the receiver's S.Bus, adds a safe path for remote control from the onboard computer, and
+includes a compare mode to prove equivalence on the vehicle before the module is removed.
+
+\appendix
+\section{Reference encoder}
+From \code{alt\_codes/sbus\_to\_uart.cpp}:
+\begin{lstlisting}[language=C++]
+struct Fields { uint16_t rotate, rotate_speed, steering, throttle; uint8_t gear, link; };
+
+void build(const Fields &f, uint8_t out[15]) {
+  out[0] = 0xDC;
+  const uint16_t ch[4] = {f.rotate, f.rotate_speed, f.steering, f.throttle};
+  for (int i = 0; i < 4; i++) {          // big-endian
+    out[2 + 2 * i] = ch[i] >> 8;
+    out[3 + 2 * i] = ch[i] & 0xFF;
+  }
+  out[10] = f.gear;                      // 0x82 R, 0x86 N, 0x8A D
+  out[11] = 0x00;
+  out[12] = f.link;                      // 0xFF, or 0x00 in the failsafe frame
+  out[13] = 0xCD;
+  out[1]  = crc8(out + 2, 11);           // bytes 2..12
+  out[14] = crc8(out, 14);               // bytes 0..13
+}
+
+// raw 11-bit S.Bus -> 0..40000 (sticks: lo 174, mid 992, hi 1811)
+uint16_t channel_value(uint16_t raw, Calib c) {
+  if (raw <= c.lo) return 0;
+  if (raw >= c.hi) return 40000;
+  if (raw <= c.mid) return (uint32_t)(raw - c.lo) * 20000 / (c.mid - c.lo);
+  return 20000 + (uint32_t)(raw - c.mid) * 20000 / (c.hi - c.mid);
+}
+\end{lstlisting}
+
+\section{Reproducing the results}
+\begin{lstlisting}[language=bash]
+# record (USB-TTL adapter on the module's TX; 8E2 is the default)
+python3 uart_sniff.py --decode --changes --log logs/<name>.log
+# analyse: execute the notebook (figures go to img/)
+jupyter nbconvert --to notebook --execute --inplace uart_reverse.ipynb
+# encoder against every recording
+g++ -std=c++17 alt_codes/test_sbus_to_uart.cpp -o /tmp/t && /tmp/t logs
+# flash the replacement (read_sbus.cpp stays the default: pio run -t upload)
+pio run -e sbus_to_uart -t upload
+\end{lstlisting}
+
+\end{document}
