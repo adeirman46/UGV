@@ -36,7 +36,7 @@ static void to_raw(const Sticks & s, uint16_t raw[16])
   raw[ugv::kChRotateSpeed - 1] = stick_raw(s.speed);
   raw[ugv::kChSteering - 1] = stick_raw(s.steer);
   raw[ugv::kChRotate - 1] = stick_raw(s.rotate);
-  raw[ugv::kChGear - 1] = s.gear == 'R' ? 191 : s.gear == 'D' ? 1792 : 1004;
+  raw[ugv::kChGear - 1] = s.gear == 'D' ? 191 : s.gear == 'R' ? 1792 : 1004;
 }
 
 static bool is_failsafe(const ugv::Fields & f)
@@ -106,10 +106,17 @@ int main()
     f = hold(g, s, 3000);
     const int half = ugv::kCentre + 50 * safe::SPEED_LIMIT_PCT * safe::COUNTS_PER_PCT / 100;
     CHECK(std::abs((int)f.throttle - half) <= 10, "half stick gave %u, want %d", f.throttle, half);  // S.Bus rounding
-    s.throttle = 0;
+    s.throttle = 0;  // released: down to stop, no faster than the fall ramp, and soon
+    const int before = f.throttle;
     f = step(g, s);
-    CHECK(f.throttle == ugv::kCentre, "release did not stop at once: %u", f.throttle);
-    std::printf("D, full stick for 5 s: throttle %u (= %d %% of full speed)\n", cap, safe::SPEED_LIMIT_PCT);
+    const int fell = before - (int)f.throttle;
+    const int max_fall = (int)(safe::COUNTS_PER_PCT * safe::FALL_PCT_PER_S * 22 / 1000);
+    CHECK(fell > 0 && fell <= max_fall, "release: fell %d counts in one frame, want 1..%d", fell, max_fall);
+    const uint32_t stop_ms = 1000 * (uint32_t)(before - ugv::kCentre) / (safe::COUNTS_PER_PCT * safe::FALL_PCT_PER_S) + 50;
+    f = hold(g, s, stop_ms);
+    CHECK(f.throttle == ugv::kCentre, "release: not at stop after %u ms: %u", stop_ms, f.throttle);
+    std::printf("D, full stick for 5 s: throttle %u (= %d %% of full speed); released from half: stop in %u ms\n",
+                cap, safe::SPEED_LIMIT_PCT, stop_ms - 50);
   }
   {  // 4. Stop band and the unused lower half
     safe::Guard g;
@@ -132,7 +139,10 @@ int main()
     s.throttle = 60;
     hold(g, s, 5000);
     s.gear = 'R';
-    ugv::Fields f = hold(g, s, 2000);
+    ugv::Fields f = step(g, s);
+    CHECK(f.gear == ugv::kGearR && f.throttle == ugv::kCentre, "gear change did not cut the speed at once: %u",
+          f.throttle);
+    f = hold(g, s, 2000);
     CHECK(f.gear == ugv::kGearR && f.throttle == ugv::kCentre && g.state() == safe::Guard::kGearCut,
           "reverse at speed: throttle %u", f.throttle);
     s.throttle = 0;
@@ -181,7 +191,7 @@ int main()
     CHECK(f.rotate == ugv::kCentre - rot_cap && f.rotate_speed == cap, "rotate %u speed %u", f.rotate,
           f.rotate_speed);
     s.rotate = 100;
-    f = hold(g, s, 1000);
+    f = hold(g, s, 2 * safe::SMOOTH_MS + 100);  // full left to full right: twice centre-to-full
     CHECK(f.rotate == ugv::kCentre + rot_cap, "rotate right %u", f.rotate);
     std::printf("N, rotate full left / right at full speed stick: rotate %d / %d, speed %u\n",
                 ugv::kCentre - rot_cap, ugv::kCentre + rot_cap, f.rotate_speed);
@@ -197,6 +207,62 @@ int main()
     const ugv::Fields f = hold(g, s, 6000);
     CHECK(f.throttle == ugv::kCentre + 30 * safe::COUNTS_PER_PCT, "30 %% limit gave %u", f.throttle);
   }
+  {  // 9b. Rotate limit ("T"): ROTATE_LIMIT_PCT at power-up; 100 % passes the full stick, the speed stays limited
+    safe::Guard g;
+    CHECK(g.rotate_limit() == safe::ROTATE_LIMIT_PCT, "rotate limit at power-up %d", g.rotate_limit());
+    CHECK(!g.set_rotate_limit(0) && !g.set_rotate_limit(safe::ROTATE_LIMIT_MAX_PCT + 1) && g.set_rotate_limit(100),
+          "set_rotate_limit bounds");
+    arm(g);
+    Sticks s;
+    s.rotate = -100;
+    s.speed = 100;
+    ugv::Fields f = hold(g, s, 5000);
+    CHECK(f.rotate == 0 && f.rotate_speed == cap, "T 100, full left: rotate %u speed %u", f.rotate, f.rotate_speed);
+    CHECK(g.set_rotate_limit(50), "T 50");
+    s.rotate = 100;
+    f = hold(g, s, 2 * safe::SMOOTH_MS + 100);
+    CHECK(f.rotate == ugv::kCentre + 50 * safe::COUNTS_PER_PCT, "T 50, full right: rotate %u", f.rotate);
+    std::printf("N, T 100 then T 50: rotate full left 0, full right %u; speed still %u\n", f.rotate, f.rotate_speed);
+  }
+  {  // 9c. Smoothing ("F"): steering slammed over moves at most centre-to-full in SMOOTH_MS; radio lost: at once
+    safe::Guard g;
+    CHECK(g.smooth() == safe::SMOOTH_MS && !g.set_smooth(-1) && !g.set_smooth(safe::SMOOTH_MAX_MS + 1),
+          "set_smooth bounds");
+    arm(g);
+    Sticks s;
+    s.gear = 'D';
+    hold(g, s, 200);
+    s.steer = -100;  // slammed full left
+    ugv::Fields f = step(g, s);
+    const int max_step = (int)(ugv::kCentre * 22 / safe::SMOOTH_MS);
+    CHECK(f.steering < ugv::kCentre && ugv::kCentre - f.steering <= max_step, "first frame after the slam: %u",
+          f.steering);
+    f = hold(g, s, safe::SMOOTH_MS - 100);
+    CHECK(f.steering > 0, "full lock too soon: %u", f.steering);
+    f = hold(g, s, 200);
+    CHECK(f.steering == 0, "not at full lock after %d ms: %u", safe::SMOOTH_MS + 100, f.steering);
+    f = step(g, s, false);
+    CHECK(is_failsafe(f), "radio lost with the steering over: not centred at once");
+    CHECK(g.set_smooth(0), "F 0");
+    s.gear = 'N';
+    f = hold(g, s, safe::ARM_HOLD_MS + 100);  // re-armed with the steering still full left
+    CHECK(g.armed() && f.steering == 0, "F 0: steering did not pass at once: %u", f.steering);
+    std::printf("steering slammed full left: at most %d counts per frame, full lock after %d ms (F 0: at once)\n",
+                max_step, safe::SMOOTH_MS);
+  }
+  {  // 9d. Fall rate ("B"): bounds, and 0 = at once
+    safe::Guard g;
+    CHECK(g.fall() == safe::FALL_PCT_PER_S && !g.set_fall(-1) && !g.set_fall(safe::FALL_MAX_PCT_PER_S + 1),
+          "set_fall bounds");
+    CHECK(g.set_fall(0), "B 0");
+    arm(g);
+    Sticks s;
+    s.speed = 100;  // pivot speed up, then slammed back
+    hold(g, s, 3000);
+    s.speed = 0;
+    const ugv::Fields f = step(g, s);
+    CHECK(f.rotate_speed == ugv::kCentre, "B 0: release did not stop at once: %u", f.rotate_speed);
+  }
   {  // 10. Damaged S.Bus frames are recognised
     uint16_t raw[16];
     Sticks s;
@@ -209,8 +275,11 @@ int main()
     std::mt19937 rng(11);
     safe::Guard g;
     Sticks s;
-    uint32_t prev_thr = ugv::kCentre, prev_spd = ugv::kCentre;
+    uint32_t prev_thr = ugv::kCentre, prev_spd = ugv::kCentre, prev_steer = ugv::kCentre, prev_rot = ugv::kCentre;
+    uint8_t prev_gear = 0;
     const uint32_t rise = safe::COUNTS_PER_PCT * safe::RAMP_PCT_PER_S * 22 / 1000;
+    const uint32_t fall = safe::COUNTS_PER_PCT * safe::FALL_PCT_PER_S * 22 / 1000;
+    const int sstep = (int)(ugv::kCentre * 22 / safe::SMOOTH_MS) + 1;
     long armed_steps = 0;
     // An operator: hands-off rests (gear N, all at stop: these arm it) between driving spells with random
     // sticks and gear changes; now and then a radio drop-out of a few frames, or a host stop.
@@ -252,12 +321,29 @@ int main()
         CHECK(false, "step %d: speed rose faster than the ramp", i);
         break;
       }
+      // Falls faster than the fall ramp only to the failsafe frame or on a gear change.
+      const bool cut = is_failsafe(f) || f.gear != prev_gear;
+      if (!cut && ((f.throttle < prev_thr && prev_thr - f.throttle > fall + 1) ||
+                   (f.rotate_speed < prev_spd && prev_spd - f.rotate_speed > fall + 1))) {
+        CHECK(false, "step %d: speed fell faster than the fall ramp", i);
+        break;
+      }
+      if (!is_failsafe(f) && (std::abs((int)f.steering - (int)prev_steer) > sstep ||
+                              std::abs((int)f.rotate - (int)prev_rot) > sstep)) {
+        CHECK(false, "step %d: steering %u -> %u or rotate %u -> %u faster than the smoothing", i, prev_steer,
+              f.steering, prev_rot, f.rotate);
+        break;
+      }
       prev_thr = f.throttle;
       prev_spd = f.rotate_speed;
+      prev_steer = f.steering;
+      prev_rot = f.rotate;
+      prev_gear = f.gear;
     }
     CHECK(armed_steps > 60000, "the fuzz was armed in only %ld frames: it tests too little", armed_steps);
     std::printf("fuzz: 200000 frames, armed in %ld of them; speed never above %u, rotate never beyond +-%d,"
-                " never faster than the ramp\n", armed_steps, cap, rot_cap);
+                " speed never faster than the ramps, steering and rotate never faster than the smoothing\n",
+                armed_steps, cap, rot_cap);
   }
 
   std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

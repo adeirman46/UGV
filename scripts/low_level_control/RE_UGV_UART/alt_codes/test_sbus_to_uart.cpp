@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "../src/sbus_to_uart.cpp"
+#include "sbus_to_uart.cpp"
 
 static int fails = 0;
 #define CHECK(cond, ...)                                    \
@@ -65,9 +65,9 @@ int main(int argc, char ** argv)
   CHECK(worst <= 25, "us -> raw -> value off by %d", worst);
 
   // Gear: the switch's three positions
-  CHECK(ugv::gear_byte(191) == ugv::kGearR, "R");
+  CHECK(ugv::gear_byte(191) == ugv::kGearD, "D");
   CHECK(ugv::gear_byte(1004) == ugv::kGearN, "N");
-  CHECK(ugv::gear_byte(1792) == ugv::kGearD, "D");
+  CHECK(ugv::gear_byte(1792) == ugv::kGearR, "R");
 
   // The failsafe frame is the one the module sent when the radio dropped
   uint8_t f[ugv::kFrameLen];
@@ -81,7 +81,7 @@ int main(int argc, char ** argv)
   ch[ugv::kChSteering - 1] = 174;
   ch[ugv::kChThrottle - 1] = 1811;
   ch[ugv::kChRotate - 1] = 1811;
-  ch[ugv::kChGear - 1] = 1792;
+  ch[ugv::kChGear - 1] = 191;
   uint8_t sb[ugv::kSbusLen];
   ugv::sbus_pack(ch, 0, sb);
   uint16_t back[16];

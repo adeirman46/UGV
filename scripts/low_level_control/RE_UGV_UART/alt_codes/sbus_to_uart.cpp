@@ -1,11 +1,11 @@
 // S.Bus in, the UGV controller's UART out: a Teensy 4.1 doing what the CH32V003 module did, so the module
-// can go. FULL SPEED, NO GUARDS: for the first runs use alt_codes/sbus_to_uart_safe.cpp (the default env).
+// can go. FULL SPEED, NO GUARDS: for the first runs use src/sbus_to_uart_safe.cpp (the default env).
 //
 //   Build / flash this one:  pio run -e teensy41 -t upload     (the guarded version: pio run -t upload)
 //   Test on a PC:            g++ -std=c++17 alt_codes/test_sbus_to_uart.cpp -o /tmp/t && /tmp/t logs
 //
-//   BAYCKRC receiver --S.Bus--> pin 0 (RX1)  [Teensy 4.1]  pin 1 (TX1) --UART frame--> UGV controller
-//                                            [         ]  pin 8 (TX2) --S.Bus-------> CH32V003 (optional)
+//   BAYCKRC receiver --S.Bus--> pin 0 (RX1)  [Teensy 4.1]  pin 8 (TX2) --UART frame--> UGV controller
+//                                            [         ]  pin 1 (TX1) --S.Bus-------> CH32V003 (optional)
 //   CH32V003 UART TX (optional) ------------> pin 7 (RX2): compare mode
 //   GND shared by all.
 //
@@ -25,17 +25,18 @@
 //   A channel value is 40 x (us - 1000): the remote's 1000 / 1500 / 2000 us become 0 / 20000 / 40000.
 //
 // WHAT IT DOES
-//   Serial1 is one UART for both ends, as the module's was: 100000 baud 8E2, taking the inverted S.Bus on RX
-//   and sending the frame un-inverted on TX, every 22 ms, built from the newest S.Bus frame.
+//   Serial1 takes the inverted S.Bus on RX (pin 0); Serial2 sends the frame on TX (pin 8), 100000 baud 8E2
+//   un-inverted as the module's was, every 22 ms, built from the newest S.Bus frame.  Only TX goes to the UGV
+//   controller: nothing comes back from it.
 //
 //   Radio lost (no S.Bus for RX_TIMEOUT_MS, or the receiver's failsafe bit set): the module's own failsafe
 //   frame, every channel 20000, gear and link 0x00, as it sent when the radio dropped during the recordings.
 //
-//   The receiver's S.Bus also goes on, unchanged, to pin 8 (as read_sbus.cpp does), so the CH32V003 can stay
+//   The receiver's S.Bus also goes on, unchanged, to pin 1 (read_sbus.cpp uses pin 8), so the CH32V003 can stay
 //   connected during the change-over, and for compare mode.
 //
 //   The host (the DGX over Starlink / 4G) can override S.Bus channels, as if the sticks had moved; the
-//   override goes into the frame on pin 1 and the S.Bus on pin 8 alike. Commands over USB, one per line, each
+//   override goes into the frame on pin 8 and the S.Bus on pin 1 alike. Commands over USB, one per line, each
 //   answered "OK ..." or "ERR ...":
 //     C <ch> <us>   channel 1..16 to 1000..2000 us      N   all 16 to 1500 us (neutral: gear N, nothing moves)
 //     X <ch>        give one channel back               R   give all back to the receiver
@@ -46,11 +47,11 @@
 //   channel it does not set sits at the centre, gear N.
 //
 //   Compare mode, before removing the module: wire its UART TX to pin 7 (not to the UGV) and let it take its
-//   S.Bus from pin 8. Every frame it sends is checked against the frame this Teensy sends at that moment; with
+//   S.Bus from pin 1. Every frame it sends is checked against the frame this Teensy sends at that moment; with
 //   the sticks still they must match byte for byte. The status print gives the score every 2 s.
 //
 //   Electrical: the Teensy's pins are 3.3 V. Most 5 V UART inputs read 3.3 V as high; if the UGV controller's
-//   does not, put a level shifter on pin 1. Pin 0 and pin 7 must never see 5 V.
+//   does not, put a level shifter on pin 8. Pin 0 and pin 7 must never see 5 V.
 //
 // The protocol part (namespace ugv) is plain C++ and always compiled; the firmware part only for the Teensy
 // (#ifdef ARDUINO), so alt_codes/test_sbus_to_uart.cpp can check this very file on a PC.
@@ -109,11 +110,12 @@ inline uint16_t raw_from_us(long us, const Calib & c)
 // The remote's pulse width, to the microsecond, for printing.
 inline int us_from_raw(uint16_t raw, const Calib & c) { return 1000 + (channel_value(raw, c) + 20) / 40; }
 
-// The gear switch's three positions sit at raw ~191 (R), ~1004 (N), ~1792 (D): split halfway between.
+// The gear switch's three positions sit at raw ~191 (D), ~1004 (N), ~1792 (R): split halfway between.
+// (Found on the UGV, 2026-12-05: first written the other way round, and the UGV drove R for D.)
 inline uint8_t gear_byte(uint16_t raw)
 {
-  if (raw < (kAux.lo + kAux.mid) / 2) return kGearR;
-  if (raw > (kAux.mid + kAux.hi) / 2) return kGearD;
+  if (raw < (kAux.lo + kAux.mid) / 2) return kGearD;
+  if (raw > (kAux.mid + kAux.hi) / 2) return kGearR;
   return kGearN;
 }
 
@@ -234,12 +236,12 @@ inline void sbus_pack(const uint16_t ch[16], uint8_t flags, uint8_t f[kSbusLen])
 #include <stdarg.h>
 
 #define BANNER "SBUS-UGV-UART v1"
-#define LINK Serial1         // RX1 pin 0: S.Bus in (inverted). TX1 pin 1: the UGV frame out (plain)
-#define AUX Serial2          // TX2 pin 8: S.Bus on to the CH32V003 (inverted). RX2 pin 7: its UART (plain)
+#define SBUS_PORT Serial1    // RX1 pin 0: S.Bus in. TX1 pin 1: S.Bus on to the CH32V003. Both inverted
+#define UGV_PORT Serial2     // TX2 pin 8: the UGV frame out. RX2 pin 7: the CH32V003's UART (compare). Both plain
 #define RX_GAP_US 2500       // silence before a byte that makes it a frame start
 #define RX_TIMEOUT_MS 100    // no S.Bus this long: the radio is lost
 #define OVERRIDE_MS 500      // the host's overrides lapse this long after its last command
-#define OWN_SBUS_US 14000    // S.Bus period on pin 8 when the host drives with the receiver off
+#define OWN_SBUS_US 14000    // S.Bus period on pin 1 when the host drives with the receiver off
 #define PRINT_MS 100         // the status print: 10 a second
 #define COMPARE_PRINT_MS 2000
 
@@ -274,7 +276,7 @@ static bool prints = true;
 static char line[64];
 static uint8_t line_len = 0;
 static bool line_overflow = false;
-static uint8_t tx_extra[128], aux_tx_extra[128];
+static uint8_t ugv_tx_extra[128], sbus_tx_extra[128];
 
 // ── Output to USB: only when it fits, so a host that stopped reading never stalls the UGV's frames ────────
 static void say(const char * fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -336,17 +338,17 @@ static void forward_sbus(const uint8_t * frame)
     effective_raw(raw);
     uint8_t f[ugv::kSbusLen];
     ugv::sbus_pack(raw, 0x00, f);
-    AUX.write(f, sizeof f);
+    SBUS_PORT.write(f, sizeof f);
   } else if (frame) {
-    AUX.write(frame, ugv::kSbusLen);  // the receiver's bytes, untouched
+    SBUS_PORT.write(frame, ugv::kSbusLen);  // the receiver's bytes, untouched
   }
   since_sbus_out = 0;
 }
 
 static void poll_sbus()
 {
-  while (LINK.available()) {
-    const uint8_t c = LINK.read();
+  while (SBUS_PORT.available()) {
+    const uint8_t c = SBUS_PORT.read();
     const uint32_t now = micros();
     if (now - sb_last_byte_us > RX_GAP_US) sb_idx = 0;
     sb_last_byte_us = now;
@@ -373,7 +375,7 @@ static void send_frame()
   if (since_frame > ugv::kPeriodUs) since_frame = 0;  // fell far behind: no burst to catch up
   out = current_fields();
   ugv::build(out, out_frame);
-  LINK.write(out_frame, ugv::kFrameLen);  // 15 bytes, 1.8 ms on the wire
+  UGV_PORT.write(out_frame, ugv::kFrameLen);  // 15 bytes, 1.8 ms on the wire
   frames_sent++;
   if (out.link == ugv::kLinkLost) failsafe_sent++;
 }
@@ -381,8 +383,8 @@ static void send_frame()
 // ── Compare mode: the module's frames on pin 7 against ours ────────────────────────────────────────────────
 static void poll_compare()
 {
-  while (AUX.available()) {
-    const uint8_t c = AUX.read();
+  while (UGV_PORT.available()) {
+    const uint8_t c = UGV_PORT.read();
     const uint32_t now = micros();
     if (now - cmp_last_byte_us > 2000) cmp_idx = 0;  // frames are 22 ms apart, their bytes back to back
     cmp_last_byte_us = now;
@@ -530,12 +532,12 @@ static void print_status()
 void setup()
 {
   Serial.begin(115200);                      // USB: the rate is ignored
-  LINK.begin(100000, SERIAL_8E2_RXINV);      // RX: inverted S.Bus. TX: the frame, plain, as the module sent it
-  LINK.addMemoryForWrite(tx_extra, sizeof tx_extra);
-  AUX.begin(100000, SERIAL_8E2_TXINV);       // TX: S.Bus, inverted. RX: the module's UART, plain
-  AUX.addMemoryForWrite(aux_tx_extra, sizeof aux_tx_extra);
+  SBUS_PORT.begin(100000, SERIAL_8E2_RXINV_TXINV);  // RX: S.Bus in. TX: S.Bus on. Both inverted
+  SBUS_PORT.addMemoryForWrite(sbus_tx_extra, sizeof sbus_tx_extra);
+  UGV_PORT.begin(100000, SERIAL_8E2);        // TX: the frame, plain, as the module sent it. RX: the module's UART
+  UGV_PORT.addMemoryForWrite(ugv_tx_extra, sizeof ugv_tx_extra);
   pinMode(LED_BUILTIN, OUTPUT);
-  say("%s: S.Bus pin 0 -> UGV frame pin 1 (and S.Bus on, pin 8); compare on pin 7", BANNER);
+  say("%s: S.Bus pin 0 -> UGV frame pin 8 (and S.Bus on, pin 1); compare on pin 7", BANNER);
 }
 
 void loop()

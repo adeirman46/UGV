@@ -1,12 +1,12 @@
 // SAFE TEST VERSION of src/sbus_to_uart.cpp: a Teensy 4.1 instead of the CH32V003, with guards for the first
 // runs. Same frame, same mapping; everything that can make the UGV move is limited and checked.
 //
-//   BAYCKRC receiver --S.Bus--> pin 0 (RX1)  [Teensy 4.1]  pin 1 (TX1) --UART frame--> UGV controller
+//   BAYCKRC receiver --S.Bus--> pin 0 (RX1)  [Teensy 4.1]  pin 8 (TX2) --UART frame--> UGV controller
 //   GND shared. The CH32V003 is not needed.
 //
 //   Flash:  pio run -t upload    (the project's default env, "safe")
 //           full speed, no guards, needs:  pio run -e teensy41 -t upload
-//   Test:   g++ -std=c++17 alt_codes/test_sbus_to_uart_safe.cpp -o /tmp/t && /tmp/t
+//   Test:   g++ -std=c++17 -Isrc alt_codes/test_sbus_to_uart_safe.cpp -o /tmp/t && /tmp/t
 //
 // The frame and the mapping are those of sbus_to_uart.cpp (reverse engineered from the module; see
 // report/RE_UART_CH32V003.pdf). What this version adds, all in namespace safe below:
@@ -16,15 +16,23 @@
 //     stop, held for ARM_HOLD_MS (2 s). The LED blinks slowly while disarmed and stays on when armed.
 //   SPEED LIMIT. Throttle and rotation speed are scaled: full stick = SPEED_LIMIT_PCT of full speed (10 %).
 //     "L <pct>" over USB changes it, never above SPEED_LIMIT_MAX_PCT (30 %; rebuild to go higher).
-//   ROTATE LIMIT. The rotate channel (left stick, bytes 2-3) is scaled the same way, ROTATE_LIMIT_PCT (10 %):
+//   ROTATE LIMIT. The rotate channel (left stick, bytes 2-3) is scaled the same way, ROTATE_LIMIT_PCT (30 %):
 //     whether the controller takes the rotation speed from bytes 4-5 only, or from bytes 2-3 as well, is not
-//     known, so both are limited. If the UGV does not rotate at all at 10 %, raise ROTATE_LIMIT_PCT a little.
-//   SOFT START. Speed rises at most RAMP_PCT_PER_S of full speed per second (10 %); it falls at once.
+//     known, so both are limited. "T <pct>" over USB changes it, 1..100 %; back to 30 % at every power-up.
+//     (On the UGV, 2026-12-05: no pivot at all at 10 %, the rotate bytes only reach 18000..22000; pivots at 30 %.)
+//   SMOOTH STEERING. Steering and rotate follow the stick at most centre-to-full in SMOOTH_MS (500 ms), both
+//     ways, so a stick slammed over does not jerk the UGV ("F <ms>" over USB, 0..2000, 0 = off). Radio lost
+//     and "S" still centre them at once.
+//   SOFT START, SOFT STOP. Speed rises at most RAMP_PCT_PER_S of full speed per second (10 %), and falls at most
+//     FALL_PCT_PER_S (40 %/s: from the 10 % limit to stop in 0.25 s), so a stick slammed back does not thud.
+//     "B <pct>" over USB changes the fall rate, 0..200 (0 = at once). Radio lost, "S" and a gear change still
+//     stop at once.
 //   STOP BAND. Throttle and rotation speed within +-STOP_BAND_PCT of stop are sent as exactly stop: the
 //     throttle stick has no spring and rests a little off centre. Below stop (the unused half): stop.
 //   RADIO LOST: no S.Bus for 100 ms, or the receiver's failsafe bit. The "radio lost" frame at once, and it
 //     disarms: when the radio comes back it has to be armed again, so a throttle left up cannot lurch off.
-//   GEAR CHANGE WHILE MOVING (D <-> R): speed cut to stop until both speed sticks are back at stop.
+//   GEAR CHANGE: speed cut to stop at once; while moving (D <-> R) it stays cut until both speed sticks are back
+//     at stop.
 //   KILL. "S" over USB disarms at once. KILL_CH (0 = off) can name a remote switch channel that does the same
 //     when high; find which channel your SA / SB / SD switch is with read_sbus.cpp's print, then set it.
 //   BAD S.BUS FRAMES (a used channel outside 100..1950 raw) are dropped, never sent on.
@@ -32,15 +40,17 @@
 // Host (DGX over Starlink / 4G), USB, one command per line, each answered "OK ..." or "ERR ...":
 //   C <ch> <us>  channel 1..16 to 1000..2000 us    N  all channels to 1500 (neutral)    X <ch>  release one
 //   R            release all                        K  keep alive    S  STOP: disarm now   L <pct>  speed limit
+//   T <pct>      rotate travel limit (1..100)       F <ms>   steering smoothing (0..2000, 0 = off)
+//   B <pct>      speed fall rate, %/s (0..200, 0 = at once)
 //   P <0|1>      status print off / on              ?  status
 // The host's channels pass the same guards, and lapse 500 ms after its last command.
 //
 // SUGGESTED FIRST TESTS, in this order:
-//   1. Bench, no UGV: USB-TTL adapter RX on pin 1 (and GND): python3 uart_sniff.py --decode --changes. Check:
+//   1. Bench, no UGV: USB-TTL adapter RX on pin 8 (and GND): python3 uart_sniff.py --decode --changes. Check:
 //      disarmed = radio-lost frame; arming in N; full throttle tops out at 20000 + 10 % = 22000; remote off
 //      -> radio-lost frame at once.
 //   2. UGV on blocks, tracks off the ground. Same checks, watching the tracks. Then find out what the UGV
-//      controller does when frames stop altogether (unplug pin 1): that is outside this firmware's control.
+//      controller does when frames stop altogether (unplug pin 8): that is outside this firmware's control.
 //   3. On the ground, open space, someone at the UGV's power switch, limit 10 %. 20 % only after that.
 
 #include <stddef.h>
@@ -98,11 +108,12 @@ inline uint16_t raw_from_us(long us, const Calib & c)
 // The remote's pulse width, to the microsecond, for printing.
 inline int us_from_raw(uint16_t raw, const Calib & c) { return 1000 + (channel_value(raw, c) + 20) / 40; }
 
-// The gear switch's three positions sit at raw ~191 (R), ~1004 (N), ~1792 (D): split halfway between.
+// The gear switch's three positions sit at raw ~191 (D), ~1004 (N), ~1792 (R): split halfway between.
+// (Found on the UGV, 2026-12-05: first written the other way round, and the UGV drove R for D.)
 inline uint8_t gear_byte(uint16_t raw)
 {
-  if (raw < (kAux.lo + kAux.mid) / 2) return kGearR;
-  if (raw > (kAux.mid + kAux.hi) / 2) return kGearD;
+  if (raw < (kAux.lo + kAux.mid) / 2) return kGearD;
+  if (raw > (kAux.mid + kAux.hi) / 2) return kGearR;
   return kGearN;
 }
 
@@ -224,9 +235,14 @@ namespace safe {
 // Test settings: change, rebuild, flash.
 constexpr int SPEED_LIMIT_PCT = 10;       // full stick = this % of full speed (throttle, rotation speed)
 constexpr int SPEED_LIMIT_MAX_PCT = 30;   // the most "L <pct>" may set
-constexpr int ROTATE_LIMIT_PCT = 10;      // rotate channel (left stick, bytes 2-3) travel, % of full
+constexpr int ROTATE_LIMIT_PCT = 30;      // rotate channel (left stick, bytes 2-3) travel, % of full
+constexpr int ROTATE_LIMIT_MAX_PCT = 100; // the most "T <pct>" may set
+constexpr int SMOOTH_MS = 500;            // steering and rotate: centre to full stick takes at least this long
+constexpr int SMOOTH_MAX_MS = 2000;       // the most "F <ms>" may set (0 = no smoothing)
 constexpr int STEER_LIMIT_PCT = 100;      // steering travel, % of full (100 = all of it)
-constexpr int RAMP_PCT_PER_S = 10;        // speed rises at most this % of full speed per second; falls at once
+constexpr int RAMP_PCT_PER_S = 10;        // speed rises at most this % of full speed per second
+constexpr int FALL_PCT_PER_S = 40;        // ... and falls at most this fast (0 = at once)
+constexpr int FALL_MAX_PCT_PER_S = 200;   // the most "B <pct>" may set
 constexpr int STOP_BAND_PCT = 3;          // within this % of stop counts as stop
 constexpr uint32_t ARM_HOLD_MS = 2000;    // gear N and both speed sticks at stop this long to arm
 constexpr int KILL_CH = 0;                // remote switch channel (1..16) that disarms when high; 0 = none
@@ -285,22 +301,30 @@ public:
       }
     }
 
-    // Gear changed while a speed stick was up: no speed until both are back at stop.
+    // Gear changed: speed to stop at once, never ramped down into the new direction. If a speed stick was up,
+    // no speed until both are back at stop.
     if (f.gear != last_gear_) {
       last_gear_ = f.gear;
+      thr_out_ = spd_out_ = 0;
       if (!at_stop) gear_cut_ = true;
     }
     if (gear_cut_ && at_stop) gear_cut_ = false;
     if (gear_cut_) thr = spd = 0;
 
-    // Scale to the limit, then ramp: up slowly, down at once.
-    const uint32_t max_rise = COUNTS_PER_PCT * RAMP_PCT_PER_S * (dt > 100 ? 100 : dt) / 1000;
-    thr_out_ = ramp(thr_out_, thr * limit_pct_ / 100, max_rise);
-    spd_out_ = ramp(spd_out_, spd * limit_pct_ / 100, max_rise);
+    // Scale to the limit, then ramp: up slowly, down a little faster (fall_pct_ 0: at once).
+    const uint32_t ms = dt > 100 ? 100 : dt;
+    const uint32_t max_rise = COUNTS_PER_PCT * RAMP_PCT_PER_S * ms / 1000;
+    const uint32_t max_fall = fall_pct_ ? COUNTS_PER_PCT * (uint32_t)fall_pct_ * ms / 1000 : ugv::kFull;
+    thr_out_ = ramp(thr_out_, thr * limit_pct_ / 100, max_rise, max_fall);
+    spd_out_ = ramp(spd_out_, spd * limit_pct_ / 100, max_rise, max_fall);
     f.throttle = (uint16_t)(ugv::kCentre + thr_out_);
     f.rotate_speed = (uint16_t)(ugv::kCentre + spd_out_);
-    f.steering = travel(f.steering, STEER_LIMIT_PCT);
-    f.rotate = travel(f.rotate, ROTATE_LIMIT_PCT);
+    // Smoothing, on the stick: at most centre-to-full in smooth_ms_, both ways. Then the travel limits.
+    const uint32_t max_step = smooth_ms_ ? ugv::kCentre * (dt > 100 ? 100 : dt) / (uint32_t)smooth_ms_ : ugv::kFull;
+    steer_in_ = slew(steer_in_, f.steering, max_step);
+    rotate_in_ = slew(rotate_in_, f.rotate, max_step);
+    f.steering = travel(steer_in_, STEER_LIMIT_PCT);
+    f.rotate = travel(rotate_in_, rotate_pct_);
     state_ = gear_cut_ ? kGearCut : kArmed;
     return f;
   }
@@ -316,6 +340,33 @@ public:
   }
 
   int limit() const { return limit_pct_; }
+
+  bool set_rotate_limit(int pct)
+  {
+    if (pct < 1 || pct > ROTATE_LIMIT_MAX_PCT) return false;
+    rotate_pct_ = pct;
+    return true;
+  }
+
+  int rotate_limit() const { return rotate_pct_; }
+
+  bool set_smooth(int ms)
+  {
+    if (ms < 0 || ms > SMOOTH_MAX_MS) return false;
+    smooth_ms_ = ms;
+    return true;
+  }
+
+  int smooth() const { return smooth_ms_; }
+
+  bool set_fall(int pct)
+  {
+    if (pct < 0 || pct > FALL_MAX_PCT_PER_S) return false;
+    fall_pct_ = pct;
+    return true;
+  }
+
+  int fall() const { return fall_pct_; }
   bool armed() const { return armed_; }
   State state() const { return state_; }
 
@@ -341,10 +392,17 @@ private:
     return v - ugv::kCentre;
   }
 
-  static uint32_t ramp(uint32_t now, uint32_t target, uint32_t max_rise)
+  static uint32_t ramp(uint32_t now, uint32_t target, uint32_t max_rise, uint32_t max_fall)
   {
-    if (target <= now) return target;  // slowing down: at once
-    return target - now > max_rise ? now + max_rise : target;
+    if (target >= now) return target - now > max_rise ? now + max_rise : target;
+    return now - target > max_fall ? now - max_fall : target;
+  }
+
+  // Move from `now` towards `target` by at most `max_step` counts.
+  static uint16_t slew(uint16_t now, uint16_t target, uint32_t max_step)
+  {
+    if (target > now) return (uint32_t)(target - now) > max_step ? (uint16_t)(now + max_step) : target;
+    return (uint32_t)(now - target) > max_step ? (uint16_t)(now - max_step) : target;
   }
 
   static uint16_t travel(uint16_t v, int pct)
@@ -359,6 +417,7 @@ private:
     holding_ = false;
     gear_cut_ = false;
     thr_out_ = spd_out_ = 0;
+    steer_in_ = rotate_in_ = ugv::kCentre;  // what the failsafe frame sends; re-arming starts from here
     state_ = why;
     return ugv::failsafe();
   }
@@ -367,6 +426,10 @@ private:
   uint32_t hold_since_ = 0, last_ms_ = 0, thr_out_ = 0, spd_out_ = 0;
   uint8_t last_gear_ = ugv::kGearN;
   int limit_pct_ = SPEED_LIMIT_PCT;
+  int rotate_pct_ = ROTATE_LIMIT_PCT;
+  int smooth_ms_ = SMOOTH_MS;
+  int fall_pct_ = FALL_PCT_PER_S;
+  uint16_t steer_in_ = ugv::kCentre, rotate_in_ = ugv::kCentre;
   State state_ = kDisarmed;
 };
 
@@ -378,7 +441,8 @@ private:
 #include <stdarg.h>
 
 #define BANNER "SBUS-UGV-UART-SAFE v1"
-#define LINK Serial1         // RX1 pin 0: S.Bus in (inverted). TX1 pin 1: the UGV frame out (plain)
+#define SBUS_IN Serial1      // RX1 pin 0: S.Bus in (inverted). TX1 pin 1: not used
+#define UGV_OUT Serial2      // TX2 pin 8: the UGV frame out (plain). RX2 pin 7: not used
 #define RX_GAP_US 2500       // silence before a byte that makes it a frame start
 #define RX_TIMEOUT_MS 100    // no S.Bus this long: the radio is lost
 #define OVERRIDE_MS 500      // the host's overrides lapse this long after its last command
@@ -447,8 +511,8 @@ static void effective_raw(uint16_t raw[16])
 
 static void poll_sbus()
 {
-  while (LINK.available()) {
-    const uint8_t c = LINK.read();
+  while (SBUS_IN.available()) {
+    const uint8_t c = SBUS_IN.read();
     const uint32_t now = micros();
     if (now - sb_last_byte_us > RX_GAP_US) sb_idx = 0;
     sb_last_byte_us = now;
@@ -479,7 +543,7 @@ static void send_frame()
   effective_raw(raw);
   out = guard.update(raw, rx_alive() || overriding(), millis());
   ugv::build(out, out_frame);
-  LINK.write(out_frame, ugv::kFrameLen);
+  UGV_OUT.write(out_frame, ugv::kFrameLen);
   frames_sent++;
 }
 
@@ -544,6 +608,28 @@ static void handle(char * s)
       }
       say("OK L %d", guard.limit());
       break;
+    case 'T':
+      if (!parse_long(p, a) || !guard.set_rotate_limit((int)a)) {
+        say("ERR usage: T <1-%d>", safe::ROTATE_LIMIT_MAX_PCT);
+        return;
+      }
+      say("OK T %d", guard.rotate_limit());
+      break;
+    case 'F':
+      if (!parse_long(p, a) || !guard.set_smooth((int)a)) {
+        say("ERR usage: F <0-%d> (ms centre to full, 0 = off)", safe::SMOOTH_MAX_MS);
+        return;
+      }
+      say("OK F %d", guard.smooth());
+      break;
+    case 'B':
+      if (!parse_long(p, a) || !guard.set_fall((int)a)) {
+        say("ERR usage: B <0-%d> (%% of full speed per second the speed may fall, 0 = at once)",
+            safe::FALL_MAX_PCT_PER_S);
+        return;
+      }
+      say("OK B %d", guard.fall());
+      break;
     case 'P':
       if (!parse_long(p, a)) {
         say("ERR usage: P <0|1>");
@@ -553,11 +639,12 @@ static void handle(char * s)
       say("OK P %d", prints ? 1 : 0);
       break;
     case '?':
-      say("%s %s limit=%d%% sbus_frames=%lu bad=%lu frames_sent=%lu", BANNER, safe::Guard::name(guard.state()),
-          guard.limit(), (unsigned long)rx_frames, (unsigned long)rx_bad, (unsigned long)frames_sent);
+      say("%s %s limit=%d%% rotate_limit=%d%% smooth=%dms fall=%d%%/s sbus_frames=%lu bad=%lu frames_sent=%lu",
+          BANNER, safe::Guard::name(guard.state()), guard.limit(), guard.rotate_limit(), guard.smooth(), guard.fall(),
+          (unsigned long)rx_frames, (unsigned long)rx_bad, (unsigned long)frames_sent);
       break;
     default:
-      say("ERR unknown: C <ch> <us> | N | X <ch> | R | K | S | L <pct> | P <0|1> | ?");
+      say("ERR unknown: C <ch> <us> | N | X <ch> | R | K | S | L <pct> | T <pct> | F <ms> | B <pct> | P <0|1> | ?");
   }
 }
 
@@ -585,18 +672,25 @@ static void print_status()
   static elapsedMillis since;
   if (!prints || since < PRINT_MS) return;
   since = 0;
-  say("%-18s limit %2d%% | sending: gear %c throttle %3d%% speed %3d%% steer %5u rotate %5u link %s",
-      safe::Guard::name(guard.state()), guard.limit(), ugv::gear_letter(out.gear),
+  // What comes in, CH1..CH8 in us: move one stick at a time to see which channel it is.
+  uint16_t raw[16];
+  effective_raw(raw);
+  int us[8];
+  for (int i = 0; i < 8; i++) us[i] = ugv::us_from_raw(raw[i], ugv::calib_for(i + 1));
+  say("%-18s limit %2d%% rot %3d%% | sending: gear %c throttle %3d%% speed %3d%% steer %5u rotate %5u link %s"
+      " | in CH1-8: %4d %4d %4d %4d %4d %4d %4d %4d",
+      safe::Guard::name(guard.state()), guard.limit(), guard.rotate_limit(), ugv::gear_letter(out.gear),
       (int)((out.throttle - ugv::kCentre) / safe::COUNTS_PER_PCT),
       (int)((out.rotate_speed - ugv::kCentre) / safe::COUNTS_PER_PCT), out.steering, out.rotate,
-      out.link == ugv::kLinkOk ? "ok" : "LOST");
+      out.link == ugv::kLinkOk ? "ok" : "LOST", us[0], us[1], us[2], us[3], us[4], us[5], us[6], us[7]);
 }
 
 void setup()
 {
   Serial.begin(115200);                    // USB: the rate is ignored
-  LINK.begin(100000, SERIAL_8E2_RXINV);    // RX: inverted S.Bus. TX: the frame, plain, as the module sent it
-  LINK.addMemoryForWrite(tx_extra, sizeof tx_extra);
+  SBUS_IN.begin(100000, SERIAL_8E2_RXINV); // inverted S.Bus
+  UGV_OUT.begin(100000, SERIAL_8E2);       // the frame, plain, as the module sent it
+  UGV_OUT.addMemoryForWrite(tx_extra, sizeof tx_extra);
   pinMode(LED_BUILTIN, OUTPUT);
   say("%s: disarmed. Arm: gear N, throttle and rotation speed at stop, 2 s. Speed limit %d%%.", BANNER,
       guard.limit());

@@ -1,0 +1,51 @@
+# OnvifDeviceManager (github.com/Quedale/OnvifDeviceManager) — an ONVIF client
+# GUI for Linux, for finding the 36x zoom camera, logging in to it and watching
+# its stream. Built and started by scripts/run/module/zoom_camera.sh --gui.
+#
+#   docker build -t ugv-onvifmgr -f docker/Dockerfile.onvifmgr docker
+#
+# Its own image, not a layer on ugv:dev: it is a GTK desktop app with its own
+# GStreamer, gsoap and libxml2, and nothing in the ROS stack uses it. Keeping it
+# apart means rebuilding one never touches the other.
+#
+# Changes from upstream's docker/Dockerfile, each for a reason:
+#   ubuntu:24.04, not :latest — :latest moves under you. 24.04 is the oldest
+#     Ubuntu whose GStreamer (1.24) has the videoconvertscale plugin autogen.sh
+#     requires. On 22.04 (1.20) it would build all of GStreamer from source.
+#   a pinned commit, not HEAD — the same source every time this is rebuilt.
+#   meson, ninja, python3-venv, nasm — autogen.sh builds libxml2 and wayland
+#     with meson, so it needs them; upstream's list relies on them being there.
+#
+# Note: ODM has no PTZ controls (its own README lists "Add PTZ controls" as
+# TODO). Use it for discovery, credentials, profiles and the live view. Zoom and
+# focus are in ugv/tools/zoom_camera/onvif_cam.py.
+
+FROM ubuntu:24.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates git wget unzip make g++ cmake pkg-config autoconf automake libtool \
+        bison flex gettext nasm meson ninja-build python3 python3-venv python3-pip \
+        libgtk-3-dev libssl-dev zlib1g-dev libasound2-dev libgudev-1.0-dev libpulse-dev \
+        libntlm0-dev libx11-xcb-dev \
+        libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+        gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-tools gstreamer1.0-x \
+        gstreamer1.0-alsa gstreamer1.0-gl gstreamer1.0-gtk3 gstreamer1.0-pulseaudio \
+        dbus adwaita-icon-theme-full \
+    && rm -rf /var/lib/apt/lists/*
+
+# 2026-11-13. Bump deliberately, after trying the new one.
+ARG ODM_REF=03a4bde50a445bbee8f719604dd246ccb6a4dad1
+RUN git clone https://github.com/Quedale/OnvifDeviceManager.git /opt/OnvifDeviceManager \
+    && git -C /opt/OnvifDeviceManager checkout --quiet "${ODM_REF}"
+
+WORKDIR /opt/OnvifDeviceManager
+RUN ./autogen.sh --prefix=/opt/OnvifDeviceManager/dist \
+    && make -j"$(nproc)"
+
+RUN dbus-uuidgen > /etc/machine-id
+
+# Silences GTK's accessibility-bus warning; there is no AT-SPI bus in here.
+ENV NO_AT_BRIDGE=1
+ENTRYPOINT ["/opt/OnvifDeviceManager/onvifmgr"]
