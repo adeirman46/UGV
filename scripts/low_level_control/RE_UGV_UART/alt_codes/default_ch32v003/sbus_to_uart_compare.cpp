@@ -1,8 +1,7 @@
-// S.Bus in, the UGV controller's UART out: a Teensy 4.1 doing what the CH32V003 module did, so the module
-// can go. FULL SPEED, NO GUARDS: for the first runs use src/sbus_to_uart_safe.cpp (the default env).
-//
-//   Build / flash this one:  pio run -e teensy41 -t upload     (the guarded version: pio run -t upload)
-//   Test on a PC:            g++ -std=c++17 alt_codes/test_sbus_to_uart.cpp -o /tmp/t && /tmp/t logs
+// THE CHANGE-OVER FIRMWARE, kept for its compare mode: S.Bus in, the UGV frame out, the S.Bus on to a CH32V003
+// still connected, and its frames checked against ours. FULL SPEED, NO GUARDS (no arming, no smoothing).
+// A copy kept in alt_codes/. To use it: put it in src/ instead of the firmware there, then pio run -t upload.
+// (Since 2026-12-05 the UGV runs src/sbus_to_uart_safe.cpp, guarded or at full speed.)
 //
 //   BAYCKRC receiver --S.Bus--> pin 0 (RX1)  [Teensy 4.1]  pin 8 (TX2) --UART frame--> UGV controller
 //                                            [         ]  pin 1 (TX1) --S.Bus-------> CH32V003 (optional)
@@ -54,7 +53,8 @@
 //   does not, put a level shifter on pin 8. Pin 0 and pin 7 must never see 5 V.
 //
 // The protocol part (namespace ugv) is plain C++ and always compiled; the firmware part only for the Teensy
-// (#ifdef ARDUINO), so alt_codes/test_sbus_to_uart.cpp can check this very file on a PC.
+// (#ifdef ARDUINO); it is the same as in src/sbus_to_uart_safe.cpp, which
+// alt_codes/default_teensy/test_sbus_to_uart.cpp checks on a PC.
 #include <stddef.h>
 #include <stdint.h>
 
@@ -235,7 +235,7 @@ inline void sbus_pack(const uint16_t ch[16], uint8_t flags, uint8_t f[kSbusLen])
 #include <Arduino.h>
 #include <stdarg.h>
 
-#define BANNER "SBUS-UGV-UART v1"
+#define BANNER "SBUS-UGV-UART-COMPARE v1"
 #define SBUS_PORT Serial1    // RX1 pin 0: S.Bus in. TX1 pin 1: S.Bus on to the CH32V003. Both inverted
 #define UGV_PORT Serial2     // TX2 pin 8: the UGV frame out. RX2 pin 7: the CH32V003's UART (compare). Both plain
 #define RX_GAP_US 2500       // silence before a byte that makes it a frame start

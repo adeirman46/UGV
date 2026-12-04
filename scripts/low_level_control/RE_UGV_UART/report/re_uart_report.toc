@@ -1,0 +1,22 @@
+\contentsline {section}{\numberline {1}Introduction}{2}{section.1}%
+\contentsline {subsection}{\numberline {1.1}Background}{2}{subsection.1.1}%
+\contentsline {subsection}{\numberline {1.2}Objective and scope}{2}{subsection.1.2}%
+\contentsline {section}{\numberline {2}Summary of findings}{2}{section.2}%
+\contentsline {section}{\numberline {3}Equipment and method}{2}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Equipment}{2}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Procedure}{4}{subsection.3.2}%
+\contentsline {section}{\numberline {4}Physical layer}{4}{section.4}%
+\contentsline {section}{\numberline {5}Frame format and integrity}{4}{section.5}%
+\contentsline {section}{\numberline {6}Field semantics}{5}{section.6}%
+\contentsline {subsection}{\numberline {6.1}Scaling of the channels}{5}{subsection.6.1}%
+\contentsline {subsection}{\numberline {6.2}Gear (byte 10)}{5}{subsection.6.2}%
+\contentsline {subsection}{\numberline {6.3}Steering (bytes 6--7)}{5}{subsection.6.3}%
+\contentsline {subsection}{\numberline {6.4}Throttle (bytes 8--9), in D and in R}{5}{subsection.6.4}%
+\contentsline {subsection}{\numberline {6.5}Rotation in place (bytes 2--3 and 4--5)}{7}{subsection.6.5}%
+\contentsline {subsection}{\numberline {6.6}Link flag and failsafe (bytes 10 and 12)}{7}{subsection.6.6}%
+\contentsline {section}{\numberline {7}Validation}{8}{section.7}%
+\contentsline {section}{\numberline {8}Replacing the module: Teensy 4.1 firmware}{8}{section.8}%
+\contentsline {section}{\numberline {9}Limitations and open items}{9}{section.9}%
+\contentsline {section}{\numberline {10}Conclusion}{10}{section.10}%
+\contentsline {section}{\numberline {A}Reference encoder}{10}{appendix.A}%
+\contentsline {section}{\numberline {B}Reproducing the results}{10}{appendix.B}%

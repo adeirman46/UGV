@@ -1,7 +1,8 @@
-// src/sbus_to_uart.cpp on a PC (its protocol part; the Teensy part is #ifdef ARDUINO): the frame against every
+// sbus_to_uart.cpp (the full-speed build) on a PC (its protocol part; the Teensy part is #ifdef ARDUINO): the
+// frame against every
 // frame recorded from the CH32V003, and the mapping against the module's own numbers. From RE_UGV_UART:
 //
-//   g++ -std=c++17 -Wall -Wextra alt_codes/test_sbus_to_uart.cpp -o /tmp/test_sbus_to_uart
+//   g++ -std=c++17 -Wall -Wextra alt_codes/default_teensy/test_sbus_to_uart.cpp -o /tmp/test_sbus_to_uart
 //   /tmp/test_sbus_to_uart logs
 #include <cstdio>
 #include <cstdlib>

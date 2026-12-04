@@ -1,7 +1,8 @@
-// sbus_to_uart_safe.cpp on a PC: the guards, with a simulated clock (one frame every 22 ms), through the
+// sbus_to_uart_safe.cpp (the copy next to this test) on a PC: the guards, with a simulated clock (one frame every 22 ms), through the
 // situations that matter on the vehicle, then a random fuzz of the safety invariants. From RE_UGV_UART:
 //
-//   g++ -std=c++17 -Wall -Wextra alt_codes/test_sbus_to_uart_safe.cpp -o /tmp/test_safe && /tmp/test_safe
+//   g++ -std=c++17 -Wall -Wextra alt_codes/safe_teensy/test_sbus_to_uart_safe.cpp -o /tmp/test_safe && /tmp/test_safe
+//   and the full-speed build: the same with -DUGV_FULL_SPEED
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -98,14 +99,14 @@ int main()
     s.throttle = 100;
     ugv::Fields f = hold(g, s, 500);
     const int after_half_s = f.throttle - ugv::kCentre;
-    CHECK(after_half_s <= (int)(safe::COUNTS_PER_PCT * safe::RAMP_PCT_PER_S / 2 + 50),
+    CHECK(after_half_s <= (int)(safe::COUNTS_PER_PCT * safe::RAMP_PCT_PER_S * (500 + 22) / 1000),  // + one frame
           "soft start too fast: %d counts after 0.5 s", after_half_s);
     f = hold(g, s, 5000);
     CHECK(f.throttle == cap, "full stick gave %u, want %u", f.throttle, cap);
     s.throttle = 50;
     f = hold(g, s, 3000);
     const int half = ugv::kCentre + 50 * safe::SPEED_LIMIT_PCT * safe::COUNTS_PER_PCT / 100;
-    CHECK(std::abs((int)f.throttle - half) <= 10, "half stick gave %u, want %d", f.throttle, half);  // S.Bus rounding
+    CHECK(std::abs((int)f.throttle - half) <= 30, "half stick gave %u, want %d", f.throttle, half);  // S.Bus rounding
     s.throttle = 0;  // released: down to stop, no faster than the fall ramp, and soon
     const int before = f.throttle;
     f = step(g, s);
@@ -262,6 +263,27 @@ int main()
     s.speed = 0;
     const ugv::Fields f = step(g, s);
     CHECK(f.rotate_speed == ugv::kCentre, "B 0: release did not stop at once: %u", f.rotate_speed);
+  }
+  {  // 9e. Rise rate ("A"): bounds; a slower rise is slower, 0 = at once
+    safe::Guard g;
+    CHECK(g.rise() == safe::RAMP_PCT_PER_S && !g.set_rise(-1) && !g.set_rise(safe::RAMP_MAX_PCT_PER_S + 1),
+          "set_rise bounds");
+    CHECK(g.set_rise(0), "A 0");
+    arm(g);
+    Sticks s;
+    s.gear = 'D';
+    hold(g, s, 200);
+    s.throttle = 100;
+    ugv::Fields f = step(g, s);
+    CHECK(f.throttle == cap, "A 0: full stick not at once: %u", f.throttle);
+    s.throttle = 0;
+    hold(g, s, 3000);
+    CHECK(g.set_rise(5), "A 5");
+    s.throttle = 100;
+    f = hold(g, s, 1000);
+    const int want = (int)(safe::COUNTS_PER_PCT * 5);  // 5 % of full speed after 1 s
+    CHECK(std::abs((int)f.throttle - (int)ugv::kCentre - want) <= (int)safe::COUNTS_PER_PCT,
+          "A 5: %d counts after 1 s, want about %d", (int)f.throttle - (int)ugv::kCentre, want);
   }
   {  // 10. Damaged S.Bus frames are recognised
     uint16_t raw[16];

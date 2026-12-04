@@ -587,9 +587,10 @@ python3 uart_sniff.py --decode --changes --log logs/<name>.log
 # analyse: execute the notebook (figures go to img/)
 jupyter nbconvert --to notebook --execute --inplace uart_reverse.ipynb
 # encoder against every recording
-g++ -std=c++17 alt_codes/test_sbus_to_uart.cpp -o /tmp/t && /tmp/t logs
-# flash the replacement (read_sbus.cpp stays the default: pio run -t upload)
-pio run -e sbus_to_uart -t upload
+g++ -std=c++17 alt_codes/default_teensy/test_sbus_to_uart.cpp -o /tmp/t && /tmp/t logs
+# flash the replacement: PlatformIO builds what is in src/ (the guarded firmware);
+# for full speed, put alt_codes/default_teensy/sbus_to_uart.cpp in src/ instead
+pio run -t upload
 \end{lstlisting}
 
 \end{document}
