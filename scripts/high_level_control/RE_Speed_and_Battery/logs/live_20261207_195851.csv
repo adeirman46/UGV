@@ -1,0 +1,4119 @@
+t,field,name,value
+0.059,text 06,mileage km,36
+0.158,text 07,battery %,64
+0.258,text 0D,field 0x0D,--
+0.357,text 0E,field 0x0E,--
+0.457,flag 0B,flag 0x0B,03
+0.557,flag 0C,flag 0x0C,03
+0.663,text 0F,radar,Radar OFF
+0.768,text 01,lock,UNLOCK
+0.867,text 02,speed,0
+0.967,text 03,field 0x03,--
+1.067,text 04,gear,N
+1.168,text 06,mileage km,36
+1.268,text 07,battery %,64
+1.368,text 0D,field 0x0D,--
+1.468,text 0E,field 0x0E,--
+1.567,flag 0B,flag 0x0B,03
+1.672,flag 0C,flag 0x0C,03
+1.773,text 0F,radar,Radar OFF
+1.878,text 01,lock,UNLOCK
+1.978,text 02,speed,0
+2.078,text 03,field 0x03,--
+2.178,text 04,gear,N
+2.278,text 06,mileage km,36
+2.378,text 07,battery %,64
+2.478,text 0D,field 0x0D,--
+2.578,text 0E,field 0x0E,--
+2.678,flag 0B,flag 0x0B,03
+2.783,flag 0C,flag 0x0C,03
+2.883,text 0F,radar,Radar OFF
+2.988,text 01,lock,UNLOCK
+3.088,text 02,speed,0
+3.188,text 03,field 0x03,--
+3.288,text 04,gear,N
+3.388,text 06,mileage km,36
+3.488,text 07,battery %,64
+3.588,text 0D,field 0x0D,--
+3.688,text 0E,field 0x0E,--
+3.793,flag 0B,flag 0x0B,03
+3.893,flag 0C,flag 0x0C,03
+3.993,text 0F,radar,Radar OFF
+4.099,text 01,lock,UNLOCK
+4.198,text 02,speed,0
+4.299,text 03,field 0x03,--
+4.398,text 04,gear,N
+4.498,text 06,mileage km,36
+4.599,text 07,battery %,64
+4.699,text 0D,field 0x0D,--
+4.804,text 0E,field 0x0E,--
+4.903,flag 0B,flag 0x0B,03
+5.004,flag 0C,flag 0x0C,03
+5.104,text 0F,radar,Radar OFF
+5.204,text 01,lock,UNLOCK
+5.305,text 02,speed,0
+5.405,text 03,field 0x03,--
+5.505,text 04,gear,N
+5.605,text 06,mileage km,36
+5.705,text 07,battery %,64
+5.805,text 0D,field 0x0D,--
+5.910,text 0E,field 0x0E,--
+6.009,flag 0B,flag 0x0B,03
+6.110,flag 0C,flag 0x0C,03
+6.209,text 0F,radar,Radar OFF
+6.319,text 01,lock,UNLOCK
+6.418,text 02,speed,0
+6.518,text 03,field 0x03,--
+6.618,text 04,gear,N
+6.719,text 06,mileage km,36
+6.818,text 07,battery %,64
+6.923,text 0D,field 0x0D,--
+7.023,text 0E,field 0x0E,--
+7.123,flag 0B,flag 0x0B,03
+7.223,flag 0C,flag 0x0C,03
+7.324,text 0F,radar,Radar OFF
+7.429,text 01,lock,UNLOCK
+7.528,text 02,speed,0
+7.628,text 03,field 0x03,--
+7.728,text 04,gear,N
+7.828,text 06,mileage km,36
+7.928,text 07,battery %,64
+8.034,text 0D,field 0x0D,--
+8.133,text 0E,field 0x0E,--
+8.233,flag 0B,flag 0x0B,03
+8.333,flag 0C,flag 0x0C,03
+8.434,text 0F,radar,Radar OFF
+8.539,text 01,lock,UNLOCK
+8.638,text 02,speed,0
+8.738,text 03,field 0x03,--
+8.838,text 04,gear,N
+8.938,text 06,mileage km,36
+9.043,text 07,battery %,64
+9.144,text 0D,field 0x0D,--
+9.244,text 0E,field 0x0E,--
+9.343,flag 0B,flag 0x0B,03
+9.444,flag 0C,flag 0x0C,03
+9.544,text 0F,radar,Radar OFF
+9.650,text 01,lock,UNLOCK
+9.748,text 02,speed,0
+9.849,text 03,field 0x03,--
+9.948,text 04,gear,N
+10.049,text 06,mileage km,36
+10.153,text 07,battery %,64
+10.253,text 0D,field 0x0D,--
+10.353,text 0E,field 0x0E,--
+10.453,flag 0B,flag 0x0B,03
+10.554,flag 0C,flag 0x0C,03
+10.654,text 0F,radar,Radar OFF
+10.759,text 01,lock,UNLOCK
+10.859,text 02,speed,0
+10.958,text 03,field 0x03,--
+11.058,text 04,gear,N
+11.164,text 06,mileage km,36
+11.264,text 07,battery %,64
+11.364,text 0D,field 0x0D,--
+11.464,text 0E,field 0x0E,--
+11.564,flag 0B,flag 0x0B,03
+11.663,flag 0C,flag 0x0C,03
+11.764,text 0F,radar,Radar OFF
+11.869,text 01,lock,UNLOCK
+11.968,text 02,speed,0
+12.069,text 03,field 0x03,--
+12.169,text 04,gear,N
+12.274,text 06,mileage km,36
+12.375,text 07,battery %,64
+12.474,text 0D,field 0x0D,--
+12.574,text 0E,field 0x0E,--
+12.674,flag 0B,flag 0x0B,03
+12.774,flag 0C,flag 0x0C,03
+12.874,text 0F,radar,Radar OFF
+12.979,text 01,lock,UNLOCK
+13.079,text 02,speed,0
+13.179,text 03,field 0x03,--
+13.284,text 04,gear,N
+13.384,text 06,mileage km,36
+13.484,text 07,battery %,64
+13.584,text 0D,field 0x0D,--
+13.684,text 0E,field 0x0E,--
+13.784,flag 0B,flag 0x0B,03
+13.884,flag 0C,flag 0x0C,03
+13.984,text 0F,radar,Radar OFF
+14.089,text 01,lock,UNLOCK
+14.189,text 02,speed,0
+14.294,text 03,field 0x03,--
+14.394,text 04,gear,N
+14.494,text 06,mileage km,36
+14.594,text 07,battery %,64
+14.694,text 0D,field 0x0D,--
+14.794,text 0E,field 0x0E,--
+14.894,flag 0B,flag 0x0B,03
+14.994,flag 0C,flag 0x0C,03
+15.094,text 0F,radar,Radar OFF
+15.200,text 01,lock,UNLOCK
+15.299,text 02,speed,0
+15.405,text 03,field 0x03,--
+15.505,text 04,gear,N
+15.606,text 06,mileage km,36
+15.706,text 07,battery %,64
+15.806,text 0D,field 0x0D,--
+15.906,text 0E,field 0x0E,--
+16.005,flag 0B,flag 0x0B,03
+16.106,flag 0C,flag 0x0C,03
+16.206,text 0F,radar,Radar OFF
+16.307,text 01,lock,UNLOCK
+16.411,text 02,speed,0
+16.512,text 03,field 0x03,--
+16.612,text 04,gear,N
+16.712,text 06,mileage km,36
+16.811,text 07,battery %,64
+16.912,text 0D,field 0x0D,--
+17.012,text 0E,field 0x0E,--
+17.112,flag 0B,flag 0x0B,03
+17.212,flag 0C,flag 0x0C,03
+17.313,text 0F,radar,Radar OFF
+17.420,text 01,lock,UNLOCK
+17.525,text 02,speed,0
+17.626,text 03,field 0x03,--
+17.726,text 04,gear,N
+17.826,text 06,mileage km,36
+17.926,text 07,battery %,64
+18.026,text 0D,field 0x0D,--
+18.147,text 0E,field 0x0E,--
+18.226,flag 0B,flag 0x0B,03
+18.326,flag 0C,flag 0x0C,03
+18.427,text 0F,radar,Radar OFF
+18.537,text 01,lock,UNLOCK
+18.636,text 02,speed,0
+18.736,text 03,field 0x03,--
+18.837,text 04,gear,N
+18.936,text 06,mileage km,36
+19.036,text 07,battery %,64
+19.137,text 0D,field 0x0D,--
+19.237,text 0E,field 0x0E,--
+19.243,text 08,field 0x08,
+19.337,flag 0B,flag 0x0B,03
+19.348,text 08,field 0x08,
+19.437,flag 0C,flag 0x0C,03
+19.453,text 08,field 0x08,
+19.539,text 0F,radar,Radar OFF
+19.558,text 08,field 0x08,
+19.649,text 01,lock,UNLOCK
+19.669,text 08,field 0x08,
+19.748,text 02,speed,0
+19.849,text 03,field 0x03,--
+19.950,text 04,gear,F
+20.049,text 06,mileage km,36
+20.162,text 07,battery %,64
+20.249,text 0D,field 0x0D,--
+20.350,text 0E,field 0x0E,--
+20.450,flag 0B,flag 0x0B,03
+20.549,flag 0C,flag 0x0C,03
+20.655,text 0F,radar,Radar OFF
+20.760,text 01,lock,UNLOCK
+20.859,text 02,speed,0
+20.959,text 03,field 0x03,--
+21.060,text 04,gear,F
+21.159,text 06,mileage km,36
+21.259,text 07,battery %,64
+21.359,text 0D,field 0x0D,--
+21.459,text 0E,field 0x0E,--
+21.559,flag 0B,flag 0x0B,03
+21.659,flag 0C,flag 0x0C,03
+21.765,text 0F,radar,Radar OFF
+21.870,text 01,lock,UNLOCK
+21.969,text 02,speed,0
+22.069,text 03,field 0x03,--
+22.176,text 04,gear,F
+22.270,text 06,mileage km,36
+22.371,text 07,battery %,64
+22.471,text 0D,field 0x0D,--
+22.571,text 0E,field 0x0E,--
+22.670,flag 0B,flag 0x0B,03
+22.777,flag 0C,flag 0x0C,03
+22.876,text 0F,radar,Radar OFF
+22.981,text 01,lock,UNLOCK
+23.081,text 02,speed,0
+23.181,text 03,field 0x03,--
+23.281,text 04,gear,F
+23.381,text 06,mileage km,36
+23.481,text 07,battery %,64
+23.581,text 0D,field 0x0D,--
+23.681,text 0E,field 0x0E,--
+23.781,flag 0B,flag 0x0B,03
+23.885,flag 0C,flag 0x0C,03
+23.986,text 0F,radar,Radar OFF
+24.091,text 01,lock,UNLOCK
+24.190,text 02,speed,0
+24.291,text 03,field 0x03,--
+24.391,text 04,gear,F
+24.492,text 06,mileage km,36
+24.592,text 07,battery %,64
+24.692,text 0D,field 0x0D,--
+24.792,text 0E,field 0x0E,--
+24.897,flag 0B,flag 0x0B,03
+24.998,flag 0C,flag 0x0C,03
+25.097,text 0F,radar,Radar OFF
+25.202,text 01,lock,UNLOCK
+25.302,text 02,speed,0
+25.402,text 03,field 0x03,--
+25.503,text 04,gear,F
+25.602,text 06,mileage km,36
+25.702,text 07,battery %,64
+25.802,text 0D,field 0x0D,--
+25.908,text 0E,field 0x0E,--
+26.009,flag 0B,flag 0x0B,03
+26.108,flag 0C,flag 0x0C,03
+26.209,text 0F,radar,Radar OFF
+26.314,text 01,lock,UNLOCK
+26.414,text 02,speed,0
+26.514,text 03,field 0x03,--
+26.614,text 04,gear,F
+26.714,text 06,mileage km,36
+26.815,text 07,battery %,64
+26.915,text 0D,field 0x0D,--
+27.020,text 0E,field 0x0E,--
+27.120,flag 0B,flag 0x0B,03
+27.220,flag 0C,flag 0x0C,03
+27.320,text 0F,radar,Radar OFF
+27.420,text 01,lock,UNLOCK
+27.520,text 02,speed,0
+27.620,text 03,field 0x03,--
+27.720,text 04,gear,F
+28.126,text 0E,field 0x0E,--
+28.535,text 01,lock,UNLOCK
+28.635,text 02,speed,0
+28.735,text 03,field 0x03,--
+28.835,text 04,gear,F
+28.936,text 06,mileage km,36
+29.036,text 07,battery %,64
+29.141,text 0D,field 0x0D,--
+29.241,text 0E,field 0x0E,--
+29.341,flag 0B,flag 0x0B,03
+29.442,flag 0C,flag 0x0C,03
+29.542,text 0F,radar,Radar OFF
+29.647,text 01,lock,UNLOCK
+29.747,text 02,speed,0
+29.846,text 03,field 0x03,--
+29.947,text 04,gear,F
+30.046,text 06,mileage km,36
+30.152,text 07,battery %,64
+30.253,text 0D,field 0x0D,--
+30.352,text 0E,field 0x0E,--
+30.453,flag 0B,flag 0x0B,03
+30.552,flag 0C,flag 0x0C,03
+30.653,text 0F,radar,Radar OFF
+30.758,text 01,lock,UNLOCK
+30.857,text 02,speed,0
+30.957,text 03,field 0x03,--
+31.057,text 04,gear,F
+31.158,text 06,mileage km,36
+31.263,text 07,battery %,64
+31.364,text 0D,field 0x0D,--
+31.463,text 0E,field 0x0E,--
+31.563,flag 0B,flag 0x0B,03
+31.664,flag 0C,flag 0x0C,03
+31.764,text 0F,radar,Radar OFF
+31.869,text 01,lock,UNLOCK
+31.968,text 02,speed,0
+32.069,text 03,field 0x03,--
+32.169,text 04,gear,F
+32.275,text 06,mileage km,36
+32.375,text 07,battery %,64
+32.475,text 0D,field 0x0D,--
+32.574,text 0E,field 0x0E,--
+32.676,flag 0B,flag 0x0B,03
+32.774,flag 0C,flag 0x0C,03
+32.875,text 0F,radar,Radar OFF
+32.980,text 01,lock,UNLOCK
+33.080,text 02,speed,1
+33.180,text 03,field 0x03,--
+33.386,text 06,mileage km,36
+33.485,text 07,battery %,64
+33.586,text 0D,field 0x0D,--
+33.686,text 0E,field 0x0E,--
+33.786,flag 0B,flag 0x0B,03
+33.886,flag 0C,flag 0x0C,03
+33.986,text 0F,radar,Radar OFF
+34.091,text 01,lock,UNLOCK
+34.191,text 02,speed,1
+34.291,text 03,field 0x03,--
+34.497,text 06,mileage km,36
+34.596,text 07,battery %,64
+34.697,text 0D,field 0x0D,--
+34.797,text 0E,field 0x0E,--
+34.897,flag 0B,flag 0x0B,03
+34.997,flag 0C,flag 0x0C,03
+35.098,text 0F,radar,Radar OFF
+35.202,text 01,lock,UNLOCK
+35.302,text 02,speed,1
+35.403,text 03,field 0x03,--
+35.608,text 06,mileage km,36
+35.708,text 07,battery %,64
+35.808,text 0D,field 0x0D,--
+35.909,text 0E,field 0x0E,--
+36.009,flag 0B,flag 0x0B,03
+36.109,flag 0C,flag 0x0C,03
+36.210,text 0F,radar,Radar OFF
+36.314,text 01,lock,UNLOCK
+36.415,text 02,speed,0
+36.519,text 03,field 0x03,--
+36.619,text 04,gear,F
+36.719,text 06,mileage km,36
+36.819,text 07,battery %,64
+36.919,text 0D,field 0x0D,--
+37.019,text 0E,field 0x0E,--
+37.120,flag 0B,flag 0x0B,03
+37.219,flag 0C,flag 0x0C,03
+37.320,text 0F,radar,Radar OFF
+37.425,text 01,lock,UNLOCK
+37.529,text 02,speed,0
+37.630,text 03,field 0x03,--
+37.730,text 04,gear,F
+37.830,text 06,mileage km,36
+37.930,text 07,battery %,64
+38.030,text 0D,field 0x0D,--
+38.130,text 0E,field 0x0E,--
+38.230,flag 0B,flag 0x0B,03
+38.330,flag 0C,flag 0x0C,03
+38.430,text 0F,radar,Radar OFF
+38.531,text 01,lock,UNLOCK
+38.638,text 02,speed,0
+38.736,text 03,field 0x03,--
+38.836,text 04,gear,F
+38.937,text 06,mileage km,36
+39.037,text 07,battery %,64
+39.137,text 0D,field 0x0D,--
+39.237,text 0E,field 0x0E,--
+39.337,flag 0B,flag 0x0B,03
+39.437,flag 0C,flag 0x0C,03
+39.536,text 0F,radar,Radar OFF
+39.651,text 01,lock,UNLOCK
+39.751,text 02,speed,0
+39.851,text 03,field 0x03,--
+39.951,text 04,gear,F
+40.051,text 06,mileage km,36
+40.152,text 07,battery %,64
+40.272,text 0D,field 0x0D,--
+40.351,text 0E,field 0x0E,--
+40.452,flag 0B,flag 0x0B,03
+40.552,flag 0C,flag 0x0C,03
+40.652,text 0F,radar,Radar OFF
+40.763,text 01,lock,UNLOCK
+40.862,text 02,speed,0
+40.962,text 03,field 0x03,--
+41.062,text 04,gear,F
+41.162,text 06,mileage km,36
+41.262,text 07,battery %,64
+41.362,text 0D,field 0x0D,--
+41.463,text 0E,field 0x0E,--
+41.564,flag 0B,flag 0x0B,03
+41.662,flag 0C,flag 0x0C,03
+41.769,text 0F,radar,Radar OFF
+41.874,text 01,lock,UNLOCK
+41.973,text 02,speed,0
+42.073,text 03,field 0x03,--
+42.174,text 04,gear,F
+42.286,text 06,mileage km,36
+42.373,text 07,battery %,64
+42.473,text 0D,field 0x0D,--
+42.573,text 0E,field 0x0E,--
+42.674,flag 0B,flag 0x0B,03
+42.774,flag 0C,flag 0x0C,03
+42.881,text 0F,radar,Radar OFF
+42.985,text 01,lock,UNLOCK
+43.084,text 02,speed,0
+43.184,text 03,field 0x03,--
+43.284,text 04,gear,F
+43.384,text 06,mileage km,36
+43.484,text 07,battery %,64
+43.584,text 0D,field 0x0D,--
+43.685,text 0E,field 0x0E,--
+43.785,flag 0B,flag 0x0B,03
+43.891,flag 0C,flag 0x0C,03
+43.991,text 0F,radar,Radar OFF
+44.096,text 01,lock,UNLOCK
+44.195,text 02,speed,0
+44.298,text 03,field 0x03,--
+44.395,text 04,gear,F
+44.496,text 06,mileage km,36
+44.596,text 07,battery %,64
+44.695,text 0D,field 0x0D,--
+44.796,text 0E,field 0x0E,--
+44.896,flag 0B,flag 0x0B,03
+45.001,flag 0C,flag 0x0C,03
+45.102,text 0F,radar,Radar OFF
+45.207,text 01,lock,UNLOCK
+45.307,text 02,speed,0
+45.407,text 03,field 0x03,--
+45.507,text 04,gear,F
+45.607,text 06,mileage km,36
+45.707,text 07,battery %,64
+45.807,text 0D,field 0x0D,--
+45.907,text 0E,field 0x0E,--
+46.013,flag 0B,flag 0x0B,03
+46.113,flag 0C,flag 0x0C,03
+46.213,text 0F,radar,Radar OFF
+46.318,text 01,lock,UNLOCK
+46.417,text 02,speed,1
+46.518,text 03,field 0x03,--
+46.718,text 06,mileage km,36
+46.818,text 07,battery %,64
+46.918,text 0D,field 0x0D,--
+47.019,text 0E,field 0x0E,--
+47.124,flag 0B,flag 0x0B,03
+47.224,flag 0C,flag 0x0C,03
+47.325,text 0F,radar,Radar OFF
+47.429,text 01,lock,UNLOCK
+47.529,text 02,speed,2
+47.629,text 03,field 0x03,--
+47.829,text 06,mileage km,36
+47.929,text 07,battery %,64
+48.029,text 0D,field 0x0D,--
+48.134,text 0E,field 0x0E,--
+48.234,flag 0B,flag 0x0B,03
+48.334,flag 0C,flag 0x0C,03
+48.435,text 0F,radar,Radar OFF
+48.540,text 01,lock,UNLOCK
+48.639,text 02,speed,2
+48.740,text 03,field 0x03,--
+48.940,text 06,mileage km,36
+49.040,text 07,battery %,64
+49.146,text 0D,field 0x0D,--
+49.246,text 0E,field 0x0E,--
+49.346,flag 0B,flag 0x0B,03
+49.445,flag 0C,flag 0x0C,03
+49.546,text 0F,radar,Radar OFF
+50.861,text 02,speed,2
+50.961,text 03,field 0x03,--
+51.161,text 06,mileage km,36
+51.267,text 07,battery %,64
+51.367,text 0D,field 0x0D,--
+51.467,text 0E,field 0x0E,--
+51.568,flag 0B,flag 0x0B,03
+51.667,flag 0C,flag 0x0C,03
+51.768,text 0F,radar,Radar OFF
+51.873,text 01,lock,UNLOCK
+51.972,text 02,speed,3
+52.072,text 03,field 0x03,--
+52.272,text 06,mileage km,36
+52.378,text 07,battery %,64
+52.478,text 0D,field 0x0D,--
+52.578,text 0E,field 0x0E,--
+52.678,flag 0B,flag 0x0B,03
+52.779,flag 0C,flag 0x0C,03
+52.879,text 0F,radar,Radar OFF
+52.984,text 01,lock,UNLOCK
+53.083,text 02,speed,3
+53.184,text 03,field 0x03,--
+53.389,text 06,mileage km,36
+53.489,text 07,battery %,64
+53.589,text 0D,field 0x0D,--
+53.689,text 0E,field 0x0E,--
+53.789,flag 0B,flag 0x0B,03
+53.889,flag 0C,flag 0x0C,03
+53.990,text 0F,radar,Radar OFF
+54.095,text 01,lock,UNLOCK
+54.195,text 02,speed,4
+54.295,text 03,field 0x03,--
+54.501,text 06,mileage km,36
+54.601,text 07,battery %,64
+54.700,text 0D,field 0x0D,--
+54.801,text 0E,field 0x0E,--
+54.901,flag 0B,flag 0x0B,03
+55.000,flag 0C,flag 0x0C,03
+55.101,text 0F,radar,Radar OFF
+55.206,text 01,lock,UNLOCK
+55.305,text 02,speed,3
+55.406,text 03,field 0x03,--
+55.612,text 06,mileage km,36
+55.711,text 07,battery %,64
+55.812,text 0D,field 0x0D,--
+55.912,text 0E,field 0x0E,--
+56.012,flag 0B,flag 0x0B,03
+56.111,flag 0C,flag 0x0C,03
+56.212,text 0F,radar,Radar OFF
+56.317,text 01,lock,UNLOCK
+56.417,text 02,speed,4
+56.517,text 03,field 0x03,--
+56.723,text 06,mileage km,36
+56.823,text 07,battery %,64
+56.923,text 0D,field 0x0D,--
+57.023,text 0E,field 0x0E,--
+57.123,flag 0B,flag 0x0B,03
+57.223,flag 0C,flag 0x0C,03
+57.323,text 0F,radar,Radar OFF
+57.429,text 01,lock,UNLOCK
+57.528,text 02,speed,4
+57.634,text 03,field 0x03,--
+57.834,text 06,mileage km,36
+57.934,text 07,battery %,64
+58.034,text 0D,field 0x0D,--
+58.134,text 0E,field 0x0E,--
+58.234,flag 0B,flag 0x0B,03
+58.334,flag 0C,flag 0x0C,03
+58.434,text 0F,radar,Radar OFF
+58.539,text 01,lock,UNLOCK
+58.644,text 02,speed,4
+58.745,text 03,field 0x03,--
+58.945,text 06,mileage km,36
+59.045,text 07,battery %,64
+59.145,text 0D,field 0x0D,--
+59.245,text 0E,field 0x0E,--
+59.345,flag 0B,flag 0x0B,03
+59.445,flag 0C,flag 0x0C,03
+59.546,text 0F,radar,Radar OFF
+59.651,text 01,lock,UNLOCK
+59.755,text 02,speed,4
+59.856,text 03,field 0x03,--
+60.056,text 06,mileage km,36
+60.156,text 07,battery %,64
+60.256,text 0D,field 0x0D,--
+60.356,text 0E,field 0x0E,--
+60.456,flag 0B,flag 0x0B,03
+60.555,flag 0C,flag 0x0C,03
+60.656,text 0F,radar,Radar OFF
+61.464,text 0E,field 0x0E,--
+61.877,text 01,lock,UNLOCK
+61.977,text 02,speed,4
+62.077,text 03,field 0x03,--
+62.278,text 06,mileage km,36
+62.397,text 07,battery %,64
+62.478,text 0D,field 0x0D,--
+62.577,text 0E,field 0x0E,--
+62.677,flag 0B,flag 0x0B,03
+62.777,flag 0C,flag 0x0C,03
+62.884,text 0F,radar,Radar OFF
+62.989,text 01,lock,UNLOCK
+63.088,text 02,speed,4
+63.189,text 03,field 0x03,--
+63.389,text 06,mileage km,36
+63.489,text 07,battery %,64
+63.589,text 0D,field 0x0D,--
+63.689,text 0E,field 0x0E,--
+63.789,flag 0B,flag 0x0B,03
+63.889,flag 0C,flag 0x0C,03
+63.995,text 0F,radar,Radar OFF
+64.100,text 01,lock,UNLOCK
+64.199,text 02,speed,4
+64.299,text 03,field 0x03,--
+64.500,text 06,mileage km,36
+64.600,text 07,battery %,64
+64.699,text 0D,field 0x0D,--
+64.799,text 0E,field 0x0E,--
+64.899,flag 0B,flag 0x0B,03
+65.005,flag 0C,flag 0x0C,03
+65.107,text 0F,radar,Radar OFF
+65.211,text 01,lock,UNLOCK
+65.310,text 02,speed,4
+65.411,text 03,field 0x03,--
+65.612,text 06,mileage km,36
+65.712,text 07,battery %,64
+65.812,text 0D,field 0x0D,--
+65.911,text 0E,field 0x0E,--
+66.011,flag 0B,flag 0x0B,03
+66.117,flag 0C,flag 0x0C,03
+66.217,text 0F,radar,Radar OFF
+66.322,text 01,lock,UNLOCK
+66.424,text 02,speed,4
+66.521,text 03,field 0x03,--
+66.721,text 06,mileage km,36
+66.822,text 07,battery %,64
+66.922,text 0D,field 0x0D,--
+67.022,text 0E,field 0x0E,--
+67.128,flag 0B,flag 0x0B,03
+67.228,flag 0C,flag 0x0C,03
+67.328,text 0F,radar,Radar OFF
+67.433,text 01,lock,UNLOCK
+67.532,text 02,speed,2
+67.634,text 03,field 0x03,--
+67.834,text 06,mileage km,36
+67.934,text 07,battery %,64
+68.034,text 0D,field 0x0D,--
+68.134,text 0E,field 0x0E,--
+68.239,flag 0B,flag 0x0B,03
+68.339,flag 0C,flag 0x0C,03
+68.439,text 0F,radar,Radar OFF
+68.545,text 01,lock,UNLOCK
+68.644,text 02,speed,0
+68.744,text 03,field 0x03,--
+68.845,text 04,gear,F
+68.944,text 06,mileage km,36
+69.044,text 07,battery %,64
+69.144,text 0D,field 0x0D,--
+69.250,text 0E,field 0x0E,--
+69.352,flag 0B,flag 0x0B,03
+69.450,flag 0C,flag 0x0C,03
+69.550,text 0F,radar,Radar OFF
+69.656,text 01,lock,UNLOCK
+69.755,text 02,speed,0
+69.856,text 03,field 0x03,--
+69.956,text 04,gear,F
+70.056,text 06,mileage km,36
+70.156,text 07,battery %,64
+70.261,text 0D,field 0x0D,--
+70.362,text 0E,field 0x0E,--
+70.462,flag 0B,flag 0x0B,03
+70.563,flag 0C,flag 0x0C,03
+70.663,text 0F,radar,Radar OFF
+70.768,text 01,lock,UNLOCK
+70.868,text 02,speed,0
+70.968,text 03,field 0x03,--
+71.068,text 04,gear,F
+71.168,text 06,mileage km,36
+71.268,text 07,battery %,64
+71.374,text 0D,field 0x0D,--
+71.474,text 0E,field 0x0E,--
+71.574,flag 0B,flag 0x0B,03
+71.674,flag 0C,flag 0x0C,03
+71.774,text 0F,radar,Radar OFF
+71.875,text 01,lock,UNLOCK
+71.976,text 02,speed,0
+72.075,text 03,field 0x03,--
+72.175,text 04,gear,F
+72.277,text 06,mileage km,36
+72.382,text 07,battery %,64
+72.485,text 0D,field 0x0D,--
+72.582,text 0E,field 0x0E,--
+72.682,flag 0B,flag 0x0B,03
+72.781,flag 0C,flag 0x0C,03
+72.882,text 0F,radar,Radar OFF
+72.990,text 01,lock,UNLOCK
+73.090,text 02,speed,0
+73.190,text 03,field 0x03,--
+73.291,text 04,gear,F
+73.391,text 06,mileage km,36
+73.495,text 07,battery %,64
+73.596,text 0D,field 0x0D,--
+73.696,text 0E,field 0x0E,--
+73.796,flag 0B,flag 0x0B,03
+73.896,flag 0C,flag 0x0C,03
+73.997,text 0F,radar,Radar OFF
+74.104,text 01,lock,UNLOCK
+74.202,text 02,speed,0
+74.303,text 03,field 0x03,--
+74.402,text 04,gear,F
+74.507,text 06,mileage km,36
+74.608,text 07,battery %,64
+74.708,text 0D,field 0x0D,--
+74.809,text 0E,field 0x0E,--
+74.908,flag 0B,flag 0x0B,03
+75.008,flag 0C,flag 0x0C,03
+75.109,text 0F,radar,Radar OFF
+75.214,text 01,lock,UNLOCK
+75.313,text 02,speed,0
+75.413,text 03,field 0x03,--
+75.513,text 04,gear,F
+75.619,text 06,mileage km,36
+75.719,text 07,battery %,64
+75.819,text 0D,field 0x0D,--
+75.920,text 0E,field 0x0E,--
+76.019,flag 0B,flag 0x0B,03
+76.120,flag 0C,flag 0x0C,03
+76.220,text 0F,radar,Radar OFF
+76.325,text 01,lock,UNLOCK
+76.424,text 02,speed,1
+76.524,text 03,field 0x03,--
+76.729,text 06,mileage km,36
+76.830,text 07,battery %,64
+76.930,text 0D,field 0x0D,--
+77.031,text 0E,field 0x0E,--
+77.131,flag 0B,flag 0x0B,03
+77.230,flag 0C,flag 0x0C,03
+77.331,text 0F,radar,Radar OFF
+77.436,text 01,lock,UNLOCK
+77.535,text 02,speed,1
+77.635,text 03,field 0x03,--
+77.842,text 06,mileage km,36
+77.942,text 07,battery %,64
+78.042,text 0D,field 0x0D,--
+78.142,text 0E,field 0x0E,--
+78.241,flag 0B,flag 0x0B,03
+78.342,flag 0C,flag 0x0C,03
+78.442,text 0F,radar,Radar OFF
+78.547,text 01,lock,UNLOCK
+78.647,text 02,speed,2
+78.752,text 03,field 0x03,--
+78.952,text 06,mileage km,36
+79.053,text 07,battery %,64
+79.153,text 0D,field 0x0D,--
+79.253,text 0E,field 0x0E,--
+79.353,flag 0B,flag 0x0B,03
+79.453,flag 0C,flag 0x0C,03
+79.554,text 0F,radar,Radar OFF
+79.660,text 01,lock,UNLOCK
+79.759,text 02,speed,3
+79.864,text 03,field 0x03,--
+80.065,text 06,mileage km,36
+80.165,text 07,battery %,64
+80.265,text 0D,field 0x0D,--
+80.365,text 0E,field 0x0E,--
+80.465,flag 0B,flag 0x0B,03
+80.565,flag 0C,flag 0x0C,03
+80.665,text 0F,radar,Radar OFF
+80.770,text 01,lock,UNLOCK
+80.875,text 02,speed,3
+80.975,text 03,field 0x03,--
+81.175,text 06,mileage km,36
+81.275,text 07,battery %,64
+81.375,text 0D,field 0x0D,--
+81.475,text 0E,field 0x0E,--
+81.575,flag 0B,flag 0x0B,03
+81.675,flag 0C,flag 0x0C,03
+81.776,text 0F,radar,Radar OFF
+81.886,text 01,lock,UNLOCK
+81.985,text 02,speed,4
+82.085,text 03,field 0x03,--
+82.286,text 06,mileage km,36
+82.387,text 07,battery %,64
+82.487,text 0D,field 0x0D,--
+82.587,text 0E,field 0x0E,--
+82.687,flag 0B,flag 0x0B,03
+82.787,flag 0C,flag 0x0C,03
+82.887,text 0F,radar,Radar OFF
+83.799,flag 0B,flag 0x0B,03
+84.107,text 01,lock,UNLOCK
+84.208,text 02,speed,4
+84.307,text 03,field 0x03,--
+84.530,text 06,mileage km,36
+84.608,text 07,battery %,64
+84.709,text 0D,field 0x0D,--
+84.809,text 0E,field 0x0E,--
+84.908,flag 0B,flag 0x0B,03
+85.009,flag 0C,flag 0x0C,03
+85.114,text 0F,radar,Radar OFF
+85.219,text 01,lock,UNLOCK
+85.318,text 02,speed,4
+85.418,text 03,field 0x03,--
+85.618,text 06,mileage km,36
+85.718,text 07,battery %,64
+85.819,text 0D,field 0x0D,--
+85.918,text 0E,field 0x0E,--
+86.018,flag 0B,flag 0x0B,03
+86.124,flag 0C,flag 0x0C,03
+86.225,text 0F,radar,Radar OFF
+86.330,text 01,lock,UNLOCK
+86.429,text 02,speed,4
+86.731,text 06,mileage km,36
+86.832,text 07,battery %,64
+86.930,text 0D,field 0x0D,--
+87.031,text 0E,field 0x0E,--
+87.130,flag 0B,flag 0x0B,03
+87.236,flag 0C,flag 0x0C,03
+87.337,text 0F,radar,Radar OFF
+87.441,text 01,lock,UNLOCK
+87.540,text 02,speed,5
+87.640,text 03,field 0x03,--
+87.841,text 06,mileage km,36
+87.941,text 07,battery %,64
+88.041,text 0D,field 0x0D,--
+88.141,text 0E,field 0x0E,--
+88.245,flag 0B,flag 0x0B,03
+88.345,flag 0C,flag 0x0C,03
+88.447,text 0F,radar,Radar OFF
+88.555,text 01,lock,UNLOCK
+88.652,text 02,speed,4
+88.751,text 03,field 0x03,--
+88.953,text 06,mileage km,36
+89.053,text 07,battery %,64
+89.152,text 0D,field 0x0D,--
+89.253,text 0E,field 0x0E,--
+89.357,flag 0B,flag 0x0B,03
+89.459,flag 0C,flag 0x0C,03
+89.559,text 0F,radar,Radar OFF
+89.663,text 01,lock,UNLOCK
+89.763,text 02,speed,5
+89.863,text 03,field 0x03,--
+90.063,text 06,mileage km,36
+90.163,text 07,battery %,64
+90.263,text 0D,field 0x0D,--
+90.368,text 0E,field 0x0E,--
+90.469,flag 0B,flag 0x0B,03
+90.568,flag 0C,flag 0x0C,03
+90.669,text 0F,radar,Radar OFF
+90.774,text 01,lock,UNLOCK
+90.874,text 02,speed,5
+90.974,text 03,field 0x03,--
+91.175,text 06,mileage km,36
+91.275,text 07,battery %,64
+91.376,text 0D,field 0x0D,--
+91.480,text 0E,field 0x0E,--
+91.580,flag 0B,flag 0x0B,03
+91.681,flag 0C,flag 0x0C,03
+91.781,text 0F,radar,Radar OFF
+91.885,text 01,lock,UNLOCK
+91.985,text 02,speed,4
+92.085,text 03,field 0x03,--
+92.285,text 06,mileage km,36
+92.385,text 07,battery %,64
+92.490,text 0D,field 0x0D,--
+92.590,text 0E,field 0x0E,--
+92.690,flag 0B,flag 0x0B,03
+92.790,flag 0C,flag 0x0C,03
+92.891,text 0F,radar,Radar OFF
+92.997,text 01,lock,UNLOCK
+93.097,text 02,speed,0
+93.198,text 03,field 0x03,--
+93.298,text 04,gear,F
+93.398,text 06,mileage km,36
+93.503,text 07,battery %,64
+93.603,text 0D,field 0x0D,--
+93.704,text 0E,field 0x0E,--
+93.803,flag 0B,flag 0x0B,03
+93.904,flag 0C,flag 0x0C,03
+94.004,text 0F,radar,Radar OFF
+94.105,text 01,lock,UNLOCK
+94.205,text 02,speed,0
+94.305,text 03,field 0x03,--
+94.404,text 04,gear,F
+94.505,text 06,mileage km,36
+94.610,text 07,battery %,64
+94.710,text 0D,field 0x0D,--
+94.810,text 0E,field 0x0E,--
+94.910,flag 0B,flag 0x0B,03
+95.010,flag 0C,flag 0x0C,03
+95.110,text 0F,radar,Radar OFF
+95.218,text 01,lock,UNLOCK
+95.318,text 02,speed,0
+95.420,text 03,field 0x03,--
+95.519,text 04,gear,F
+95.624,text 06,mileage km,36
+95.724,text 07,battery %,64
+95.824,text 0D,field 0x0D,--
+95.926,text 0E,field 0x0E,--
+96.025,flag 0B,flag 0x0B,03
+96.125,flag 0C,flag 0x0C,03
+96.226,text 0F,radar,Radar OFF
+96.331,text 01,lock,UNLOCK
+96.431,text 02,speed,0
+96.530,text 03,field 0x03,--
+96.630,text 04,gear,F
+96.735,text 06,mileage km,36
+96.836,text 07,battery %,64
+96.935,text 0D,field 0x0D,--
+97.036,text 0E,field 0x0E,--
+97.136,flag 0B,flag 0x0B,03
+97.235,flag 0C,flag 0x0C,03
+97.336,text 0F,radar,Radar OFF
+97.442,text 01,lock,UNLOCK
+97.540,text 02,speed,0
+97.641,text 03,field 0x03,--
+97.747,text 04,gear,F
+97.847,text 06,mileage km,36
+97.946,text 07,battery %,64
+98.046,text 0D,field 0x0D,--
+98.148,text 0E,field 0x0E,--
+98.248,flag 0B,flag 0x0B,03
+98.348,flag 0C,flag 0x0C,03
+98.448,text 0F,radar,Radar OFF
+98.553,text 01,lock,UNLOCK
+98.653,text 02,speed,0
+98.753,text 03,field 0x03,--
+98.858,text 04,gear,F
+98.957,text 06,mileage km,36
+99.059,text 07,battery %,64
+99.157,text 0D,field 0x0D,--
+99.258,text 0E,field 0x0E,--
+99.358,flag 0B,flag 0x0B,03
+99.458,flag 0C,flag 0x0C,03
+99.559,text 0F,radar,Radar OFF
+99.663,text 01,lock,UNLOCK
+99.763,text 02,speed,0
+99.869,text 03,field 0x03,--
+99.967,text 04,gear,F
+100.068,text 06,mileage km,36
+100.168,text 07,battery %,64
+100.268,text 0D,field 0x0D,--
+100.368,text 0E,field 0x0E,--
+100.468,flag 0B,flag 0x0B,03
+100.568,flag 0C,flag 0x0C,03
+100.668,text 0F,radar,Radar OFF
+100.773,text 01,lock,UNLOCK
+100.874,text 02,speed,0
+100.978,text 03,field 0x03,--
+101.078,text 04,gear,F
+101.178,text 06,mileage km,36
+101.278,text 07,battery %,64
+101.378,text 0D,field 0x0D,--
+101.479,text 0E,field 0x0E,--
+101.578,flag 0B,flag 0x0B,03
+101.678,flag 0C,flag 0x0C,03
+101.779,text 0F,radar,Radar OFF
+101.884,text 01,lock,UNLOCK
+101.989,text 02,speed,0
+102.089,text 03,field 0x03,--
+102.189,text 04,gear,F
+102.289,text 06,mileage km,36
+102.389,text 07,battery %,64
+102.489,text 0D,field 0x0D,--
+102.589,text 0E,field 0x0E,--
+102.689,flag 0B,flag 0x0B,03
+102.790,flag 0C,flag 0x0C,03
+102.889,text 0F,radar,Radar OFF
+102.999,text 01,lock,UNLOCK
+103.099,text 02,speed,0
+103.199,text 03,field 0x03,--
+103.299,text 04,gear,F
+103.399,text 06,mileage km,36
+103.499,text 07,battery %,64
+103.599,text 0D,field 0x0D,--
+103.699,text 0E,field 0x0E,--
+103.800,flag 0B,flag 0x0B,03
+103.899,flag 0C,flag 0x0C,03
+104.000,text 0F,radar,Radar OFF
+104.112,text 01,lock,UNLOCK
+104.211,text 02,speed,0
+104.312,text 03,field 0x03,--
+104.411,text 04,gear,F
+104.512,text 06,mileage km,36
+104.612,text 07,battery %,64
+104.712,text 0D,field 0x0D,--
+104.812,text 0E,field 0x0E,--
+104.911,flag 0B,flag 0x0B,03
+105.013,flag 0C,flag 0x0C,03
+105.117,text 0F,radar,Radar OFF
+105.218,text 01,lock,UNLOCK
+105.317,text 02,speed,0
+105.417,text 03,field 0x03,--
+105.518,text 04,gear,F
+105.619,text 06,mileage km,36
+105.718,text 07,battery %,64
+105.818,text 0D,field 0x0D,--
+105.918,text 0E,field 0x0E,--
+106.018,flag 0B,flag 0x0B,03
+106.117,flag 0C,flag 0x0C,03
+106.227,text 0F,radar,Radar OFF
+106.332,text 01,lock,UNLOCK
+106.432,text 02,speed,0
+106.532,text 03,field 0x03,--
+106.658,text 04,gear,F
+106.732,text 06,mileage km,36
+106.832,text 07,battery %,64
+106.932,text 0D,field 0x0D,--
+107.032,text 0E,field 0x0E,--
+107.132,flag 0B,flag 0x0B,03
+107.237,flag 0C,flag 0x0C,03
+107.338,text 0F,radar,Radar OFF
+107.443,text 01,lock,UNLOCK
+107.542,text 02,speed,0
+107.643,text 03,field 0x03,--
+107.743,text 04,gear,F
+107.842,text 06,mileage km,36
+107.942,text 07,battery %,64
+108.043,text 0D,field 0x0D,--
+108.143,text 0E,field 0x0E,--
+108.243,flag 0B,flag 0x0B,03
+108.348,flag 0C,flag 0x0C,03
+108.448,text 0F,radar,Radar OFF
+108.554,text 01,lock,UNLOCK
+108.666,text 02,speed,0
+108.754,text 03,field 0x03,--
+108.854,text 04,gear,F
+108.954,text 06,mileage km,36
+109.054,text 07,battery %,64
+109.154,text 0D,field 0x0D,--
+109.253,text 0E,field 0x0E,--
+109.358,flag 0B,flag 0x0B,03
+109.458,flag 0C,flag 0x0C,03
+109.560,text 0F,radar,Radar OFF
+109.664,text 01,lock,UNLOCK
+109.764,text 02,speed,0
+109.863,text 03,field 0x03,--
+109.963,text 04,gear,F
+110.064,text 06,mileage km,36
+110.164,text 07,battery %,64
+110.264,text 0D,field 0x0D,--
+110.363,text 0E,field 0x0E,--
+110.469,flag 0B,flag 0x0B,03
+110.568,flag 0C,flag 0x0C,03
+110.675,text 0F,radar,Radar OFF
+110.774,text 01,lock,UNLOCK
+110.874,text 02,speed,0
+110.974,text 03,field 0x03,--
+111.075,text 04,gear,F
+111.175,text 06,mileage km,36
+111.275,text 07,battery %,64
+111.375,text 0D,field 0x0D,--
+111.480,text 0E,field 0x0E,--
+111.580,flag 0B,flag 0x0B,03
+111.680,flag 0C,flag 0x0C,03
+111.781,text 0F,radar,Radar OFF
+111.886,text 01,lock,UNLOCK
+111.986,text 02,speed,0
+112.086,text 03,field 0x03,--
+112.186,text 04,gear,F
+112.286,text 06,mileage km,36
+112.386,text 07,battery %,64
+112.486,text 0D,field 0x0D,--
+112.591,text 0E,field 0x0E,--
+112.691,flag 0B,flag 0x0B,03
+112.791,flag 0C,flag 0x0C,03
+112.892,text 0F,radar,Radar OFF
+112.996,text 01,lock,UNLOCK
+113.096,text 02,speed,0
+113.197,text 03,field 0x03,--
+113.297,text 04,gear,F
+113.397,text 06,mileage km,36
+113.497,text 07,battery %,64
+113.603,text 0D,field 0x0D,--
+113.703,text 0E,field 0x0E,--
+113.803,flag 0B,flag 0x0B,03
+113.903,flag 0C,flag 0x0C,03
+114.003,text 0F,radar,Radar OFF
+114.108,text 01,lock,UNLOCK
+114.209,text 02,speed,1
+114.308,text 03,field 0x03,--
+114.508,text 06,mileage km,36
+114.613,text 07,battery %,64
+114.714,text 0D,field 0x0D,--
+114.814,text 0E,field 0x0E,--
+114.914,flag 0B,flag 0x0B,03
+115.014,flag 0C,flag 0x0C,03
+115.115,text 0F,radar,Radar OFF
+115.221,text 01,lock,UNLOCK
+115.321,text 02,speed,1
+115.421,text 03,field 0x03,--
+115.621,text 06,mileage km,36
+115.726,text 07,battery %,64
+115.827,text 0D,field 0x0D,--
+115.928,text 0E,field 0x0E,--
+116.026,flag 0B,flag 0x0B,03
+116.127,flag 0C,flag 0x0C,03
+116.227,text 0F,radar,Radar OFF
+116.396,text 08,field 0x08,
+116.501,text 08,field 0x08,
+116.606,text 08,field 0x08,
+116.711,text 08,field 0x08,
+116.737,text 06,mileage km,36
+117.443,text 01,lock,UNLOCK
+117.542,text 02,speed,1
+117.643,text 03,field 0x03,--
+117.847,text 06,mileage km,36
+117.949,text 07,battery %,64
+118.048,text 0D,field 0x0D,--
+118.149,text 0E,field 0x0E,--
+118.248,flag 0B,flag 0x0B,03
+118.349,flag 0C,flag 0x0C,03
+118.449,text 0F,radar,Radar OFF
+118.554,text 01,lock,UNLOCK
+118.653,text 02,speed,0
+118.753,text 03,field 0x03,--
+118.859,text 04,gear,F
+118.959,text 06,mileage km,36
+119.060,text 07,battery %,64
+119.160,text 0D,field 0x0D,--
+119.260,text 0E,field 0x0E,--
+119.360,flag 0B,flag 0x0B,03
+119.459,flag 0C,flag 0x0C,03
+119.560,text 0F,radar,Radar OFF
+119.665,text 01,lock,UNLOCK
+119.764,text 02,speed,1
+119.865,text 03,field 0x03,--
+120.069,text 06,mileage km,36
+120.171,text 07,battery %,64
+120.271,text 0D,field 0x0D,--
+120.370,text 0E,field 0x0E,--
+120.470,flag 0B,flag 0x0B,03
+120.570,flag 0C,flag 0x0C,03
+120.671,text 0F,radar,Radar OFF
+120.776,text 01,lock,UNLOCK
+120.876,text 02,speed,1
+120.980,text 03,field 0x03,--
+121.181,text 06,mileage km,36
+121.281,text 07,battery %,64
+121.382,text 0D,field 0x0D,--
+121.482,text 0E,field 0x0E,--
+121.581,flag 0B,flag 0x0B,03
+121.681,flag 0C,flag 0x0C,03
+121.782,text 0F,radar,Radar OFF
+121.887,text 01,lock,UNLOCK
+121.986,text 02,speed,1
+122.091,text 03,field 0x03,--
+122.293,text 06,mileage km,36
+122.393,text 07,battery %,64
+122.493,text 0D,field 0x0D,--
+122.593,text 0E,field 0x0E,--
+122.693,flag 0B,flag 0x0B,03
+122.793,flag 0C,flag 0x0C,03
+122.893,text 0F,radar,Radar OFF
+122.998,text 01,lock,UNLOCK
+123.103,text 02,speed,1
+123.203,text 03,field 0x03,--
+123.404,text 06,mileage km,36
+123.504,text 07,battery %,64
+123.604,text 0D,field 0x0D,--
+123.704,text 0E,field 0x0E,--
+123.804,flag 0B,flag 0x0B,03
+123.904,flag 0C,flag 0x0C,03
+124.004,text 0F,radar,Radar OFF
+124.109,text 01,lock,UNLOCK
+124.214,text 02,speed,1
+124.314,text 03,field 0x03,--
+124.514,text 06,mileage km,36
+124.615,text 07,battery %,64
+124.715,text 0D,field 0x0D,--
+124.815,text 0E,field 0x0E,--
+124.915,flag 0B,flag 0x0B,03
+125.015,flag 0C,flag 0x0C,03
+125.115,text 0F,radar,Radar OFF
+125.225,text 01,lock,UNLOCK
+125.325,text 02,speed,1
+125.425,text 03,field 0x03,--
+125.626,text 06,mileage km,36
+125.726,text 07,battery %,64
+125.826,text 0D,field 0x0D,--
+125.926,text 0E,field 0x0E,--
+126.026,flag 0B,flag 0x0B,03
+126.126,flag 0C,flag 0x0C,03
+126.232,text 0F,radar,Radar OFF
+126.337,text 01,lock,UNLOCK
+126.437,text 02,speed,1
+126.537,text 03,field 0x03,--
+126.737,text 06,mileage km,36
+126.837,text 07,battery %,64
+126.938,text 0D,field 0x0D,--
+127.038,text 0E,field 0x0E,--
+127.138,flag 0B,flag 0x0B,03
+127.238,flag 0C,flag 0x0C,03
+127.344,text 0F,radar,Radar OFF
+128.560,text 01,lock,UNLOCK
+128.659,text 02,speed,1
+128.780,text 03,field 0x03,--
+128.959,text 06,mileage km,36
+129.060,text 07,battery %,64
+129.159,text 0D,field 0x0D,--
+129.259,text 0E,field 0x0E,--
+129.359,flag 0B,flag 0x0B,03
+129.465,flag 0C,flag 0x0C,03
+129.565,text 0F,radar,Radar OFF
+129.670,text 01,lock,UNLOCK
+129.769,text 02,speed,1
+129.869,text 03,field 0x03,--
+130.070,text 06,mileage km,36
+130.170,text 07,battery %,64
+130.270,text 0D,field 0x0D,--
+130.370,text 0E,field 0x0E,--
+130.476,flag 0B,flag 0x0B,03
+130.576,flag 0C,flag 0x0C,03
+130.676,text 0F,radar,Radar OFF
+130.792,text 01,lock,UNLOCK
+130.880,text 02,speed,1
+130.980,text 03,field 0x03,--
+131.180,text 06,mileage km,36
+131.280,text 07,battery %,64
+131.380,text 0D,field 0x0D,--
+131.481,text 0E,field 0x0E,--
+131.585,flag 0B,flag 0x0B,03
+131.685,flag 0C,flag 0x0C,03
+131.787,text 0F,radar,Radar OFF
+131.892,text 01,lock,UNLOCK
+131.991,text 02,speed,1
+132.092,text 03,field 0x03,--
+132.292,text 06,mileage km,36
+132.393,text 07,battery %,64
+132.492,text 0D,field 0x0D,--
+132.598,text 0E,field 0x0E,--
+132.697,flag 0B,flag 0x0B,03
+132.805,flag 0C,flag 0x0C,03
+132.898,text 0F,radar,Radar OFF
+133.003,text 01,lock,UNLOCK
+133.102,text 02,speed,1
+133.203,text 03,field 0x03,--
+133.403,text 06,mileage km,36
+133.503,text 07,battery %,64
+133.603,text 0D,field 0x0D,--
+133.708,text 0E,field 0x0E,--
+133.808,flag 0B,flag 0x0B,03
+133.908,flag 0C,flag 0x0C,03
+134.009,text 0F,radar,Radar OFF
+134.114,text 01,lock,UNLOCK
+134.214,text 02,speed,1
+134.314,text 03,field 0x03,--
+134.515,text 06,mileage km,36
+134.615,text 07,battery %,64
+134.720,text 0D,field 0x0D,--
+134.820,text 0E,field 0x0E,--
+134.920,flag 0B,flag 0x0B,03
+135.021,flag 0C,flag 0x0C,03
+135.121,text 0F,radar,Radar OFF
+135.225,text 01,lock,UNLOCK
+135.325,text 02,speed,1
+135.425,text 03,field 0x03,--
+135.625,text 06,mileage km,36
+135.725,text 07,battery %,64
+135.830,text 0D,field 0x0D,--
+135.930,text 0E,field 0x0E,--
+136.030,flag 0B,flag 0x0B,03
+136.130,flag 0C,flag 0x0C,03
+136.231,text 0F,radar,Radar OFF
+136.336,text 01,lock,UNLOCK
+136.436,text 02,speed,1
+136.536,text 03,field 0x03,--
+136.737,text 06,mileage km,36
+136.842,text 07,battery %,64
+136.942,text 0D,field 0x0D,--
+137.043,text 0E,field 0x0E,--
+137.142,flag 0B,flag 0x0B,03
+137.243,flag 0C,flag 0x0C,03
+137.343,text 0F,radar,Radar OFF
+137.448,text 01,lock,UNLOCK
+137.548,text 02,speed,1
+137.648,text 03,field 0x03,--
+137.727,text 08,field 0x08,
+137.832,text 08,field 0x08,
+137.853,text 06,mileage km,36
+137.942,text 08,field 0x08,
+137.953,text 07,battery %,64
+138.054,text 0D,field 0x0D,--
+138.153,text 0E,field 0x0E,--
+138.253,flag 0B,flag 0x0B,03
+138.353,flag 0C,flag 0x0C,03
+138.454,text 0F,radar,Radar OFF
+139.465,flag 0C,flag 0x0C,03
+139.668,text 01,lock,UNLOCK
+139.768,text 02,speed,0
+139.868,text 03,field 0x03,--
+139.973,text 04,gear,F
+140.074,text 06,mileage km,36
+140.174,text 07,battery %,64
+140.273,text 0D,field 0x0D,--
+140.373,text 0E,field 0x0E,--
+140.474,flag 0B,flag 0x0B,03
+140.573,flag 0C,flag 0x0C,03
+140.675,text 0F,radar,Radar OFF
+140.780,text 01,lock,UNLOCK
+140.879,text 02,speed,0
+140.979,text 03,field 0x03,--
+141.084,text 04,gear,F
+141.184,text 06,mileage km,36
+141.285,text 07,battery %,64
+141.385,text 0D,field 0x0D,--
+141.484,text 0E,field 0x0E,--
+141.584,flag 0B,flag 0x0B,03
+141.686,flag 0C,flag 0x0C,03
+141.785,text 0F,radar,Radar OFF
+141.890,text 01,lock,UNLOCK
+141.989,text 02,speed,0
+142.094,text 03,field 0x03,--
+142.194,text 04,gear,F
+142.294,text 06,mileage km,36
+142.395,text 07,battery %,64
+142.494,text 0D,field 0x0D,--
+142.595,text 0E,field 0x0E,--
+142.694,flag 0B,flag 0x0B,03
+142.795,flag 0C,flag 0x0C,03
+142.897,text 0F,radar,Radar OFF
+143.001,text 01,lock,UNLOCK
+143.101,text 02,speed,0
+143.205,text 03,field 0x03,--
+143.305,text 04,gear,F
+143.405,text 06,mileage km,36
+143.506,text 07,battery %,64
+143.605,text 0D,field 0x0D,--
+143.706,text 0E,field 0x0E,--
+143.805,flag 0B,flag 0x0B,03
+143.906,flag 0C,flag 0x0C,03
+144.006,text 0F,radar,Radar OFF
+144.111,text 01,lock,UNLOCK
+144.216,text 02,speed,0
+144.316,text 03,field 0x03,--
+144.415,text 04,gear,F
+144.515,text 06,mileage km,36
+144.616,text 07,battery %,64
+144.716,text 0D,field 0x0D,--
+144.816,text 0E,field 0x0E,--
+144.916,flag 0B,flag 0x0B,03
+145.015,flag 0C,flag 0x0C,03
+145.117,text 0F,radar,Radar OFF
+145.221,text 01,lock,UNLOCK
+145.327,text 02,speed,0
+145.427,text 03,field 0x03,--
+145.527,text 04,gear,F
+145.627,text 06,mileage km,36
+145.727,text 07,battery %,64
+145.827,text 0D,field 0x0D,--
+145.927,text 0E,field 0x0E,--
+146.027,flag 0B,flag 0x0B,03
+146.127,flag 0C,flag 0x0C,03
+146.227,text 0F,radar,Radar OFF
+146.338,text 01,lock,UNLOCK
+146.439,text 02,speed,0
+146.538,text 03,field 0x03,--
+146.638,text 04,gear,F
+146.738,text 06,mileage km,36
+146.838,text 07,battery %,64
+146.938,text 0D,field 0x0D,--
+147.038,text 0E,field 0x0E,--
+147.138,flag 0B,flag 0x0B,03
+147.238,flag 0C,flag 0x0C,03
+147.339,text 0F,radar,Radar OFF
+147.450,text 01,lock,UNLOCK
+147.551,text 02,speed,0
+147.650,text 03,field 0x03,--
+147.751,text 04,gear,F
+147.850,text 06,mileage km,36
+147.950,text 07,battery %,64
+148.050,text 0D,field 0x0D,--
+148.151,text 0E,field 0x0E,--
+148.250,flag 0B,flag 0x0B,03
+148.350,flag 0C,flag 0x0C,03
+148.455,text 0F,radar,Radar OFF
+148.561,text 01,lock,UNLOCK
+148.662,text 02,speed,0
+148.761,text 03,field 0x03,--
+148.861,text 04,gear,F
+148.961,text 06,mileage km,36
+149.061,text 07,battery %,64
+149.161,text 0D,field 0x0D,--
+149.261,text 0E,field 0x0E,--
+149.361,flag 0B,flag 0x0B,03
+149.467,flag 0C,flag 0x0C,03
+149.567,text 0F,radar,Radar OFF
+149.668,text 01,lock,UNLOCK
+149.769,text 02,speed,0
+149.868,text 03,field 0x03,--
+149.969,text 04,gear,F
+150.068,text 06,mileage km,36
+150.169,text 07,battery %,64
+150.272,text 0D,field 0x0D,--
+150.369,text 0E,field 0x0E,--
+150.469,flag 0B,flag 0x0B,03
+150.574,flag 0C,flag 0x0C,03
+150.674,text 0F,radar,Radar OFF
+150.782,text 01,lock,UNLOCK
+150.903,text 02,speed,0
+150.982,text 03,field 0x03,--
+151.082,text 04,gear,F
+151.182,text 06,mileage km,36
+151.282,text 07,battery %,64
+151.382,text 0D,field 0x0D,--
+151.482,text 0E,field 0x0E,--
+151.587,flag 0B,flag 0x0B,03
+151.687,flag 0C,flag 0x0C,03
+151.788,text 0F,radar,Radar OFF
+151.894,text 01,lock,UNLOCK
+151.993,text 02,speed,0
+152.093,text 03,field 0x03,--
+152.193,text 04,gear,F
+152.293,text 06,mileage km,36
+152.393,text 07,battery %,64
+152.493,text 0D,field 0x0D,--
+152.593,text 0E,field 0x0E,--
+152.698,flag 0B,flag 0x0B,03
+152.799,flag 0C,flag 0x0C,03
+152.914,text 0F,radar,Radar OFF
+153.004,text 01,lock,UNLOCK
+153.104,text 02,speed,0
+153.203,text 03,field 0x03,--
+153.304,text 04,gear,F
+153.404,text 06,mileage km,36
+153.503,text 07,battery %,64
+153.604,text 0D,field 0x0D,--
+153.709,text 0E,field 0x0E,--
+153.809,flag 0B,flag 0x0B,03
+153.910,flag 0C,flag 0x0C,03
+154.010,text 0F,radar,Radar OFF
+154.116,text 01,lock,UNLOCK
+154.215,text 02,speed,0
+154.316,text 03,field 0x03,--
+154.415,text 04,gear,F
+154.515,text 06,mileage km,36
+154.615,text 07,battery %,64
+154.716,text 0D,field 0x0D,--
+154.821,text 0E,field 0x0E,--
+154.930,flag 0B,flag 0x0B,03
+155.020,flag 0C,flag 0x0C,03
+155.121,text 0F,radar,Radar OFF
+155.226,text 01,lock,UNLOCK
+155.326,text 02,speed,0
+155.425,text 03,field 0x03,--
+155.525,text 04,gear,F
+155.626,text 06,mileage km,36
+155.726,text 07,battery %,64
+155.833,text 0D,field 0x0D,--
+155.933,text 0E,field 0x0E,--
+156.033,flag 0B,flag 0x0B,03
+156.132,flag 0C,flag 0x0C,03
+156.233,text 0F,radar,Radar OFF
+156.339,text 01,lock,UNLOCK
+156.439,text 02,speed,0
+156.539,text 03,field 0x03,--
+156.639,text 04,gear,F
+156.739,text 06,mileage km,36
+156.839,text 07,battery %,64
+156.944,text 0D,field 0x0D,--
+157.044,text 0E,field 0x0E,--
+157.144,flag 0B,flag 0x0B,03
+157.244,flag 0C,flag 0x0C,03
+157.344,text 0F,radar,Radar OFF
+157.450,text 01,lock,UNLOCK
+157.549,text 02,speed,0
+157.649,text 03,field 0x03,--
+157.749,text 04,gear,F
+157.849,text 06,mileage km,36
+157.954,text 07,battery %,64
+158.055,text 0D,field 0x0D,--
+158.155,text 0E,field 0x0E,--
+158.255,flag 0B,flag 0x0B,03
+158.355,flag 0C,flag 0x0C,03
+158.456,text 0F,radar,Radar OFF
+158.561,text 01,lock,UNLOCK
+158.661,text 02,speed,0
+158.762,text 03,field 0x03,--
+158.861,text 04,gear,F
+158.966,text 06,mileage km,36
+159.067,text 07,battery %,63
+159.167,text 0D,field 0x0D,--
+159.267,text 0E,field 0x0E,--
+159.367,flag 0B,flag 0x0B,03
+159.467,flag 0C,flag 0x0C,03
+159.568,text 0F,radar,Radar OFF
+159.673,text 01,lock,UNLOCK
+159.772,text 02,speed,0
+159.873,text 03,field 0x03,--
+159.972,text 04,gear,F
+160.079,text 06,mileage km,36
+160.179,text 07,battery %,63
+160.279,text 0D,field 0x0D,--
+160.379,text 0E,field 0x0E,--
+160.479,flag 0B,flag 0x0B,03
+160.579,flag 0C,flag 0x0C,03
+160.679,text 0F,radar,Radar OFF
+160.779,text 01,lock,UNLOCK
+160.879,text 02,speed,0
+160.979,text 03,field 0x03,--
+161.085,text 04,gear,F
+161.188,text 06,mileage km,36
+161.285,text 07,battery %,63
+161.386,text 0D,field 0x0D,--
+161.486,text 0E,field 0x0E,--
+161.586,flag 0B,flag 0x0B,03
+161.691,flag 0C,flag 0x0C,03
+161.785,text 0F,radar,Radar OFF
+161.895,text 01,lock,UNLOCK
+161.994,text 02,speed,0
+162.094,text 03,field 0x03,--
+162.199,text 04,gear,F
+162.300,text 06,mileage km,36
+162.400,text 07,battery %,63
+162.500,text 0D,field 0x0D,--
+162.600,text 0E,field 0x0E,--
+162.701,flag 0B,flag 0x0B,03
+162.800,flag 0C,flag 0x0C,03
+162.901,text 0F,radar,Radar OFF
+163.006,text 01,lock,UNLOCK
+163.105,text 02,speed,0
+163.211,text 03,field 0x03,--
+163.311,text 04,gear,F
+163.411,text 06,mileage km,36
+163.511,text 07,battery %,63
+163.610,text 0D,field 0x0D,--
+163.710,text 0E,field 0x0E,--
+163.810,flag 0B,flag 0x0B,03
+163.910,flag 0C,flag 0x0C,03
+164.011,text 0F,radar,Radar OFF
+164.116,text 01,lock,UNLOCK
+164.215,text 02,speed,0
+164.320,text 03,field 0x03,--
+164.421,text 04,gear,F
+164.522,text 06,mileage km,36
+164.622,text 07,battery %,63
+164.721,text 0D,field 0x0D,--
+164.821,text 0E,field 0x0E,--
+164.921,flag 0B,flag 0x0B,03
+165.021,flag 0C,flag 0x0C,03
+165.122,text 0F,radar,Radar OFF
+165.227,text 01,lock,UNLOCK
+165.331,text 02,speed,0
+165.431,text 03,field 0x03,--
+165.531,text 04,gear,F
+165.631,text 06,mileage km,36
+165.732,text 07,battery %,63
+165.832,text 0D,field 0x0D,--
+165.933,text 0E,field 0x0E,--
+166.032,flag 0B,flag 0x0B,03
+166.132,flag 0C,flag 0x0C,03
+166.233,text 0F,radar,Radar OFF
+166.338,text 01,lock,UNLOCK
+166.444,text 02,speed,0
+166.543,text 03,field 0x03,--
+166.643,text 04,gear,F
+166.744,text 06,mileage km,36
+166.844,text 07,battery %,63
+166.944,text 0D,field 0x0D,--
+167.044,text 0E,field 0x0E,--
+167.144,flag 0B,flag 0x0B,03
+167.243,flag 0C,flag 0x0C,03
+167.344,text 0F,radar,Radar OFF
+167.455,text 01,lock,UNLOCK
+167.554,text 02,speed,0
+167.654,text 03,field 0x03,--
+167.754,text 04,gear,F
+167.854,text 06,mileage km,36
+167.955,text 07,battery %,63
+168.055,text 0D,field 0x0D,--
+168.155,text 0E,field 0x0E,--
+168.256,flag 0B,flag 0x0B,03
+168.355,flag 0C,flag 0x0C,03
+168.455,text 0F,radar,Radar OFF
+168.565,text 01,lock,UNLOCK
+168.665,text 02,speed,0
+168.765,text 03,field 0x03,--
+168.865,text 04,gear,F
+168.966,text 06,mileage km,36
+169.066,text 07,battery %,63
+169.167,text 0D,field 0x0D,--
+169.266,text 0E,field 0x0E,--
+169.366,flag 0B,flag 0x0B,03
+169.466,flag 0C,flag 0x0C,03
+169.572,text 0F,radar,Radar OFF
+169.676,text 01,lock,UNLOCK
+169.776,text 02,speed,0
+169.876,text 03,field 0x03,--
+169.976,text 04,gear,F
+170.076,text 06,mileage km,36
+170.177,text 07,battery %,63
+170.277,text 0D,field 0x0D,--
+170.377,text 0E,field 0x0E,--
+170.477,flag 0B,flag 0x0B,03
+170.582,flag 0C,flag 0x0C,03
+170.684,text 0F,radar,Radar OFF
+170.790,text 01,lock,UNLOCK
+170.889,text 02,speed,0
+170.989,text 03,field 0x03,--
+171.089,text 04,gear,F
+171.190,text 06,mileage km,36
+171.290,text 07,battery %,63
+171.390,text 0D,field 0x0D,--
+171.490,text 0E,field 0x0E,--
+171.590,flag 0B,flag 0x0B,03
+171.696,flag 0C,flag 0x0C,03
+171.796,text 0F,radar,Radar OFF
+171.896,text 01,lock,UNLOCK
+171.995,text 02,speed,0
+172.095,text 03,field 0x03,--
+172.196,text 04,gear,F
+172.296,text 06,mileage km,36
+172.396,text 07,battery %,63
+172.496,text 0D,field 0x0D,--
+172.596,text 0E,field 0x0E,--
+172.701,flag 0B,flag 0x0B,03
+172.801,flag 0C,flag 0x0C,03
+172.906,text 0F,radar,Radar OFF
+173.032,text 01,lock,UNLOCK
+173.111,text 02,speed,0
+173.211,text 03,field 0x03,--
+173.311,text 04,gear,F
+173.411,text 06,mileage km,36
+173.511,text 07,battery %,63
+173.611,text 0D,field 0x0D,--
+173.711,text 0E,field 0x0E,--
+173.816,flag 0B,flag 0x0B,03
+173.917,flag 0C,flag 0x0C,03
+174.017,text 0F,radar,Radar OFF
+174.122,text 01,lock,UNLOCK
+174.221,text 02,speed,0
+174.321,text 03,field 0x03,--
+174.422,text 04,gear,F
+174.521,text 06,mileage km,36
+174.622,text 07,battery %,63
+174.722,text 0D,field 0x0D,--
+174.827,text 0E,field 0x0E,--
+174.927,flag 0B,flag 0x0B,03
+175.041,flag 0C,flag 0x0C,03
+175.127,text 0F,radar,Radar OFF
+175.232,text 01,lock,UNLOCK
+175.331,text 02,speed,0
+175.431,text 03,field 0x03,--
+175.531,text 04,gear,F
+175.632,text 06,mileage km,36
+175.732,text 07,battery %,63
+175.832,text 0D,field 0x0D,--
+175.938,text 0E,field 0x0E,--
+176.038,flag 0B,flag 0x0B,03
+176.138,flag 0C,flag 0x0C,03
+176.239,text 0F,radar,Radar OFF
+176.343,text 01,lock,UNLOCK
+176.442,text 02,speed,0
+176.543,text 03,field 0x03,--
+176.643,text 04,gear,F
+176.742,text 06,mileage km,36
+176.843,text 07,battery %,63
+176.948,text 0D,field 0x0D,--
+177.053,text 0E,field 0x0E,--
+177.148,flag 0B,flag 0x0B,03
+177.247,flag 0C,flag 0x0C,03
+177.349,text 0F,radar,Radar OFF
+177.454,text 01,lock,UNLOCK
+177.554,text 02,speed,0
+177.654,text 03,field 0x03,--
+177.754,text 04,gear,F
+177.855,text 06,mileage km,36
+177.955,text 07,battery %,63
+178.060,text 0D,field 0x0D,--
+178.160,text 0E,field 0x0E,--
+178.260,flag 0B,flag 0x0B,03
+178.360,flag 0C,flag 0x0C,03
+178.460,text 0F,radar,Radar OFF
+178.566,text 01,lock,UNLOCK
+178.665,text 02,speed,0
+178.765,text 03,field 0x03,--
+178.866,text 04,gear,F
+178.965,text 06,mileage km,36
+179.070,text 07,battery %,63
+179.170,text 0D,field 0x0D,--
+179.270,text 0E,field 0x0E,--
+179.370,flag 0B,flag 0x0B,03
+179.470,flag 0C,flag 0x0C,03
+179.571,text 0F,radar,Radar OFF
+179.677,text 01,lock,UNLOCK
+179.776,text 02,speed,0
+179.876,text 03,field 0x03,--
+179.976,text 04,gear,F
+180.077,text 06,mileage km,36
+180.182,text 07,battery %,63
+180.282,text 0D,field 0x0D,--
+180.382,text 0E,field 0x0E,--
+180.482,flag 0B,flag 0x0B,03
+180.583,flag 0C,flag 0x0C,03
+180.683,text 0F,radar,Radar OFF
+180.787,text 01,lock,UNLOCK
+180.887,text 02,speed,0
+180.987,text 03,field 0x03,--
+181.088,text 04,gear,F
+181.193,text 06,mileage km,36
+181.293,text 07,battery %,63
+181.392,text 0D,field 0x0D,--
+181.492,text 0E,field 0x0E,--
+181.592,flag 0B,flag 0x0B,03
+181.692,flag 0C,flag 0x0C,03
+181.794,text 0F,radar,Radar OFF
+181.899,text 01,lock,UNLOCK
+181.998,text 02,speed,0
+182.099,text 03,field 0x03,--
+182.204,text 04,gear,F
+182.304,text 06,mileage km,36
+182.404,text 07,battery %,63
+182.504,text 0D,field 0x0D,--
+182.604,text 0E,field 0x0E,--
+182.705,flag 0B,flag 0x0B,03
+182.805,flag 0C,flag 0x0C,03
+182.904,text 0F,radar,Radar OFF
+183.005,text 01,lock,UNLOCK
+183.105,text 02,speed,0
+183.205,text 03,field 0x03,--
+183.310,text 04,gear,F
+183.410,text 06,mileage km,36
+183.509,text 07,battery %,63
+183.610,text 0D,field 0x0D,--
+183.710,text 0E,field 0x0E,--
+183.813,flag 0B,flag 0x0B,03
+183.911,flag 0C,flag 0x0C,03
+184.010,text 0F,radar,Radar OFF
+184.120,text 01,lock,UNLOCK
+184.219,text 02,speed,0
+184.324,text 03,field 0x03,--
+184.424,text 04,gear,F
+184.524,text 06,mileage km,36
+184.624,text 07,battery %,63
+184.724,text 0D,field 0x0D,--
+184.824,text 0E,field 0x0E,--
+184.925,flag 0B,flag 0x0B,03
+185.024,flag 0C,flag 0x0C,03
+185.125,text 0F,radar,Radar OFF
+185.230,text 01,lock,UNLOCK
+185.329,text 02,speed,0
+185.435,text 03,field 0x03,--
+185.536,text 04,gear,F
+185.635,text 06,mileage km,36
+185.736,text 07,battery %,63
+185.836,text 0D,field 0x0D,--
+185.935,text 0E,field 0x0E,--
+186.036,flag 0B,flag 0x0B,03
+186.135,flag 0C,flag 0x0C,03
+186.237,text 0F,radar,Radar OFF
+186.342,text 01,lock,UNLOCK
+186.446,text 02,speed,0
+186.546,text 03,field 0x03,--
+186.647,text 04,gear,F
+186.746,text 06,mileage km,36
+186.846,text 07,battery %,63
+186.946,text 0D,field 0x0D,--
+187.046,text 0E,field 0x0E,--
+187.146,flag 0B,flag 0x0B,03
+187.247,flag 0C,flag 0x0C,03
+187.347,text 0F,radar,Radar OFF
+187.452,text 01,lock,UNLOCK
+187.556,text 02,speed,0
+187.657,text 03,field 0x03,--
+187.756,text 04,gear,F
+187.856,text 06,mileage km,36
+187.957,text 07,battery %,63
+188.058,text 0D,field 0x0D,--
+188.157,text 0E,field 0x0E,--
+188.257,flag 0B,flag 0x0B,03
+188.357,flag 0C,flag 0x0C,03
+188.458,text 0F,radar,Radar OFF
+188.569,text 01,lock,UNLOCK
+188.669,text 02,speed,2
+188.769,text 03,field 0x03,--
+188.969,text 06,mileage km,36
+189.069,text 07,battery %,63
+189.169,text 0D,field 0x0D,--
+189.269,text 0E,field 0x0E,--
+189.369,flag 0B,flag 0x0B,03
+189.469,flag 0C,flag 0x0C,03
+189.569,text 0F,radar,Radar OFF
+189.679,text 01,lock,UNLOCK
+189.779,text 02,speed,1
+189.879,text 03,field 0x03,--
+190.079,text 06,mileage km,36
+190.179,text 07,battery %,63
+190.279,text 0D,field 0x0D,--
+190.379,text 0E,field 0x0E,--
+190.479,flag 0B,flag 0x0B,03
+190.579,flag 0C,flag 0x0C,03
+190.685,text 0F,radar,Radar OFF
+190.791,text 01,lock,UNLOCK
+190.891,text 02,speed,2
+190.991,text 03,field 0x03,--
+191.191,text 06,mileage km,36
+191.291,text 07,battery %,63
+191.391,text 0D,field 0x0D,--
+191.491,text 0E,field 0x0E,--
+191.591,flag 0B,flag 0x0B,03
+191.692,flag 0C,flag 0x0C,03
+191.797,text 0F,radar,Radar OFF
+191.903,text 01,lock,UNLOCK
+192.002,text 02,speed,2
+192.102,text 03,field 0x03,--
+192.303,text 06,mileage km,36
+192.402,text 07,battery %,63
+192.502,text 0D,field 0x0D,--
+192.602,text 0E,field 0x0E,--
+192.702,flag 0B,flag 0x0B,03
+192.808,flag 0C,flag 0x0C,03
+192.908,text 0F,radar,Radar OFF
+193.014,text 01,lock,UNLOCK
+193.114,text 02,speed,3
+193.214,text 03,field 0x03,--
+193.414,text 06,mileage km,36
+193.514,text 07,battery %,63
+193.614,text 0D,field 0x0D,--
+193.714,text 0E,field 0x0E,--
+193.819,flag 0B,flag 0x0B,03
+193.919,flag 0C,flag 0x0C,03
+194.019,text 0F,radar,Radar OFF
+195.155,text 0F,radar,Radar OFF
+195.235,text 01,lock,UNLOCK
+195.336,text 02,speed,3
+195.437,text 03,field 0x03,--
+195.635,text 06,mileage km,36
+195.735,text 07,battery %,63
+195.836,text 0D,field 0x0D,--
+195.941,text 0E,field 0x0E,--
+196.040,flag 0B,flag 0x0B,03
+196.140,flag 0C,flag 0x0C,03
+196.241,text 0F,radar,Radar OFF
+196.346,text 01,lock,UNLOCK
+196.445,text 02,speed,3
+196.545,text 03,field 0x03,--
+196.745,text 06,mileage km,36
+196.845,text 07,battery %,63
+196.946,text 0D,field 0x0D,--
+197.051,text 0E,field 0x0E,--
+197.252,flag 0C,flag 0x0C,03
+197.352,text 0F,radar,Radar OFF
+197.458,text 01,lock,UNLOCK
+197.557,text 02,speed,4
+197.657,text 03,field 0x03,--
+197.858,text 06,mileage km,36
+197.957,text 07,battery %,63
+198.062,text 0D,field 0x0D,--
+198.163,text 0E,field 0x0E,--
+198.262,flag 0B,flag 0x0B,03
+198.362,flag 0C,flag 0x0C,03
+198.463,text 0F,radar,Radar OFF
+198.568,text 01,lock,UNLOCK
+198.668,text 02,speed,3
+198.768,text 03,field 0x03,--
+198.967,text 06,mileage km,36
+199.068,text 07,battery %,63
+199.179,text 0D,field 0x0D,--
+199.273,text 0E,field 0x0E,--
+199.373,flag 0B,flag 0x0B,03
+199.473,flag 0C,flag 0x0C,03
+199.573,text 0F,radar,Radar OFF
+199.679,text 01,lock,UNLOCK
+199.778,text 02,speed,4
+199.879,text 03,field 0x03,--
+200.079,text 06,mileage km,36
+200.185,text 07,battery %,63
+200.285,text 0D,field 0x0D,--
+200.385,text 0E,field 0x0E,--
+200.485,flag 0B,flag 0x0B,03
+200.585,flag 0C,flag 0x0C,03
+200.685,text 0F,radar,Radar OFF
+200.790,text 01,lock,UNLOCK
+200.890,text 02,speed,4
+200.990,text 03,field 0x03,--
+201.295,text 07,battery %,63
+201.395,text 0D,field 0x0D,--
+201.495,text 0E,field 0x0E,--
+201.696,flag 0C,flag 0x0C,03
+201.797,text 0F,radar,Radar OFF
+201.901,text 01,lock,UNLOCK
+202.001,text 02,speed,4
+202.101,text 03,field 0x03,--
+202.306,text 06,mileage km,36
+202.407,text 07,battery %,63
+202.507,text 0D,field 0x0D,--
+202.607,text 0E,field 0x0E,--
+202.707,flag 0B,flag 0x0B,03
+202.807,flag 0C,flag 0x0C,03
+202.908,text 0F,radar,Radar OFF
+203.012,text 01,lock,UNLOCK
+203.112,text 02,speed,4
+203.212,text 03,field 0x03,--
+203.418,text 06,mileage km,36
+203.518,text 07,battery %,63
+203.619,text 0D,field 0x0D,--
+203.718,text 0E,field 0x0E,--
+203.818,flag 0B,flag 0x0B,03
+203.918,flag 0C,flag 0x0C,03
+204.019,text 0F,radar,Radar OFF
+204.124,text 01,lock,UNLOCK
+204.224,text 02,speed,4
+204.324,text 03,field 0x03,--
+204.529,text 06,mileage km,36
+204.630,text 07,battery %,63
+204.730,text 0D,field 0x0D,--
+204.830,text 0E,field 0x0E,--
+204.930,flag 0B,flag 0x0B,03
+205.030,flag 0C,flag 0x0C,03
+205.130,text 0F,radar,Radar OFF
+206.346,text 01,lock,UNLOCK
+206.445,text 02,speed,4
+206.550,text 03,field 0x03,--
+206.751,text 06,mileage km,36
+206.851,text 07,battery %,63
+206.952,text 0D,field 0x0D,--
+207.051,text 0E,field 0x0E,--
+207.151,flag 0B,flag 0x0B,03
+207.251,flag 0C,flag 0x0C,03
+207.352,text 0F,radar,Radar OFF
+207.457,text 01,lock,UNLOCK
+207.561,text 02,speed,4
+207.661,text 03,field 0x03,--
+207.862,text 06,mileage km,36
+207.962,text 07,battery %,63
+208.063,text 0D,field 0x0D,--
+208.162,text 0E,field 0x0E,--
+208.262,flag 0B,flag 0x0B,03
+208.362,flag 0C,flag 0x0C,03
+208.463,text 0F,radar,Radar OFF
+208.569,text 01,lock,UNLOCK
+208.672,text 02,speed,4
+208.773,text 03,field 0x03,--
+208.972,text 06,mileage km,36
+209.073,text 07,battery %,63
+209.174,text 0D,field 0x0D,--
+209.273,text 0E,field 0x0E,--
+209.374,flag 0B,flag 0x0B,03
+209.473,flag 0C,flag 0x0C,03
+209.574,text 0F,radar,Radar OFF
+209.684,text 01,lock,UNLOCK
+209.784,text 02,speed,3
+209.884,text 03,field 0x03,--
+210.084,text 06,mileage km,36
+210.185,text 07,battery %,63
+210.285,text 0D,field 0x0D,--
+210.385,text 0E,field 0x0E,--
+210.485,flag 0B,flag 0x0B,03
+210.585,flag 0C,flag 0x0C,03
+210.685,text 0F,radar,Radar OFF
+210.795,text 01,lock,UNLOCK
+210.895,text 02,speed,0
+210.995,text 03,field 0x03,--
+211.096,text 04,gear,F
+211.195,text 06,mileage km,36
+211.295,text 07,battery %,63
+211.395,text 0D,field 0x0D,--
+211.495,text 0E,field 0x0E,--
+211.595,flag 0B,flag 0x0B,03
+211.695,flag 0C,flag 0x0C,03
+211.801,text 0F,radar,Radar OFF
+211.906,text 01,lock,UNLOCK
+212.006,text 02,speed,0
+212.106,text 03,field 0x03,--
+212.206,text 04,gear,F
+212.307,text 06,mileage km,36
+212.407,text 07,battery %,63
+212.507,text 0D,field 0x0D,--
+212.607,text 0E,field 0x0E,--
+212.707,flag 0B,flag 0x0B,03
+212.807,flag 0C,flag 0x0C,03
+212.912,text 0F,radar,Radar OFF
+213.017,text 01,lock,UNLOCK
+213.117,text 02,speed,0
+213.217,text 03,field 0x03,--
+213.318,text 04,gear,F
+213.417,text 06,mileage km,36
+213.517,text 07,battery %,63
+213.617,text 0D,field 0x0D,--
+213.718,text 0E,field 0x0E,--
+213.817,flag 0B,flag 0x0B,03
+213.922,flag 0C,flag 0x0C,03
+214.024,text 0F,radar,Radar OFF
+214.128,text 01,lock,UNLOCK
+214.229,text 02,speed,0
+214.328,text 03,field 0x03,--
+214.428,text 04,gear,F
+214.529,text 06,mileage km,36
+214.629,text 07,battery %,63
+214.729,text 0D,field 0x0D,--
+214.829,text 0E,field 0x0E,--
+214.934,flag 0B,flag 0x0B,03
+215.035,flag 0C,flag 0x0C,03
+215.135,text 0F,radar,Radar OFF
+215.240,text 01,lock,UNLOCK
+215.340,text 02,speed,0
+215.440,text 03,field 0x03,--
+215.541,text 04,gear,F
+215.640,text 06,mileage km,36
+215.740,text 07,battery %,63
+215.840,text 0D,field 0x0D,--
+215.940,text 0E,field 0x0E,--
+216.045,flag 0B,flag 0x0B,03
+216.145,flag 0C,flag 0x0C,03
+216.246,text 0F,radar,Radar OFF
+216.347,text 01,lock,UNLOCK
+216.447,text 02,speed,0
+216.548,text 03,field 0x03,--
+216.647,text 04,gear,F
+216.747,text 06,mileage km,36
+216.848,text 07,battery %,63
+216.951,text 0D,field 0x0D,--
+217.053,text 0E,field 0x0E,--
+217.153,flag 0B,flag 0x0B,03
+217.284,flag 0C,flag 0x0C,03
+217.353,text 0F,radar,Radar OFF
+217.462,text 01,lock,UNLOCK
+217.561,text 02,speed,0
+217.661,text 03,field 0x03,--
+217.762,text 04,gear,F
+217.861,text 06,mileage km,36
+217.961,text 07,battery %,63
+218.061,text 0D,field 0x0D,--
+218.166,text 0E,field 0x0E,--
+218.266,flag 0B,flag 0x0B,03
+218.366,flag 0C,flag 0x0C,03
+218.468,text 0F,radar,Radar OFF
+218.573,text 01,lock,UNLOCK
+218.672,text 02,speed,0
+218.772,text 03,field 0x03,--
+218.873,text 04,gear,F
+218.973,text 06,mileage km,36
+219.073,text 07,battery %,63
+219.178,text 0D,field 0x0D,--
+219.295,text 0E,field 0x0E,--
+219.379,flag 0B,flag 0x0B,03
+219.479,flag 0C,flag 0x0C,03
+219.579,text 0F,radar,Radar OFF
+219.684,text 01,lock,UNLOCK
+219.783,text 02,speed,0
+219.884,text 03,field 0x03,--
+219.984,text 04,gear,F
+220.084,text 06,mileage km,36
+220.183,text 07,battery %,63
+220.288,text 0D,field 0x0D,--
+220.389,text 0E,field 0x0E,--
+220.489,flag 0B,flag 0x0B,03
+220.589,flag 0C,flag 0x0C,03
+220.691,text 0F,radar,Radar OFF
+220.795,text 01,lock,UNLOCK
+220.895,text 02,speed,0
+220.996,text 03,field 0x03,--
+221.096,text 04,gear,F
+221.196,text 06,mileage km,36
+221.307,text 07,battery %,63
+221.401,text 0D,field 0x0D,--
+221.501,text 0E,field 0x0E,--
+221.602,flag 0B,flag 0x0B,03
+221.702,flag 0C,flag 0x0C,03
+221.803,text 0F,radar,Radar OFF
+221.907,text 01,lock,UNLOCK
+222.009,text 02,speed,0
+222.107,text 03,field 0x03,--
+222.207,text 04,gear,F
+222.307,text 06,mileage km,36
+222.412,text 07,battery %,63
+222.512,text 0D,field 0x0D,--
+222.612,text 0E,field 0x0E,--
+222.713,flag 0B,flag 0x0B,03
+222.811,flag 0C,flag 0x0C,03
+222.912,text 0F,radar,Radar OFF
+223.017,text 01,lock,UNLOCK
+223.117,text 02,speed,0
+223.218,text 03,field 0x03,--
+223.318,text 04,gear,F
+223.423,text 06,mileage km,36
+223.523,text 07,battery %,63
+223.623,text 0D,field 0x0D,--
+223.725,text 0E,field 0x0E,--
+223.824,flag 0B,flag 0x0B,03
+223.924,flag 0C,flag 0x0C,03
+224.024,text 0F,radar,Radar OFF
+224.129,text 01,lock,UNLOCK
+224.230,text 02,speed,0
+224.329,text 03,field 0x03,--
+224.429,text 04,gear,F
+224.534,text 06,mileage km,36
+224.635,text 07,battery %,63
+224.734,text 0D,field 0x0D,--
+224.834,text 0E,field 0x0E,--
+224.935,flag 0B,flag 0x0B,03
+225.034,flag 0C,flag 0x0C,03
+225.135,text 0F,radar,Radar OFF
+225.239,text 01,lock,UNLOCK
+225.339,text 02,speed,0
+225.440,text 03,field 0x03,--
+225.545,text 04,gear,F
+225.645,text 06,mileage km,36
+225.745,text 07,battery %,63
+225.845,text 0D,field 0x0D,--
+225.946,text 0E,field 0x0E,--
+226.046,flag 0B,flag 0x0B,03
+226.146,flag 0C,flag 0x0C,03
+226.247,text 0F,radar,Radar OFF
+226.352,text 01,lock,UNLOCK
+226.452,text 02,speed,0
+226.557,text 03,field 0x03,--
+226.657,text 04,gear,F
+226.757,text 06,mileage km,36
+226.857,text 07,battery %,63
+226.957,text 0D,field 0x0D,--
+227.057,text 0E,field 0x0E,--
+227.158,flag 0B,flag 0x0B,03
+227.257,flag 0C,flag 0x0C,03
+227.358,text 0F,radar,Radar OFF
+227.458,text 01,lock,UNLOCK
+227.558,text 02,speed,0
+227.663,text 03,field 0x03,--
+227.762,text 04,gear,F
+227.863,text 06,mileage km,36
+227.962,text 07,battery %,63
+228.062,text 0D,field 0x0D,--
+228.163,text 0E,field 0x0E,--
+228.263,flag 0B,flag 0x0B,03
+228.363,flag 0C,flag 0x0C,03
+228.463,text 0F,radar,Radar OFF
+228.572,text 01,lock,UNLOCK
+228.676,text 02,speed,0
+228.776,text 03,field 0x03,--
+228.877,text 04,gear,F
+228.976,text 06,mileage km,36
+229.076,text 07,battery %,63
+229.176,text 0D,field 0x0D,--
+229.277,text 0E,field 0x0E,--
+229.376,flag 0B,flag 0x0B,03
+229.476,flag 0C,flag 0x0C,03
+229.578,text 0F,radar,Radar OFF
+229.683,text 01,lock,UNLOCK
+229.789,text 02,speed,0
+229.887,text 03,field 0x03,--
+229.987,text 04,gear,F
+230.087,text 06,mileage km,36
+230.187,text 07,battery %,63
+230.287,text 0D,field 0x0D,--
+230.387,text 0E,field 0x0E,--
+230.487,flag 0B,flag 0x0B,03
+230.588,flag 0C,flag 0x0C,03
+230.688,text 0F,radar,Radar OFF
+230.799,text 01,lock,UNLOCK
+230.898,text 02,speed,0
+230.998,text 03,field 0x03,--
+231.098,text 04,gear,F
+231.198,text 06,mileage km,36
+231.299,text 07,battery %,63
+231.398,text 0D,field 0x0D,--
+231.499,text 0E,field 0x0E,--
+231.599,flag 0B,flag 0x0B,03
+231.698,flag 0C,flag 0x0C,03
+231.801,text 0F,radar,Radar OFF
+231.910,text 01,lock,UNLOCK
+232.010,text 02,speed,0
+232.110,text 03,field 0x03,--
+232.209,text 04,gear,F
+232.310,text 06,mileage km,36
+232.410,text 07,battery %,63
+232.510,text 0D,field 0x0D,--
+232.610,text 0E,field 0x0E,--
+232.710,flag 0B,flag 0x0B,03
+232.810,flag 0C,flag 0x0C,03
+232.915,text 0F,radar,Radar OFF
+233.020,text 01,lock,UNLOCK
+233.120,text 02,speed,0
+233.220,text 03,field 0x03,--
+233.320,text 04,gear,F
+233.420,text 06,mileage km,36
+233.520,text 07,battery %,63
+233.620,text 0D,field 0x0D,--
+233.720,text 0E,field 0x0E,--
+233.820,flag 0B,flag 0x0B,03
+233.920,flag 0C,flag 0x0C,03
+234.026,text 0F,radar,Radar OFF
+234.131,text 01,lock,UNLOCK
+234.231,text 02,speed,0
+234.331,text 03,field 0x03,--
+234.431,text 04,gear,F
+234.531,text 06,mileage km,36
+234.631,text 07,battery %,63
+234.731,text 0D,field 0x0D,--
+234.831,text 0E,field 0x0E,--
+234.931,flag 0B,flag 0x0B,03
+235.037,flag 0C,flag 0x0C,03
+235.138,text 0F,radar,Radar OFF
+235.243,text 01,lock,UNLOCK
+235.342,text 02,speed,0
+235.442,text 03,field 0x03,--
+235.543,text 04,gear,F
+235.642,text 06,mileage km,36
+235.742,text 07,battery %,63
+235.842,text 0D,field 0x0D,--
+235.942,text 0E,field 0x0E,--
+236.042,flag 0B,flag 0x0B,03
+236.148,flag 0C,flag 0x0C,03
+236.249,text 0F,radar,Radar OFF
+236.354,text 01,lock,UNLOCK
+236.454,text 02,speed,0
+236.553,text 03,field 0x03,--
+236.654,text 04,gear,F
+236.753,text 06,mileage km,36
+236.853,text 07,battery %,63
+236.953,text 0D,field 0x0D,--
+237.053,text 0E,field 0x0E,--
+237.159,flag 0B,flag 0x0B,03
+237.259,flag 0C,flag 0x0C,03
+237.360,text 0F,radar,Radar OFF
+237.465,text 01,lock,UNLOCK
+237.565,text 02,speed,0
+237.665,text 03,field 0x03,--
+237.765,text 04,gear,F
+237.865,text 06,mileage km,36
+237.965,text 07,battery %,63
+238.065,text 0D,field 0x0D,--
+238.171,text 0E,field 0x0E,--
+238.271,flag 0B,flag 0x0B,03
+238.371,flag 0C,flag 0x0C,03
+238.471,text 0F,radar,Radar OFF
+238.572,text 01,lock,UNLOCK
+238.672,text 02,speed,0
+238.771,text 03,field 0x03,--
+238.872,text 04,gear,F
+238.971,text 06,mileage km,36
+239.073,text 07,battery %,63
+239.172,text 0D,field 0x0D,--
+239.278,text 0E,field 0x0E,--
+239.406,flag 0B,flag 0x0B,03
+239.478,flag 0C,flag 0x0C,03
+239.578,text 0F,radar,Radar OFF
+239.687,text 01,lock,UNLOCK
+239.786,text 02,speed,0
+239.886,text 03,field 0x03,--
+239.986,text 04,gear,F
+240.086,text 06,mileage km,36
+240.186,text 07,battery %,63
+240.293,text 0D,field 0x0D,--
+240.392,text 0E,field 0x0E,--
+240.493,flag 0B,flag 0x0B,03
+240.593,flag 0C,flag 0x0C,03
+240.693,text 0F,radar,Radar OFF
+240.798,text 01,lock,UNLOCK
+240.897,text 02,speed,0
+240.997,text 03,field 0x03,--
+241.097,text 04,gear,F
+241.197,text 06,mileage km,36
+241.297,text 07,battery %,63
+241.420,text 0D,field 0x0D,--
+241.503,text 0E,field 0x0E,--
+241.604,flag 0B,flag 0x0B,03
+241.703,flag 0C,flag 0x0C,03
+241.804,text 0F,radar,Radar OFF
+241.909,text 01,lock,UNLOCK
+242.008,text 02,speed,0
+242.109,text 03,field 0x03,--
+242.209,text 04,gear,F
+242.309,text 06,mileage km,36
+242.414,text 07,battery %,63
+242.514,text 0D,field 0x0D,--
+242.615,text 0E,field 0x0E,--
+242.715,flag 0B,flag 0x0B,03
+242.814,flag 0C,flag 0x0C,03
+242.915,text 0F,radar,Radar OFF
+243.020,text 01,lock,UNLOCK
+243.120,text 02,speed,0
+243.220,text 03,field 0x03,--
+243.320,text 04,gear,F
+243.424,text 06,mileage km,36
+243.526,text 07,battery %,63
+243.626,text 0D,field 0x0D,--
+243.726,text 0E,field 0x0E,--
+243.826,flag 0B,flag 0x0B,03
+243.926,flag 0C,flag 0x0C,03
+244.026,text 0F,radar,Radar OFF
+244.131,text 01,lock,UNLOCK
+244.231,text 02,speed,0
+244.331,text 03,field 0x03,--
+244.431,text 04,gear,F
+244.537,text 06,mileage km,36
+244.638,text 07,battery %,63
+244.737,text 0D,field 0x0D,--
+244.837,text 0E,field 0x0E,--
+244.937,flag 0B,flag 0x0B,03
+245.037,flag 0C,flag 0x0C,03
+245.138,text 0F,radar,Radar OFF
+245.243,text 01,lock,UNLOCK
+245.342,text 02,speed,0
+245.443,text 03,field 0x03,--
+245.542,text 04,gear,F
+245.647,text 06,mileage km,36
+245.747,text 07,battery %,63
+245.848,text 0D,field 0x0D,--
+245.947,text 0E,field 0x0E,--
+246.047,flag 0B,flag 0x0B,03
+246.147,flag 0C,flag 0x0C,03
+246.248,text 0F,radar,Radar OFF
+246.353,text 01,lock,UNLOCK
+246.452,text 02,speed,0
+246.552,text 03,field 0x03,--
+246.658,text 04,gear,F
+246.759,text 06,mileage km,36
+246.859,text 07,battery %,63
+246.959,text 0D,field 0x0D,--
+247.059,text 0E,field 0x0E,--
+247.159,flag 0B,flag 0x0B,03
+247.259,flag 0C,flag 0x0C,03
+247.360,text 0F,radar,Radar OFF
+247.465,text 01,lock,UNLOCK
+247.564,text 02,speed,0
+247.670,text 03,field 0x03,--
+247.770,text 04,gear,F
+247.869,text 06,mileage km,36
+247.969,text 07,battery %,63
+248.069,text 0D,field 0x0D,--
+248.169,text 0E,field 0x0E,--
+248.269,flag 0B,flag 0x0B,03
+248.370,flag 0C,flag 0x0C,03
+248.470,text 0F,radar,Radar OFF
+248.575,text 01,lock,UNLOCK
+248.675,text 02,speed,0
+248.781,text 03,field 0x03,--
+248.881,text 04,gear,F
+248.982,text 06,mileage km,36
+249.082,text 07,battery %,63
+249.182,text 0D,field 0x0D,--
+249.282,text 0E,field 0x0E,--
+249.382,flag 0B,flag 0x0B,03
+249.482,flag 0C,flag 0x0C,03
+249.582,text 0F,radar,Radar OFF
+249.683,text 01,lock,UNLOCK
+249.787,text 02,speed,0
+249.888,text 03,field 0x03,--
+249.988,text 04,gear,F
+250.088,text 06,mileage km,36
+250.188,text 07,battery %,63
+250.288,text 0D,field 0x0D,--
+250.388,text 0E,field 0x0E,--
+250.488,flag 0B,flag 0x0B,03
+250.587,flag 0C,flag 0x0C,03
+250.688,text 0F,radar,Radar OFF
+250.797,text 01,lock,UNLOCK
+250.903,text 02,speed,0
+251.002,text 03,field 0x03,--
+251.102,text 04,gear,F
+251.203,text 06,mileage km,36
+251.303,text 07,battery %,63
+251.404,text 0D,field 0x0D,--
+251.503,text 0E,field 0x0E,--
+251.603,flag 0B,flag 0x0B,03
+251.703,flag 0C,flag 0x0C,03
+251.804,text 0F,radar,Radar OFF
+251.914,text 01,lock,UNLOCK
+252.013,text 02,speed,0
+252.113,text 03,field 0x03,--
+252.214,text 04,gear,F
+252.314,text 06,mileage km,36
+252.413,text 07,battery %,63
+252.513,text 0D,field 0x0D,--
+252.613,text 0E,field 0x0E,--
+252.713,flag 0B,flag 0x0B,03
+252.813,flag 0C,flag 0x0C,03
+252.914,text 0F,radar,Radar OFF
+253.025,text 01,lock,UNLOCK
+253.124,text 02,speed,0
+253.224,text 03,field 0x03,--
+253.325,text 04,gear,F
+253.425,text 06,mileage km,36
+253.526,text 07,battery %,63
+253.625,text 0D,field 0x0D,--
+253.726,text 0E,field 0x0E,--
+253.825,flag 0B,flag 0x0B,03
+253.925,flag 0C,flag 0x0C,03
+254.031,text 0F,radar,Radar OFF
+254.136,text 01,lock,UNLOCK
+254.235,text 02,speed,0
+254.336,text 03,field 0x03,--
+254.436,text 04,gear,F
+254.536,text 06,mileage km,36
+254.635,text 07,battery %,63
+254.736,text 0D,field 0x0D,--
+254.836,text 0E,field 0x0E,--
+254.936,flag 0B,flag 0x0B,03
+255.036,flag 0C,flag 0x0C,03
+255.142,text 0F,radar,Radar OFF
+255.247,text 01,lock,UNLOCK
+255.347,text 02,speed,0
+255.447,text 03,field 0x03,--
+255.547,text 04,gear,F
+255.648,text 06,mileage km,36
+255.748,text 07,battery %,63
+255.848,text 0D,field 0x0D,--
+255.948,text 0E,field 0x0E,--
+256.048,flag 0B,flag 0x0B,03
+256.153,flag 0C,flag 0x0C,03
+256.253,text 0F,radar,Radar OFF
+256.358,text 01,lock,UNLOCK
+256.458,text 02,speed,0
+256.558,text 03,field 0x03,--
+256.659,text 04,gear,F
+256.758,text 06,mileage km,36
+256.858,text 07,battery %,63
+256.958,text 0D,field 0x0D,--
+257.058,text 0E,field 0x0E,--
+257.158,flag 0B,flag 0x0B,03
+257.263,flag 0C,flag 0x0C,03
+257.364,text 0F,radar,Radar OFF
+257.468,text 01,lock,UNLOCK
+257.568,text 02,speed,0
+257.668,text 03,field 0x03,--
+257.768,text 04,gear,F
+257.869,text 06,mileage km,36
+257.969,text 07,battery %,63
+258.069,text 0D,field 0x0D,--
+258.169,text 0E,field 0x0E,--
+258.274,flag 0B,flag 0x0B,03
+258.375,flag 0C,flag 0x0C,03
+258.476,text 0F,radar,Radar OFF
+258.579,text 01,lock,UNLOCK
+258.679,text 02,speed,0
+258.780,text 03,field 0x03,--
+258.880,text 04,gear,F
+258.979,text 06,mileage km,36
+259.079,text 07,battery %,63
+259.179,text 0D,field 0x0D,--
+259.285,text 0E,field 0x0E,--
+259.386,flag 0B,flag 0x0B,03
+259.485,flag 0C,flag 0x0C,03
+259.586,text 0F,radar,Radar OFF
+259.691,text 01,lock,UNLOCK
+259.791,text 02,speed,0
+259.891,text 03,field 0x03,--
+259.991,text 04,gear,F
+260.092,text 06,mileage km,36
+260.192,text 07,battery %,63
+260.292,text 0D,field 0x0D,--
+260.397,text 0E,field 0x0E,--
+260.497,flag 0B,flag 0x0B,03
+260.598,flag 0C,flag 0x0C,03
+260.697,text 0F,radar,Radar OFF
+260.802,text 01,lock,UNLOCK
+260.897,text 02,speed,0
+260.998,text 03,field 0x03,--
+261.098,text 04,gear,F
+261.198,text 06,mileage km,36
+261.298,text 07,battery %,63
+261.404,text 0D,field 0x0D,--
+261.533,text 0E,field 0x0E,--
+261.604,flag 0B,flag 0x0B,03
+261.704,flag 0C,flag 0x0C,03
+261.809,text 0F,radar,Radar OFF
+261.913,text 01,lock,UNLOCK
+262.012,text 02,speed,0
+262.112,text 03,field 0x03,--
+262.212,text 04,gear,F
+262.313,text 06,mileage km,36
+262.413,text 07,battery %,63
+262.518,text 0D,field 0x0D,--
+262.618,text 0E,field 0x0E,--
+262.718,flag 0B,flag 0x0B,03
+262.819,flag 0C,flag 0x0C,03
+262.919,text 0F,radar,Radar OFF
+263.024,text 01,lock,UNLOCK
+263.123,text 02,speed,0
+263.223,text 03,field 0x03,--
+263.324,text 04,gear,F
+263.423,text 06,mileage km,36
+263.546,text 07,battery %,63
+263.630,text 0D,field 0x0D,--
+263.729,text 0E,field 0x0E,--
+263.830,flag 0B,flag 0x0B,03
+263.929,flag 0C,flag 0x0C,03
+264.030,text 0F,radar,Radar OFF
+264.135,text 01,lock,UNLOCK
+264.234,text 02,speed,0
+264.335,text 03,field 0x03,--
+264.434,text 04,gear,F
+264.535,text 06,mileage km,36
+264.641,text 07,battery %,63
+264.741,text 0D,field 0x0D,--
+264.841,text 0E,field 0x0E,--
+264.940,flag 0B,flag 0x0B,03
+265.041,flag 0C,flag 0x0C,03
+265.141,text 0F,radar,Radar OFF
+265.246,text 01,lock,UNLOCK
+265.346,text 02,speed,0
+265.446,text 03,field 0x03,--
+265.551,text 04,gear,F
+265.652,text 06,mileage km,36
+265.752,text 07,battery %,63
+265.852,text 0D,field 0x0D,--
+265.952,text 0E,field 0x0E,--
+266.053,flag 0B,flag 0x0B,03
+266.152,flag 0C,flag 0x0C,03
+266.253,text 0F,radar,Radar OFF
+266.357,text 01,lock,UNLOCK
+266.456,text 02,speed,0
+266.557,text 03,field 0x03,--
+266.657,text 04,gear,F
+266.763,text 06,mileage km,36
+266.864,text 07,battery %,63
+266.963,text 0D,field 0x0D,--
+267.063,text 0E,field 0x0E,--
+267.163,flag 0B,flag 0x0B,03
+267.264,flag 0C,flag 0x0C,03
+267.363,text 0F,radar,Radar OFF
+267.468,text 01,lock,UNLOCK
+267.568,text 02,speed,0
+267.668,text 03,field 0x03,--
+267.773,text 04,gear,F
+267.873,text 06,mileage km,36
+267.973,text 07,battery %,63
+268.073,text 0D,field 0x0D,--
+268.173,text 0E,field 0x0E,--
+268.273,flag 0B,flag 0x0B,03
+268.373,flag 0C,flag 0x0C,03
+268.474,text 0F,radar,Radar OFF
+268.578,text 01,lock,UNLOCK
+268.678,text 02,speed,0
+268.778,text 03,field 0x03,--
+268.884,text 04,gear,F
+268.984,text 06,mileage km,36
+269.084,text 07,battery %,63
+269.184,text 0D,field 0x0D,--
+269.284,text 0E,field 0x0E,--
+269.384,flag 0B,flag 0x0B,03
+269.485,flag 0C,flag 0x0C,03
+269.585,text 0F,radar,Radar OFF
+269.690,text 01,lock,UNLOCK
+269.789,text 02,speed,0
+269.896,text 03,field 0x03,--
+269.995,text 04,gear,F
+270.095,text 06,mileage km,36
+270.195,text 07,battery %,63
+270.296,text 0D,field 0x0D,--
+270.395,text 0E,field 0x0E,--
+270.496,flag 0B,flag 0x0B,03
+270.595,flag 0C,flag 0x0C,03
+270.696,text 0F,radar,Radar OFF
+270.801,text 01,lock,UNLOCK
+270.907,text 02,speed,0
+271.007,text 03,field 0x03,--
+271.107,text 04,gear,F
+271.207,text 06,mileage km,36
+271.307,text 07,battery %,63
+271.407,text 0D,field 0x0D,--
+271.507,text 0E,field 0x0E,--
+271.607,flag 0B,flag 0x0B,03
+271.708,flag 0C,flag 0x0C,03
+271.807,text 0F,radar,Radar OFF
+271.908,text 01,lock,UNLOCK
+272.014,text 02,speed,0
+272.114,text 03,field 0x03,--
+272.214,text 04,gear,F
+272.314,text 06,mileage km,36
+272.413,text 07,battery %,63
+272.513,text 0D,field 0x0D,--
+272.614,text 0E,field 0x0E,--
+272.714,flag 0B,flag 0x0B,03
+272.814,flag 0C,flag 0x0C,03
+272.914,text 0F,radar,Radar OFF
+273.029,text 01,lock,UNLOCK
+273.128,text 02,speed,0
+273.228,text 03,field 0x03,--
+273.329,text 04,gear,F
+273.428,text 06,mileage km,36
+273.528,text 07,battery %,63
+273.628,text 0D,field 0x0D,--
+273.728,text 0E,field 0x0E,--
+273.828,flag 0B,flag 0x0B,03
+273.929,flag 0C,flag 0x0C,03
+274.029,text 0F,radar,Radar OFF
+274.140,text 01,lock,UNLOCK
+274.240,text 02,speed,0
+274.340,text 03,field 0x03,--
+274.439,text 04,gear,F
+274.539,text 06,mileage km,36
+274.640,text 07,battery %,63
+274.739,text 0D,field 0x0D,--
+274.840,text 0E,field 0x0E,--
+274.941,flag 0B,flag 0x0B,03
+275.039,flag 0C,flag 0x0C,03
+275.146,text 0F,radar,Radar OFF
+275.251,text 01,lock,UNLOCK
+275.350,text 02,speed,0
+275.451,text 03,field 0x03,--
+275.551,text 04,gear,F
+275.651,text 06,mileage km,36
+275.751,text 07,battery %,63
+275.850,text 0D,field 0x0D,--
+275.951,text 0E,field 0x0E,--
+276.050,flag 0B,flag 0x0B,03
+276.152,flag 0C,flag 0x0C,03
+276.257,text 0F,radar,Radar OFF
+276.362,text 01,lock,UNLOCK
+276.463,text 02,speed,0
+276.562,text 03,field 0x03,--
+276.662,text 04,gear,F
+276.762,text 06,mileage km,36
+276.862,text 07,battery %,63
+276.962,text 0D,field 0x0D,--
+277.062,text 0E,field 0x0E,--
+277.163,flag 0B,flag 0x0B,03
+277.268,flag 0C,flag 0x0C,03
+277.368,text 0F,radar,Radar OFF
+277.473,text 01,lock,UNLOCK
+277.573,text 02,speed,0
+277.673,text 03,field 0x03,--
+277.773,text 04,gear,F
+277.873,text 06,mileage km,36
+277.973,text 07,battery %,63
+278.073,text 0D,field 0x0D,--
+278.173,text 0E,field 0x0E,--
+278.273,flag 0B,flag 0x0B,03
+278.379,flag 0C,flag 0x0C,03
+278.479,text 0F,radar,Radar OFF
+278.584,text 01,lock,UNLOCK
+278.684,text 02,speed,0
+278.784,text 03,field 0x03,--
+278.884,text 04,gear,F
+278.984,text 06,mileage km,36
+279.084,text 07,battery %,63
+279.184,text 0D,field 0x0D,--
+279.284,text 0E,field 0x0E,--
+279.389,flag 0B,flag 0x0B,03
+279.489,flag 0C,flag 0x0C,03
+279.590,text 0F,radar,Radar OFF
+279.694,text 01,lock,UNLOCK
+279.794,text 02,speed,0
+279.894,text 03,field 0x03,--
+279.994,text 04,gear,F
+280.094,text 06,mileage km,36
+280.194,text 07,battery %,63
+280.294,text 0D,field 0x0D,--
+280.394,text 0E,field 0x0E,--
+280.500,flag 0B,flag 0x0B,03
+280.600,flag 0C,flag 0x0C,03
+280.701,text 0F,radar,Radar OFF
+280.806,text 01,lock,UNLOCK
+280.905,text 02,speed,0
+281.005,text 03,field 0x03,--
+281.105,text 04,gear,F
+281.206,text 06,mileage km,36
+281.305,text 07,battery %,63
+281.405,text 0D,field 0x0D,--
+281.511,text 0E,field 0x0E,--
+281.611,flag 0B,flag 0x0B,03
+281.711,flag 0C,flag 0x0C,03
+281.812,text 0F,radar,Radar OFF
+281.917,text 01,lock,UNLOCK
+282.017,text 02,speed,1
+282.117,text 03,field 0x03,--
+282.317,text 06,mileage km,36
+282.417,text 07,battery %,63
+282.523,text 0D,field 0x0D,--
+282.623,text 0E,field 0x0E,--
+282.724,flag 0B,flag 0x0B,03
+282.823,flag 0C,flag 0x0C,03
+282.924,text 0F,radar,Radar OFF
+283.225,text 03,field 0x03,--
+283.659,text 0D,field 0x0D,--
+284.139,text 01,lock,UNLOCK
+284.239,text 02,speed,2
+284.339,text 03,field 0x03,--
+284.539,text 06,mileage km,36
+284.645,text 07,battery %,63
+284.744,text 0D,field 0x0D,--
+284.845,text 0E,field 0x0E,--
+284.944,flag 0B,flag 0x0B,03
+285.045,flag 0C,flag 0x0C,03
+285.145,text 0F,radar,Radar OFF
+285.250,text 01,lock,UNLOCK
+285.350,text 02,speed,2
+285.450,text 03,field 0x03,--
+285.665,text 06,mileage km,36
+285.755,text 07,battery %,63
+285.855,text 0D,field 0x0D,--
+285.955,text 0E,field 0x0E,--
+286.056,flag 0B,flag 0x0B,03
+286.155,flag 0C,flag 0x0C,03
+286.200,text 08,field 0x08,
+286.256,text 0F,radar,Radar OFF
+286.306,text 08,field 0x08,
+286.361,text 01,lock,UNLOCK
+286.410,text 08,field 0x08,
+286.460,text 02,speed,3
+286.561,text 03,field 0x03,--
+286.767,text 06,mileage km,36
+286.866,text 07,battery %,63
+286.942,text 08,field 0x08,
+286.967,text 0D,field 0x0D,--
+287.047,text 08,field 0x08,
+287.067,text 0E,field 0x0E,--
+287.167,flag 0B,flag 0x0B,03
+287.267,flag 0C,flag 0x0C,03
+287.362,text 08,field 0x08,
+287.367,text 0F,radar,Radar OFF
+287.467,text 08,field 0x08,
+287.472,text 01,lock,UNLOCK
+287.573,text 02,speed,3
+287.679,text 03,field 0x03,--
+287.878,text 06,mileage km,36
+287.978,text 07,battery %,63
+288.078,text 0D,field 0x0D,--
+288.103,text 08,field 0x08,
+288.178,text 0E,field 0x0E,--
+288.278,flag 0B,flag 0x0B,03
+288.314,text 08,field 0x08,
+288.378,flag 0C,flag 0x0C,03
+288.418,text 08,field 0x08,
+288.478,text 0F,radar,Radar OFF
+288.583,text 01,lock,UNLOCK
+288.683,text 02,speed,3
+288.783,text 03,field 0x03,--
+288.989,text 06,mileage km,36
+289.089,text 07,battery %,63
+289.189,text 0D,field 0x0D,--
+289.289,text 0E,field 0x0E,--
+289.389,flag 0B,flag 0x0B,03
+289.489,flag 0C,flag 0x0C,03
+289.589,text 0F,radar,Radar OFF
+289.694,text 01,lock,UNLOCK
+289.794,text 02,speed,4
+289.894,text 03,field 0x03,--
+290.100,text 06,mileage km,36
+290.200,text 07,battery %,63
+290.300,text 0D,field 0x0D,--
+290.400,text 0E,field 0x0E,--
+290.500,flag 0B,flag 0x0B,03
+290.600,flag 0C,flag 0x0C,03
+290.701,text 0F,radar,Radar OFF
+290.806,text 01,lock,UNLOCK
+290.905,text 02,speed,3
+291.010,text 03,field 0x03,--
+291.211,text 06,mileage km,36
+291.310,text 07,battery %,63
+291.410,text 0D,field 0x0D,--
+291.510,text 0E,field 0x0E,--
+291.610,flag 0B,flag 0x0B,03
+291.710,flag 0C,flag 0x0C,03
+291.811,text 0F,radar,Radar OFF
+291.916,text 01,lock,UNLOCK
+292.021,text 02,speed,4
+292.122,text 03,field 0x03,--
+292.322,text 06,mileage km,36
+292.422,text 07,battery %,63
+292.522,text 0D,field 0x0D,--
+292.622,text 0E,field 0x0E,--
+292.722,flag 0B,flag 0x0B,03
+292.822,flag 0C,flag 0x0C,03
+292.923,text 0F,radar,Radar OFF
+293.028,text 01,lock,UNLOCK
+293.133,text 02,speed,3
+293.233,text 03,field 0x03,--
+293.433,text 06,mileage km,36
+293.533,text 07,battery %,63
+293.633,text 0D,field 0x0D,--
+293.733,text 0E,field 0x0E,--
+293.833,flag 0B,flag 0x0B,03
+293.933,flag 0C,flag 0x0C,03
+294.033,text 0F,radar,Radar OFF
+294.746,text 0D,field 0x0D,--
+295.255,text 01,lock,UNLOCK
+295.354,text 02,speed,4
+295.455,text 03,field 0x03,--
+295.495,text 08,field 0x08,
+295.654,text 06,mileage km,36
+295.726,text 08,field 0x08,
+295.755,text 07,battery %,63
+295.855,text 0D,field 0x0D,--
+295.955,text 0E,field 0x0E,--
+296.055,flag 0B,flag 0x0B,03
+296.124,text 08,field 0x08,
+296.154,flag 0C,flag 0x0C,03
+296.229,text 08,field 0x08,
+296.261,text 0F,radar,Radar OFF
+296.340,text 08,field 0x08,
+296.366,text 01,lock,UNLOCK
+296.445,text 08,field 0x08,
+296.465,text 02,speed,3
+296.566,text 03,field 0x03,--
+296.766,text 06,mileage km,36
+296.866,text 07,battery %,63
+296.966,text 0D,field 0x0D,--
+297.067,text 0E,field 0x0E,--
+297.166,flag 0B,flag 0x0B,03
+297.267,flag 0C,flag 0x0C,03
+297.372,text 0F,radar,Radar OFF
+297.477,text 01,lock,UNLOCK
+297.576,text 02,speed,4
+297.676,text 03,field 0x03,--
+297.876,text 06,mileage km,36
+297.977,text 07,battery %,63
+298.077,text 0D,field 0x0D,--
+298.177,text 0E,field 0x0E,--
+298.276,flag 0B,flag 0x0B,03
+298.383,flag 0C,flag 0x0C,03
+298.484,text 0F,radar,Radar OFF
+298.588,text 01,lock,UNLOCK
+298.688,text 02,speed,4
+298.789,text 03,field 0x03,--
+298.989,text 06,mileage km,36
+299.089,text 07,battery %,63
+299.189,text 0D,field 0x0D,--
+299.289,text 0E,field 0x0E,--
+299.389,flag 0B,flag 0x0B,03
+299.494,flag 0C,flag 0x0C,03
+299.595,text 0F,radar,Radar OFF
+299.699,text 01,lock,UNLOCK
+299.799,text 02,speed,4
+299.899,text 03,field 0x03,--
+300.099,text 06,mileage km,36
+300.199,text 07,battery %,63
+300.299,text 0D,field 0x0D,--
+300.399,text 0E,field 0x0E,--
+300.506,flag 0B,flag 0x0B,03
+300.605,flag 0C,flag 0x0C,03
+300.706,text 0F,radar,Radar OFF
+300.811,text 01,lock,UNLOCK
+300.910,text 02,speed,4
+301.012,text 03,field 0x03,--
+301.211,text 06,mileage km,36
+301.311,text 07,battery %,63
+301.411,text 0D,field 0x0D,--
+301.511,text 0E,field 0x0E,--
+301.616,flag 0B,flag 0x0B,03
+301.716,flag 0C,flag 0x0C,03
+301.817,text 0F,radar,Radar OFF
+301.921,text 01,lock,UNLOCK
+302.021,text 02,speed,4
+302.041,text 08,field 0x08,
+302.121,text 03,field 0x03,--
+302.146,text 08,field 0x08,
+302.252,text 08,field 0x08,
+302.321,text 06,mileage km,36
+302.421,text 07,battery %,63
+302.521,text 0D,field 0x0D,--
+302.626,text 0E,field 0x0E,--
+302.676,text 08,field 0x08,
+302.727,flag 0B,flag 0x0B,03
+302.781,text 08,field 0x08,
+302.826,flag 0C,flag 0x0C,03
+302.887,text 08,field 0x08,
+302.927,text 0F,radar,Radar OFF
+303.031,text 01,lock,UNLOCK
+303.131,text 02,speed,3
+303.233,text 03,field 0x03,--
+303.432,text 06,mileage km,36
+303.532,text 07,battery %,63
+303.637,text 0D,field 0x0D,--
+303.738,text 0E,field 0x0E,--
+303.839,flag 0B,flag 0x0B,03
+303.939,flag 0C,flag 0x0C,03
+304.039,text 0F,radar,Radar OFF
+304.144,text 01,lock,UNLOCK
+304.245,text 02,speed,4
+304.344,text 03,field 0x03,--
+304.544,text 06,mileage km,36
+304.644,text 07,battery %,63
+304.749,text 0D,field 0x0D,--
+304.849,text 0E,field 0x0E,--
+304.950,flag 0B,flag 0x0B,03
+305.049,flag 0C,flag 0x0C,03
+305.150,text 0F,radar,Radar OFF
+305.788,text 07,battery %,63
+306.366,text 01,lock,UNLOCK
+306.467,text 02,speed,4
+306.566,text 03,field 0x03,--
+306.765,text 06,mileage km,36
+306.870,text 07,battery %,63
+307.070,text 0E,field 0x0E,--
+307.171,flag 0B,flag 0x0B,03
+307.270,flag 0C,flag 0x0C,03
+307.371,text 0F,radar,Radar OFF
+307.476,text 01,lock,UNLOCK
+307.575,text 02,speed,4
+307.676,text 03,field 0x03,--
+307.882,text 06,mileage km,36
+307.981,text 07,battery %,63
+308.082,text 0D,field 0x0D,--
+308.182,text 0E,field 0x0E,--
+308.282,flag 0B,flag 0x0B,03
+308.382,flag 0C,flag 0x0C,03
+308.484,text 0F,radar,Radar OFF
+308.588,text 01,lock,UNLOCK
+308.688,text 02,speed,3
+308.788,text 03,field 0x03,--
+308.993,text 06,mileage km,36
+309.093,text 07,battery %,63
+309.193,text 0D,field 0x0D,--
+309.293,text 0E,field 0x0E,--
+309.394,flag 0B,flag 0x0B,03
+309.493,flag 0C,flag 0x0C,03
+309.593,text 0F,radar,Radar OFF
+309.698,text 01,lock,UNLOCK
+309.804,text 02,speed,2
+309.899,text 03,field 0x03,--
+310.104,text 06,mileage km,36
+310.204,text 07,battery %,63
+310.304,text 0D,field 0x0D,--
+310.405,text 0E,field 0x0E,--
+310.505,flag 0B,flag 0x0B,03
+310.605,flag 0C,flag 0x0C,03
+310.706,text 0F,radar,Radar OFF
+310.811,text 01,lock,UNLOCK
+310.911,text 02,speed,0
+311.010,text 03,field 0x03,--
+311.115,text 04,gear,F
+311.215,text 06,mileage km,36
+311.315,text 07,battery %,63
+311.415,text 0D,field 0x0D,--
+311.515,text 0E,field 0x0E,--
+311.616,flag 0B,flag 0x0B,03
+311.715,flag 0C,flag 0x0C,03
+311.816,text 0F,radar,Radar OFF
+311.920,text 01,lock,UNLOCK
+312.020,text 02,speed,0
+312.126,text 03,field 0x03,--
+312.226,text 04,gear,F
+312.326,text 06,mileage km,36
+312.426,text 07,battery %,63
+312.526,text 0D,field 0x0D,--
+312.601,text 08,field 0x08,
+312.627,text 0E,field 0x0E,--
+312.707,text 08,field 0x08,
+312.728,flag 0B,flag 0x0B,03
+312.827,flag 0C,flag 0x0C,03
+312.927,text 0F,radar,Radar OFF
+313.033,text 01,lock,UNLOCK
+313.133,text 02,speed,0
+313.239,text 03,field 0x03,--
+313.339,text 04,gear,F
+313.345,text 08,field 0x08,
+313.439,text 06,mileage km,36
+313.450,text 08,field 0x08,
+313.539,text 07,battery %,63
+313.641,text 0D,field 0x0D,--
+313.740,text 0E,field 0x0E,--
+313.840,flag 0B,flag 0x0B,03
+313.940,flag 0C,flag 0x0C,03
+314.041,text 0F,radar,Radar OFF
+314.145,text 01,lock,UNLOCK
+314.250,text 02,speed,0
+314.351,text 03,field 0x03,--
+314.450,text 04,gear,F
+314.550,text 06,mileage km,36
+314.651,text 07,battery %,63
+314.751,text 0D,field 0x0D,--
+314.851,text 0E,field 0x0E,--
+314.952,flag 0B,flag 0x0B,03
+315.051,flag 0C,flag 0x0C,03
+315.152,text 0F,radar,Radar OFF
+315.262,text 01,lock,UNLOCK
+315.351,text 08,field 0x08,
+315.362,text 02,speed,1
+315.456,text 08,field 0x08,
+315.462,text 03,field 0x03,--
+315.562,text 08,field 0x08,
+315.663,text 06,mileage km,36
+315.763,text 07,battery %,63
+315.863,text 0D,field 0x0D,--
+315.963,text 0E,field 0x0E,--
+316.063,flag 0B,flag 0x0B,03
+316.163,flag 0C,flag 0x0C,03
+316.263,text 0F,radar,Radar OFF
+317.464,text 08,field 0x08,
+317.485,text 01,lock,UNLOCK
+317.570,text 08,field 0x08,
+317.584,text 02,speed,0
+317.675,text 08,field 0x08,
+317.684,text 03,field 0x03,--
+317.885,text 06,mileage km,36
+317.985,text 07,battery %,63
+318.085,text 0D,field 0x0D,--
+318.186,text 0E,field 0x0E,--
+318.285,flag 0B,flag 0x0B,03
+318.385,flag 0C,flag 0x0C,03
+318.491,text 0F,radar,Radar OFF
+318.596,text 01,lock,UNLOCK
+318.695,text 02,speed,1
+318.795,text 03,field 0x03,--
+318.996,text 06,mileage km,36
+319.096,text 07,battery %,63
+319.196,text 0D,field 0x0D,--
+319.295,text 0E,field 0x0E,--
+319.396,flag 0B,flag 0x0B,03
+319.500,flag 0C,flag 0x0C,03
+319.602,text 0F,radar,Radar OFF
+319.707,text 01,lock,UNLOCK
+319.807,text 02,speed,1
+319.907,text 03,field 0x03,--
+320.108,text 06,mileage km,36
+320.208,text 07,battery %,63
+320.307,text 0D,field 0x0D,--
+320.408,text 0E,field 0x0E,--
+320.508,flag 0B,flag 0x0B,03
+320.613,flag 0C,flag 0x0C,03
+320.713,text 0F,radar,Radar OFF
+320.818,text 01,lock,UNLOCK
+320.918,text 02,speed,1
+321.018,text 03,field 0x03,--
+321.218,text 06,mileage km,36
+321.318,text 07,battery %,63
+321.418,text 0D,field 0x0D,--
+321.518,text 0E,field 0x0E,--
+321.623,flag 0B,flag 0x0B,03
+321.723,flag 0C,flag 0x0C,03
+321.824,text 0F,radar,Radar OFF
+321.929,text 01,lock,UNLOCK
+322.029,text 02,speed,1
+322.129,text 03,field 0x03,--
+322.330,text 06,mileage km,36
+322.430,text 07,battery %,63
+322.530,text 0D,field 0x0D,--
+322.630,text 0E,field 0x0E,--
+322.735,flag 0B,flag 0x0B,03
+322.836,flag 0C,flag 0x0C,03
+322.936,text 0F,radar,Radar OFF
+323.040,text 01,lock,UNLOCK
+323.140,text 02,speed,1
+323.240,text 03,field 0x03,--
+323.440,text 06,mileage km,36
+323.540,text 07,battery %,63
+323.640,text 0D,field 0x0D,--
+323.745,text 0E,field 0x0E,--
+323.845,flag 0B,flag 0x0B,03
+323.945,flag 0C,flag 0x0C,03
+324.046,text 0F,radar,Radar OFF
+324.152,text 01,lock,UNLOCK
+324.251,text 02,speed,1
+324.351,text 03,field 0x03,--
+324.552,text 06,mileage km,36
+324.652,text 07,battery %,63
+324.753,text 0D,field 0x0D,--
+324.857,text 0E,field 0x0E,--
+324.957,flag 0B,flag 0x0B,03
+325.058,flag 0C,flag 0x0C,03
+325.158,text 0F,radar,Radar OFF
+325.262,text 01,lock,UNLOCK
+325.362,text 02,speed,2
+325.462,text 03,field 0x03,--
+325.662,text 06,mileage km,36
+325.763,text 07,battery %,63
+325.868,text 0D,field 0x0D,--
+325.912,text 08,field 0x08,
+325.967,text 0E,field 0x0E,--
+326.017,text 08,field 0x08,
+326.069,flag 0B,flag 0x0B,03
+326.123,text 08,field 0x08,
+326.168,flag 0C,flag 0x0C,03
+326.268,text 0F,radar,Radar OFF
+326.373,text 01,lock,UNLOCK
+326.473,text 02,speed,1
+326.542,text 08,field 0x08,
+326.573,text 03,field 0x03,--
+326.648,text 08,field 0x08,
+326.753,text 08,field 0x08,
+326.774,text 06,mileage km,36
+326.879,text 07,battery %,63
+326.979,text 0D,field 0x0D,--
+327.079,text 0E,field 0x0E,--
+327.180,flag 0B,flag 0x0B,03
+327.280,flag 0C,flag 0x0C,03
+327.380,text 0F,radar,Radar OFF
+327.910,text 06,mileage km,36
+328.490,text 0F,radar,Radar OFF
+328.595,text 01,lock,UNLOCK
+328.694,text 02,speed,2
+328.794,text 03,field 0x03,--
+329.000,text 06,mileage km,36
+329.099,text 07,battery %,63
+329.200,text 0D,field 0x0D,--
+329.299,text 0E,field 0x0E,--
+329.399,flag 0B,flag 0x0B,03
+329.500,flag 0C,flag 0x0C,03
+329.600,text 0F,radar,Radar OFF
+329.705,text 01,lock,UNLOCK
+329.804,text 02,speed,2
+329.921,text 03,field 0x03,--
+330.109,text 06,mileage km,36
+330.210,text 07,battery %,63
+330.309,text 0D,field 0x0D,--
+330.410,text 0E,field 0x0E,--
+330.509,flag 0B,flag 0x0B,03
+330.609,flag 0C,flag 0x0C,03
+330.711,text 0F,radar,Radar OFF
+330.816,text 01,lock,UNLOCK
+330.916,text 02,speed,2
+331.016,text 03,field 0x03,--
+331.220,text 06,mileage km,36
+331.321,text 07,battery %,63
+331.421,text 0D,field 0x0D,--
+331.521,text 0E,field 0x0E,--
+331.620,flag 0B,flag 0x0B,03
+331.721,flag 0C,flag 0x0C,03
+331.821,text 0F,radar,Radar OFF
+331.933,text 01,lock,UNLOCK
+332.026,text 02,speed,2
+332.126,text 03,field 0x03,--
+332.331,text 06,mileage km,36
+332.431,text 07,battery %,63
+332.531,text 0D,field 0x0D,--
+332.631,text 0E,field 0x0E,--
+332.732,flag 0B,flag 0x0B,03
+332.831,flag 0C,flag 0x0C,03
+332.931,text 0F,radar,Radar OFF
+333.037,text 01,lock,UNLOCK
+333.136,text 02,speed,2
+333.242,text 03,field 0x03,--
+333.442,text 06,mileage km,36
+333.542,text 07,battery %,63
+333.642,text 0D,field 0x0D,--
+333.743,text 0E,field 0x0E,--
+333.842,flag 0B,flag 0x0B,03
+333.946,flag 0C,flag 0x0C,03
+334.042,text 0F,radar,Radar OFF
+334.147,text 01,lock,UNLOCK
+334.247,text 02,speed,2
+334.352,text 03,field 0x03,--
+334.552,text 06,mileage km,36
+334.652,text 07,battery %,63
+334.752,text 0D,field 0x0D,--
+334.852,text 0E,field 0x0E,--
+334.952,flag 0B,flag 0x0B,03
+335.052,flag 0C,flag 0x0C,03
+335.153,text 0F,radar,Radar OFF
+335.257,text 01,lock,UNLOCK
+335.363,text 02,speed,2
+335.464,text 03,field 0x03,--
+335.664,text 06,mileage km,36
+335.764,text 07,battery %,63
+335.834,text 08,field 0x08,
+335.864,text 0D,field 0x0D,--
+335.955,text 08,field 0x08,
+335.964,text 0E,field 0x0E,--
+336.064,flag 0B,flag 0x0B,03
+336.164,flag 0C,flag 0x0C,03
+336.265,text 0F,radar,Radar OFF
+336.374,text 01,lock,UNLOCK
+336.475,text 02,speed,1
+336.574,text 03,field 0x03,--
+336.774,text 06,mileage km,36
+336.874,text 07,battery %,63
+336.974,text 0D,field 0x0D,--
+337.074,text 0E,field 0x0E,--
+337.174,flag 0B,flag 0x0B,03
+337.274,flag 0C,flag 0x0C,03
+337.375,text 0F,radar,Radar OFF
+337.485,text 01,lock,UNLOCK
+337.585,text 02,speed,1
+337.686,text 03,field 0x03,--
+337.886,text 06,mileage km,36
+337.986,text 07,battery %,63
+338.086,text 0D,field 0x0D,--
+338.155,text 08,field 0x08,
+338.186,text 0E,field 0x0E,--
+338.261,text 08,field 0x08,
+338.286,flag 0B,flag 0x0B,03
+338.366,text 08,field 0x08,
+338.387,flag 0C,flag 0x0C,03
+338.472,text 08,field 0x08,
+338.493,text 0F,radar,Radar OFF
+338.581,text 08,field 0x08,
+338.597,text 01,lock,UNLOCK
+338.687,text 08,field 0x08,
+339.707,text 01,lock,UNLOCK
+339.806,text 02,speed,1
+339.907,text 03,field 0x03,--
+340.107,text 06,mileage km,36
+340.207,text 07,battery %,63
+340.307,text 0D,field 0x0D,--
+340.372,text 08,field 0x08,
+340.407,text 0E,field 0x0E,--
+340.479,text 08,field 0x08,
+340.508,flag 0B,flag 0x0B,03
+340.583,text 08,field 0x08,
+340.613,flag 0C,flag 0x0C,03
+340.693,text 08,field 0x08,
+340.715,text 0F,radar,Radar OFF
+340.819,text 01,lock,UNLOCK
+340.919,text 02,speed,1
+341.018,text 03,field 0x03,--
+341.219,text 06,mileage km,36
+341.319,text 07,battery %,63
+341.418,text 0D,field 0x0D,--
+341.519,text 0E,field 0x0E,--
+341.618,flag 0B,flag 0x0B,03
+341.723,flag 0C,flag 0x0C,03
+341.824,text 0F,radar,Radar OFF
+341.929,text 01,lock,UNLOCK
+342.029,text 02,speed,0
+342.130,text 03,field 0x03,--
+342.229,text 04,gear,F
+342.330,text 06,mileage km,36
+342.430,text 07,battery %,63
+342.530,text 0D,field 0x0D,--
+342.630,text 0E,field 0x0E,--
+342.735,flag 0B,flag 0x0B,03
+342.835,flag 0C,flag 0x0C,03
+342.935,text 0F,radar,Radar OFF
+343.040,text 01,lock,UNLOCK
+343.140,text 02,speed,0
+343.241,text 03,field 0x03,--
+343.340,text 04,gear,F
+343.440,text 06,mileage km,36
+343.540,text 07,battery %,63
+343.640,text 0D,field 0x0D,--
+343.740,text 0E,field 0x0E,--
+343.847,flag 0B,flag 0x0B,03
+343.946,flag 0C,flag 0x0C,03
+344.046,text 0F,radar,Radar OFF
+344.151,text 01,lock,UNLOCK
+344.252,text 02,speed,0
+344.353,text 03,field 0x03,--
+344.452,text 04,gear,F
+344.552,text 06,mileage km,36
+344.653,text 07,battery %,63
+344.752,text 0D,field 0x0D,--
+344.858,text 0E,field 0x0E,--
+344.958,flag 0B,flag 0x0B,03
+345.058,flag 0C,flag 0x0C,03
+345.159,text 0F,radar,Radar OFF
+345.263,text 01,lock,UNLOCK
+345.364,text 02,speed,0
+345.463,text 03,field 0x03,--
+345.563,text 04,gear,F
+345.663,text 06,mileage km,36
+345.763,text 07,battery %,63
+345.863,text 0D,field 0x0D,--
+345.968,text 0E,field 0x0E,--
+346.068,flag 0B,flag 0x0B,03
+346.168,flag 0C,flag 0x0C,03
+346.269,text 0F,radar,Radar OFF
+346.373,text 01,lock,UNLOCK
+346.473,text 02,speed,0
+346.574,text 03,field 0x03,--
+346.674,text 04,gear,F
+346.774,text 06,mileage km,36
+346.874,text 07,battery %,63
+346.979,text 0D,field 0x0D,--
+347.080,text 0E,field 0x0E,--
+347.181,flag 0B,flag 0x0B,03
+347.280,flag 0C,flag 0x0C,03
+347.381,text 0F,radar,Radar OFF
+347.485,text 01,lock,UNLOCK
+347.586,text 02,speed,0
+347.685,text 03,field 0x03,--
+347.786,text 04,gear,F
+347.885,text 06,mileage km,36
+347.990,text 07,battery %,63
+348.091,text 0D,field 0x0D,--
+348.191,text 0E,field 0x0E,--
+348.291,flag 0B,flag 0x0B,03
+348.391,flag 0C,flag 0x0C,03
+348.492,text 0F,radar,Radar OFF
+348.598,text 01,lock,UNLOCK
+348.698,text 02,speed,0
+348.799,text 03,field 0x03,--
+348.898,text 04,gear,F
+348.998,text 06,mileage km,36
+349.104,text 07,battery %,63
+349.205,text 0D,field 0x0D,--
+349.304,text 0E,field 0x0E,--
+349.404,flag 0B,flag 0x0B,03
+349.504,flag 0C,flag 0x0C,03
+349.605,text 0F,radar,Radar OFF
+350.035,text 04,gear,F
+350.820,text 01,lock,UNLOCK
+350.919,text 02,speed,0
+351.019,text 03,field 0x03,--
+351.119,text 04,gear,F
+351.224,text 06,mileage km,36
+351.325,text 07,battery %,63
+351.425,text 0D,field 0x0D,--
+351.525,text 0E,field 0x0E,--
+351.625,flag 0B,flag 0x0B,03
+351.725,flag 0C,flag 0x0C,03
+351.826,text 0F,radar,Radar OFF
+351.931,text 01,lock,UNLOCK
+352.046,text 02,speed,0
+352.131,text 03,field 0x03,--
+352.235,text 04,gear,F
+352.337,text 06,mileage km,36
+352.436,text 07,battery %,63
+352.537,text 0D,field 0x0D,--
+352.636,text 0E,field 0x0E,--
+352.737,flag 0B,flag 0x0B,03
+352.837,flag 0C,flag 0x0C,03
+352.937,text 0F,radar,Radar OFF
+353.042,text 01,lock,UNLOCK
+353.141,text 02,speed,0
+353.242,text 03,field 0x03,--
+353.347,text 04,gear,F
+353.447,text 06,mileage km,36
+353.548,text 07,battery %,63
+353.648,text 0D,field 0x0D,--
+353.748,text 0E,field 0x0E,--
+353.848,flag 0B,flag 0x0B,03
+353.948,flag 0C,flag 0x0C,03
+354.058,text 0F,radar,Radar OFF
+354.153,text 01,lock,UNLOCK
+354.253,text 02,speed,0
+354.358,text 03,field 0x03,--
+354.458,text 04,gear,F
+354.558,text 06,mileage km,36
+354.659,text 07,battery %,63
+354.759,text 0D,field 0x0D,--
+354.859,text 0E,field 0x0E,--
+354.959,flag 0B,flag 0x0B,03
+355.059,flag 0C,flag 0x0C,03
+355.160,text 0F,radar,Radar OFF
+355.264,text 01,lock,UNLOCK
+355.364,text 02,speed,0
+355.469,text 03,field 0x03,--
+355.569,text 04,gear,F
+355.669,text 06,mileage km,36
+355.770,text 07,battery %,63
+355.870,text 0D,field 0x0D,--
+355.970,text 0E,field 0x0E,--
+356.070,flag 0B,flag 0x0B,03
+356.170,flag 0C,flag 0x0C,03
+356.270,text 0F,radar,Radar OFF
+356.375,text 01,lock,UNLOCK
+356.480,text 02,speed,0
+356.580,text 03,field 0x03,--
+356.680,text 04,gear,F
+356.781,text 06,mileage km,36
+356.881,text 07,battery %,63
+356.981,text 0D,field 0x0D,--
+357.081,text 0E,field 0x0E,--
+357.181,flag 0B,flag 0x0B,03
+357.281,flag 0C,flag 0x0C,03
+357.382,text 0F,radar,Radar OFF
+357.487,text 01,lock,UNLOCK
+357.591,text 02,speed,0
+357.691,text 03,field 0x03,--
+357.791,text 04,gear,F
+357.891,text 06,mileage km,36
+357.992,text 07,battery %,63
+358.093,text 0D,field 0x0D,--
+358.192,text 0E,field 0x0E,--
+358.292,flag 0B,flag 0x0B,03
+358.392,flag 0C,flag 0x0C,03
+358.493,text 0F,radar,Radar OFF
+358.603,text 01,lock,UNLOCK
+358.702,text 02,speed,0
+358.803,text 03,field 0x03,--
+358.902,text 04,gear,B
+359.003,text 06,mileage km,36
+359.104,text 07,battery %,63
+359.203,text 0D,field 0x0D,--
+359.304,text 0E,field 0x0E,--
+359.404,flag 0B,flag 0x0B,03
+359.503,flag 0C,flag 0x0C,03
+359.610,text 0F,radar,Radar OFF
+359.715,text 01,lock,UNLOCK
+359.814,text 02,speed,0
+359.914,text 03,field 0x03,--
+360.014,text 04,gear,B
+360.115,text 06,mileage km,36
+360.214,text 07,battery %,63
+360.314,text 0D,field 0x0D,--
+360.414,text 0E,field 0x0E,--
+360.514,flag 0B,flag 0x0B,03
+360.614,flag 0C,flag 0x0C,03
+360.720,text 0F,radar,Radar OFF
+360.821,text 01,lock,UNLOCK
+360.921,text 02,speed,0
+361.021,text 03,field 0x03,--
+361.936,text 01,lock,UNLOCK
+362.035,text 02,speed,0
+362.136,text 03,field 0x03,--
+362.236,text 04,gear,B
+362.336,text 06,mileage km,36
+362.435,text 07,battery %,63
+362.535,text 0D,field 0x0D,--
+362.636,text 0E,field 0x0E,--
+362.735,flag 0B,flag 0x0B,03
+362.842,flag 0C,flag 0x0C,03
+362.943,text 0F,radar,Radar OFF
+363.047,text 01,lock,UNLOCK
+363.146,text 02,speed,0
+363.246,text 03,field 0x03,--
+363.346,text 04,gear,B
+363.447,text 06,mileage km,36
+363.548,text 07,battery %,63
+363.647,text 0D,field 0x0D,--
+363.748,text 0E,field 0x0E,--
+363.852,flag 0B,flag 0x0B,03
+363.954,flag 0C,flag 0x0C,03
+364.053,text 0F,radar,Radar OFF
+364.158,text 01,lock,UNLOCK
+364.257,text 02,speed,0
+364.358,text 03,field 0x03,--
+364.458,text 04,gear,B
+364.558,text 06,mileage km,36
+364.658,text 07,battery %,63
+364.758,text 0D,field 0x0D,--
+364.858,text 0E,field 0x0E,--
+364.963,flag 0B,flag 0x0B,03
+365.063,flag 0C,flag 0x0C,03
+365.165,text 0F,radar,Radar OFF
+365.269,text 01,lock,UNLOCK
+365.369,text 02,speed,0
+365.469,text 03,field 0x03,--
+365.569,text 04,gear,B
+365.670,text 06,mileage km,36
+365.770,text 07,battery %,63
+365.870,text 0D,field 0x0D,--
+365.975,text 0E,field 0x0E,--
+366.075,flag 0B,flag 0x0B,03
+366.176,flag 0C,flag 0x0C,03
+366.275,text 0F,radar,Radar OFF
+366.380,text 01,lock,UNLOCK
+366.480,text 02,speed,0
+366.580,text 03,field 0x03,--
+366.680,text 04,gear,B
+366.780,text 06,mileage km,36
+366.880,text 07,battery %,63
+366.980,text 0D,field 0x0D,--
+367.085,text 0E,field 0x0E,--
+367.186,flag 0B,flag 0x0B,03
+367.285,flag 0C,flag 0x0C,03
+367.386,text 0F,radar,Radar OFF
+367.491,text 01,lock,UNLOCK
+367.591,text 02,speed,0
+367.691,text 03,field 0x03,--
+367.791,text 04,gear,B
+367.892,text 06,mileage km,36
+367.992,text 07,battery %,63
+368.097,text 0D,field 0x0D,--
+368.197,text 0E,field 0x0E,--
+368.297,flag 0B,flag 0x0B,03
+368.398,flag 0C,flag 0x0C,03
+368.498,text 0F,radar,Radar OFF
+368.603,text 01,lock,UNLOCK
+368.702,text 02,speed,0
+368.802,text 03,field 0x03,--
+368.903,text 04,gear,B
+369.002,text 06,mileage km,36
+369.102,text 07,battery %,63
+369.207,text 0D,field 0x0D,--
+369.307,text 0E,field 0x0E,--
+369.407,flag 0B,flag 0x0B,03
+369.507,flag 0C,flag 0x0C,03
+369.609,text 0F,radar,Radar OFF
+369.713,text 01,lock,UNLOCK
+369.813,text 02,speed,0
+369.913,text 03,field 0x03,--
+370.013,text 04,gear,B
+370.114,text 06,mileage km,36
+370.220,text 07,battery %,63
+370.319,text 0D,field 0x0D,--
+370.420,text 0E,field 0x0E,--
+370.519,flag 0B,flag 0x0B,03
+370.620,flag 0C,flag 0x0C,03
+370.720,text 0F,radar,Radar OFF
+370.826,text 01,lock,UNLOCK
+370.925,text 02,speed,0
+371.025,text 03,field 0x03,--
+371.126,text 04,gear,B
+371.230,text 06,mileage km,36
+371.330,text 07,battery %,63
+371.430,text 0D,field 0x0D,--
+371.530,text 0E,field 0x0E,--
+371.630,flag 0B,flag 0x0B,03
+371.730,flag 0C,flag 0x0C,03
+371.830,text 0F,radar,Radar OFF
+372.160,text 03,field 0x03,--
+373.045,text 01,lock,UNLOCK
+373.144,text 02,speed,0
+373.245,text 03,field 0x03,--
+373.349,text 04,gear,B
+373.549,text 07,battery %,63
+373.650,text 0D,field 0x0D,--
+373.749,text 0E,field 0x0E,--
+373.849,flag 0B,flag 0x0B,03
+373.949,flag 0C,flag 0x0C,03
+374.052,text 0F,radar,Radar OFF
+374.173,text 01,lock,UNLOCK
+374.256,text 02,speed,1
+374.356,text 03,field 0x03,--
+374.561,text 06,mileage km,36
+374.660,text 07,battery %,63
+374.761,text 0D,field 0x0D,--
+374.861,text 0E,field 0x0E,--
+374.960,flag 0B,flag 0x0B,03
+375.061,flag 0C,flag 0x0C,03
+375.161,text 0F,radar,Radar OFF
+375.266,text 01,lock,UNLOCK
+375.366,text 02,speed,1
+375.471,text 03,field 0x03,--
+375.671,text 06,mileage km,36
+375.771,text 07,battery %,63
+375.871,text 0D,field 0x0D,--
+375.970,text 0E,field 0x0E,--
+376.071,flag 0B,flag 0x0B,03
+376.183,flag 0C,flag 0x0C,03
+376.271,text 0F,radar,Radar OFF
+376.376,text 01,lock,UNLOCK
+376.476,text 02,speed,1
+376.582,text 03,field 0x03,--
+376.782,text 06,mileage km,36
+376.882,text 07,battery %,63
+376.982,text 0D,field 0x0D,--
+377.082,text 0E,field 0x0E,--
+377.182,flag 0B,flag 0x0B,03
+377.282,flag 0C,flag 0x0C,03
+377.382,text 0F,radar,Radar OFF
+377.487,text 01,lock,UNLOCK
+377.594,text 02,speed,1
+377.693,text 03,field 0x03,--
+377.893,text 06,mileage km,36
+377.993,text 07,battery %,63
+378.093,text 0D,field 0x0D,--
+378.194,text 0E,field 0x0E,--
+378.293,flag 0B,flag 0x0B,03
+378.393,flag 0C,flag 0x0C,03
+378.494,text 0F,radar,Radar OFF
+378.598,text 01,lock,UNLOCK
+378.704,text 02,speed,1
+378.804,text 03,field 0x03,--
+379.004,text 06,mileage km,36
+379.104,text 07,battery %,63
+379.204,text 0D,field 0x0D,--
+379.305,text 0E,field 0x0E,--
+379.404,flag 0B,flag 0x0B,03
+379.504,flag 0C,flag 0x0C,03
+379.605,text 0F,radar,Radar OFF
+379.716,text 01,lock,UNLOCK
+379.816,text 02,speed,1
+379.915,text 03,field 0x03,--
+380.115,text 06,mileage km,36
+380.215,text 07,battery %,63
+380.315,text 0D,field 0x0D,--
+380.415,text 0E,field 0x0E,--
+380.515,flag 0B,flag 0x0B,03
+380.615,flag 0C,flag 0x0C,03
+380.716,text 0F,radar,Radar OFF
+380.827,text 01,lock,UNLOCK
+380.927,text 02,speed,1
+381.027,text 03,field 0x03,--
+381.227,text 06,mileage km,36
+381.328,text 07,battery %,63
+381.427,text 0D,field 0x0D,--
+381.527,text 0E,field 0x0E,--
+381.627,flag 0B,flag 0x0B,03
+381.727,flag 0C,flag 0x0C,03
+381.833,text 0F,radar,Radar OFF
+381.938,text 01,lock,UNLOCK
+382.039,text 02,speed,1
+382.138,text 03,field 0x03,--
+382.338,text 06,mileage km,36
+382.438,text 07,battery %,63
+382.538,text 0D,field 0x0D,--
+382.638,text 0E,field 0x0E,--
+382.738,flag 0B,flag 0x0B,03
+382.844,flag 0C,flag 0x0C,03
+382.946,text 0F,radar,Radar OFF
+384.058,text 0F,radar,Radar OFF
+384.160,text 01,lock,UNLOCK
+384.259,text 02,speed,1
+384.359,text 03,field 0x03,--
+384.560,text 06,mileage km,36
+384.661,text 07,battery %,63
+384.760,text 0D,field 0x0D,--
+384.965,flag 0B,flag 0x0B,03
+385.065,flag 0C,flag 0x0C,03
+385.166,text 0F,radar,Radar OFF
+385.272,text 01,lock,UNLOCK
+385.371,text 02,speed,1
+385.472,text 03,field 0x03,--
+385.672,text 06,mileage km,36
+385.772,text 07,battery %,63
+385.871,text 0D,field 0x0D,--
+385.971,text 0E,field 0x0E,--
+386.078,flag 0B,flag 0x0B,03
+386.176,flag 0C,flag 0x0C,03
+386.277,text 0F,radar,Radar OFF
+386.382,text 01,lock,UNLOCK
+386.481,text 02,speed,1
+386.582,text 03,field 0x03,--
+386.782,text 06,mileage km,36
+386.882,text 07,battery %,63
+386.982,text 0D,field 0x0D,--
+387.087,text 0E,field 0x0E,--
+387.187,flag 0B,flag 0x0B,03
+387.287,flag 0C,flag 0x0C,03
+387.387,text 0F,radar,Radar OFF
+387.493,text 01,lock,UNLOCK
+387.593,text 02,speed,1
+387.693,text 03,field 0x03,--
+387.893,text 06,mileage km,36
+387.993,text 07,battery %,63
+388.093,text 0D,field 0x0D,--
+388.198,text 0E,field 0x0E,--
+388.298,flag 0B,flag 0x0B,03
+388.398,flag 0C,flag 0x0C,03
+388.498,text 0F,radar,Radar OFF
+388.603,text 01,lock,UNLOCK
+388.705,text 02,speed,1
+388.803,text 03,field 0x03,--
+389.003,text 06,mileage km,36
+389.103,text 07,battery %,63
+389.210,text 0D,field 0x0D,--
+389.310,text 0E,field 0x0E,--
+389.410,flag 0B,flag 0x0B,03
+389.510,flag 0C,flag 0x0C,03
+389.611,text 0F,radar,Radar OFF
+389.717,text 01,lock,UNLOCK
+389.817,text 02,speed,1
+389.916,text 03,field 0x03,--
+390.116,text 06,mileage km,36
+390.217,text 07,battery %,63
+390.321,text 0D,field 0x0D,--
+390.421,text 0E,field 0x0E,--
+390.521,flag 0B,flag 0x0B,03
+390.621,flag 0C,flag 0x0C,03
+390.722,text 0F,radar,Radar OFF
+390.827,text 01,lock,UNLOCK
+390.926,text 02,speed,1
+391.026,text 03,field 0x03,--
+391.227,text 06,mileage km,36
+391.331,text 07,battery %,63
+391.432,text 0D,field 0x0D,--
+391.532,text 0E,field 0x0E,--
+391.633,flag 0B,flag 0x0B,03
+391.732,flag 0C,flag 0x0C,03
+391.833,text 0F,radar,Radar OFF
+391.938,text 01,lock,UNLOCK
+392.039,text 02,speed,1
+392.138,text 03,field 0x03,--
+392.344,text 06,mileage km,36
+392.444,text 07,battery %,63
+392.544,text 0D,field 0x0D,--
+392.644,text 0E,field 0x0E,--
+392.744,flag 0B,flag 0x0B,03
+392.844,flag 0C,flag 0x0C,03
+392.945,text 0F,radar,Radar OFF
+393.051,text 01,lock,UNLOCK
+393.150,text 02,speed,1
+393.250,text 03,field 0x03,--
+393.456,text 06,mileage km,36
+393.556,text 07,battery %,63
+393.656,text 0D,field 0x0D,--
+393.757,text 0E,field 0x0E,--
+393.856,flag 0B,flag 0x0B,03
+393.956,flag 0C,flag 0x0C,03
+394.057,text 0F,radar,Radar OFF
+395.168,text 0F,radar,Radar OFF
+395.272,text 01,lock,UNLOCK
+395.371,text 02,speed,1
+395.471,text 03,field 0x03,--
+395.677,text 06,mileage km,36
+395.778,text 07,battery %,63
+395.878,text 0D,field 0x0D,--
+395.977,text 0E,field 0x0E,--
+396.078,flag 0B,flag 0x0B,03
+396.178,flag 0C,flag 0x0C,03
+396.298,text 0F,radar,Radar OFF
+396.383,text 01,lock,UNLOCK
+396.483,text 02,speed,1
+396.587,text 03,field 0x03,--
+396.787,text 06,mileage km,36
+396.887,text 07,battery %,63
+396.987,text 0D,field 0x0D,--
+397.088,text 0E,field 0x0E,--
+397.188,flag 0B,flag 0x0B,03
+397.288,flag 0C,flag 0x0C,03
+397.388,text 0F,radar,Radar OFF
+397.493,text 01,lock,UNLOCK
+397.593,text 02,speed,1
+397.698,text 03,field 0x03,--
+397.899,text 06,mileage km,36
+397.999,text 07,battery %,63
+398.099,text 0D,field 0x0D,--
+398.199,text 0E,field 0x0E,--
+398.310,flag 0B,flag 0x0B,03
+398.399,flag 0C,flag 0x0C,03
+398.500,text 0F,radar,Radar OFF
+398.604,text 01,lock,UNLOCK
+398.709,text 02,speed,1
+398.809,text 03,field 0x03,--
+399.009,text 06,mileage km,36
+399.111,text 07,battery %,63
+399.210,text 0D,field 0x0D,--
+399.310,text 0E,field 0x0E,--
+399.410,flag 0B,flag 0x0B,03
+399.510,flag 0C,flag 0x0C,03
+399.610,text 0F,radar,Radar OFF
+399.715,text 01,lock,UNLOCK
+399.820,text 02,speed,1
+399.920,text 03,field 0x03,--
+400.121,text 06,mileage km,36
+400.221,text 07,battery %,63
+400.325,text 0D,field 0x0D,--
+400.421,text 0E,field 0x0E,--
+400.521,flag 0B,flag 0x0B,03
+400.621,flag 0C,flag 0x0C,03
+400.722,text 0F,radar,Radar OFF
+400.831,text 01,lock,UNLOCK
+400.931,text 02,speed,1
+401.031,text 03,field 0x03,--
+401.231,text 06,mileage km,36
+401.332,text 07,battery %,63
+401.432,text 0D,field 0x0D,--
+401.532,text 0E,field 0x0E,--
+401.633,flag 0B,flag 0x0B,03
+401.732,flag 0C,flag 0x0C,03
+401.833,text 0F,radar,Radar OFF
+401.943,text 01,lock,UNLOCK
+402.042,text 02,speed,1
+402.142,text 03,field 0x03,--
+402.343,text 06,mileage km,36
+402.443,text 07,battery %,63
+402.543,text 0D,field 0x0D,--
+402.643,text 0E,field 0x0E,--
+402.743,flag 0B,flag 0x0B,03
+402.844,flag 0C,flag 0x0C,03
+402.949,text 0F,radar,Radar OFF
+403.054,text 01,lock,UNLOCK
+403.153,text 02,speed,1
+403.253,text 03,field 0x03,--
+403.453,text 06,mileage km,36
+403.554,text 07,battery %,63
+403.654,text 0D,field 0x0D,--
+403.754,text 0E,field 0x0E,--
+403.854,flag 0B,flag 0x0B,03
+403.959,flag 0C,flag 0x0C,03
+404.061,text 0F,radar,Radar OFF
+404.166,text 01,lock,UNLOCK
+404.266,text 02,speed,1
+404.366,text 03,field 0x03,--
+404.568,text 06,mileage km,36
+404.667,text 07,battery %,63
+404.767,text 0D,field 0x0D,--
+404.867,text 0E,field 0x0E,--
+404.967,flag 0B,flag 0x0B,03
+405.073,flag 0C,flag 0x0C,03
+405.173,text 0F,radar,Radar OFF
+405.673,text 06,mileage km,36
+406.388,text 01,lock,UNLOCK
+406.487,text 02,speed,1
+406.587,text 03,field 0x03,--
+406.787,text 06,mileage km,36
+406.888,text 07,battery %,63
+406.987,text 0D,field 0x0D,--
+407.087,text 0E,field 0x0E,--
+407.192,flag 0B,flag 0x0B,03
+407.293,flag 0C,flag 0x0C,03
+407.394,text 0F,radar,Radar OFF
+407.498,text 01,lock,UNLOCK
+407.598,text 02,speed,1
+407.698,text 03,field 0x03,--
+407.898,text 06,mileage km,36
+407.998,text 07,battery %,63
+408.099,text 0D,field 0x0D,--
+408.203,text 0E,field 0x0E,--
+408.303,flag 0B,flag 0x0B,03
+408.402,flag 0C,flag 0x0C,03
+408.504,text 0F,radar,Radar OFF
+408.609,text 01,lock,UNLOCK
+408.709,text 02,speed,1
+408.809,text 03,field 0x03,--
+409.010,text 06,mileage km,36
+409.110,text 07,battery %,63
+409.210,text 0D,field 0x0D,--
+409.315,text 0E,field 0x0E,--
+409.415,flag 0B,flag 0x0B,03
+409.515,flag 0C,flag 0x0C,03
+409.616,text 0F,radar,Radar OFF
+409.720,text 01,lock,UNLOCK
+409.820,text 02,speed,1
+409.920,text 03,field 0x03,--
+410.120,text 06,mileage km,36
+410.220,text 07,battery %,63
+410.325,text 0D,field 0x0D,--
+410.425,text 0E,field 0x0E,--
+410.525,flag 0B,flag 0x0B,03
+410.625,flag 0C,flag 0x0C,03
+410.726,text 0F,radar,Radar OFF
+410.831,text 01,lock,UNLOCK
+410.931,text 02,speed,1
+411.031,text 03,field 0x03,--
+411.232,text 06,mileage km,36
+411.333,text 07,battery %,63
+411.437,text 0D,field 0x0D,--
+411.537,text 0E,field 0x0E,--
+411.637,flag 0B,flag 0x0B,03
+411.738,flag 0C,flag 0x0C,03
+411.838,text 0F,radar,Radar OFF
+411.943,text 01,lock,UNLOCK
+412.042,text 02,speed,1
+412.142,text 03,field 0x03,--
+412.343,text 06,mileage km,36
+412.448,text 07,battery %,63
+412.547,text 0D,field 0x0D,--
+412.647,text 0E,field 0x0E,--
+412.747,flag 0B,flag 0x0B,03
+412.847,flag 0C,flag 0x0C,03
+412.949,text 0F,radar,Radar OFF
+413.053,text 01,lock,UNLOCK
+413.153,text 02,speed,1
+413.253,text 03,field 0x03,--
+413.454,text 06,mileage km,36
+413.559,text 07,battery %,63
+413.659,text 0D,field 0x0D,--
+413.760,text 0E,field 0x0E,--
+413.860,flag 0B,flag 0x0B,03
+413.960,flag 0C,flag 0x0C,03
+414.060,text 0F,radar,Radar OFF
+414.165,text 01,lock,UNLOCK
+414.264,text 02,speed,1
+414.365,text 03,field 0x03,--
+414.569,text 06,mileage km,36
+414.670,text 07,battery %,63
+414.769,text 0D,field 0x0D,--
+414.869,text 0E,field 0x0E,--
+414.969,flag 0B,flag 0x0B,03
+415.069,flag 0C,flag 0x0C,03
+415.171,text 0F,radar,Radar OFF
+415.276,text 01,lock,UNLOCK
+415.376,text 02,speed,0
+415.476,text 03,field 0x03,--
+415.581,text 04,gear,B
+415.681,text 06,mileage km,36
+415.781,text 07,battery %,63
+415.881,text 0D,field 0x0D,--
+415.981,text 0E,field 0x0E,--
+416.081,flag 0B,flag 0x0B,03
+416.182,flag 0C,flag 0x0C,03
+416.282,text 0F,radar,Radar OFF
+416.412,text 01,lock,UNLOCK
+416.891,text 07,battery %,63
+416.987,text 0D,field 0x0D,--
+417.087,text 0E,field 0x0E,--
+417.186,flag 0B,flag 0x0B,03
+417.287,flag 0C,flag 0x0C,03
+417.392,text 0F,radar,Radar OFF
+417.497,text 01,lock,UNLOCK
+417.596,text 02,speed,0
+417.702,text 03,field 0x03,--
+417.802,text 04,gear,B
+417.901,text 06,mileage km,36
+418.002,text 07,battery %,63
+418.102,text 0D,field 0x0D,--
+418.201,text 0E,field 0x0E,--
+418.301,flag 0B,flag 0x0B,03
+418.423,flag 0C,flag 0x0C,03
+418.502,text 0F,radar,Radar OFF
+418.607,text 01,lock,UNLOCK
+418.706,text 02,speed,0
+418.812,text 03,field 0x03,--
+418.912,text 04,gear,B
+419.012,text 06,mileage km,36
+419.112,text 07,battery %,63
+419.212,text 0D,field 0x0D,--
+419.312,text 0E,field 0x0E,--
+419.412,flag 0B,flag 0x0B,03
+419.512,flag 0C,flag 0x0C,03
+419.613,text 0F,radar,Radar OFF
+419.719,text 01,lock,UNLOCK
+419.823,text 02,speed,0
+419.923,text 03,field 0x03,--
+420.023,text 04,gear,B
+420.123,text 06,mileage km,36
+420.223,text 07,battery %,63
+420.323,text 0D,field 0x0D,--
+420.433,text 0E,field 0x0E,--
+420.523,flag 0B,flag 0x0B,03
+420.623,flag 0C,flag 0x0C,03
+420.723,text 0F,radar,Radar OFF
+420.829,text 01,lock,UNLOCK
+420.934,text 02,speed,0
+421.034,text 03,field 0x03,--
+421.135,text 04,gear,B
+421.234,text 06,mileage km,36
+421.334,text 07,battery %,63
+421.434,text 0D,field 0x0D,--
+421.535,text 0E,field 0x0E,--
+421.634,flag 0B,flag 0x0B,03
+421.734,flag 0C,flag 0x0C,03
+421.835,text 0F,radar,Radar OFF
+421.947,text 01,lock,UNLOCK
+422.046,text 02,speed,0
+422.146,text 03,field 0x03,--
+422.246,text 04,gear,B
+422.346,text 06,mileage km,36
+422.448,text 07,battery %,63
+422.546,text 0D,field 0x0D,--
+422.646,text 0E,field 0x0E,--
+422.746,flag 0B,flag 0x0B,03
+422.848,flag 0C,flag 0x0C,03
+422.947,text 0F,radar,Radar OFF
+423.056,text 01,lock,UNLOCK
+423.156,text 02,speed,0
+423.256,text 03,field 0x03,--
+423.356,text 04,gear,B
+423.456,text 06,mileage km,36
+423.556,text 07,battery %,63
+423.656,text 0D,field 0x0D,--
+423.756,text 0E,field 0x0E,--
+423.856,flag 0B,flag 0x0B,03
+423.956,flag 0C,flag 0x0C,03
+424.063,text 0F,radar,Radar OFF
+424.168,text 01,lock,UNLOCK
+424.268,text 02,speed,0
+424.368,text 03,field 0x03,--
+424.468,text 04,gear,B
+424.568,text 06,mileage km,36
+424.668,text 07,battery %,63
+424.768,text 0D,field 0x0D,--
+424.868,text 0E,field 0x0E,--
+424.968,flag 0B,flag 0x0B,03
+425.069,flag 0C,flag 0x0C,03
+425.175,text 0F,radar,Radar OFF
+425.280,text 01,lock,UNLOCK
+425.379,text 02,speed,0
+425.479,text 03,field 0x03,--
+425.579,text 04,gear,B
+425.679,text 06,mileage km,36
+425.779,text 07,battery %,63
+425.879,text 0D,field 0x0D,--
+425.979,text 0E,field 0x0E,--
+426.079,flag 0B,flag 0x0B,03
+426.184,flag 0C,flag 0x0C,03
+426.285,text 0F,radar,Radar OFF
+426.391,text 01,lock,UNLOCK
+426.491,text 02,speed,0
+426.591,text 03,field 0x03,--
+426.691,text 04,gear,B
+426.791,text 06,mileage km,36
+426.891,text 07,battery %,63
+426.991,text 0D,field 0x0D,--
+427.091,text 0E,field 0x0E,--
+427.196,flag 0B,flag 0x0B,03
+427.296,flag 0C,flag 0x0C,03
+427.397,text 0F,radar,Radar OFF
+427.497,text 01,lock,UNLOCK
+427.596,text 02,speed,0
+427.697,text 03,field 0x03,--
+427.797,text 04,gear,B
+427.897,text 06,mileage km,36
+427.997,text 07,battery %,63
+428.097,text 0D,field 0x0D,--
+428.197,text 0E,field 0x0E,--
+428.306,flag 0B,flag 0x0B,03
+428.403,flag 0C,flag 0x0C,03
+428.503,text 0F,radar,Radar OFF
+428.613,text 01,lock,UNLOCK
+428.712,text 02,speed,0
+428.812,text 03,field 0x03,--
+428.912,text 04,gear,B
+429.012,text 06,mileage km,36
+429.112,text 07,battery %,63
+429.213,text 0D,field 0x0D,--
+429.318,text 0E,field 0x0E,--
+429.418,flag 0B,flag 0x0B,03
+429.517,flag 0C,flag 0x0C,03
+429.618,text 0F,radar,Radar OFF
+429.723,text 01,lock,UNLOCK
+429.822,text 02,speed,0
+429.922,text 03,field 0x03,--
+430.022,text 04,gear,B
+430.122,text 06,mileage km,36
+430.223,text 07,battery %,63
+430.323,text 0D,field 0x0D,--
+430.428,text 0E,field 0x0E,--
+430.528,flag 0B,flag 0x0B,03
+430.628,flag 0C,flag 0x0C,03
+430.729,text 0F,radar,Radar OFF
+430.834,text 01,lock,UNLOCK
+430.933,text 02,speed,0
+431.034,text 03,field 0x03,--
+431.134,text 04,gear,B
+431.234,text 06,mileage km,36
+431.334,text 07,battery %,63
+431.439,text 0D,field 0x0D,--
+431.539,text 0E,field 0x0E,--
+431.640,flag 0B,flag 0x0B,03
+431.739,flag 0C,flag 0x0C,03
+431.840,text 0F,radar,Radar OFF
+431.944,text 01,lock,UNLOCK
+432.044,text 02,speed,0
+432.144,text 03,field 0x03,--
+432.244,text 04,gear,B
+432.344,text 06,mileage km,36
+432.444,text 07,battery %,63
+432.550,text 0D,field 0x0D,--
+432.650,text 0E,field 0x0E,--
+432.750,flag 0B,flag 0x0B,03
+432.850,flag 0C,flag 0x0C,03
+432.950,text 0F,radar,Radar OFF
+433.057,text 01,lock,UNLOCK
+433.156,text 02,speed,0
+433.256,text 03,field 0x03,--
+433.356,text 04,gear,B
+433.456,text 06,mileage km,36
+433.562,text 07,battery %,63
+433.662,text 0D,field 0x0D,--
+433.762,text 0E,field 0x0E,--
+433.862,flag 0B,flag 0x0B,03
+433.962,flag 0C,flag 0x0C,03
+434.063,text 0F,radar,Radar OFF
+434.167,text 01,lock,UNLOCK
+434.267,text 02,speed,0
+434.367,text 03,field 0x03,--
+434.467,text 04,gear,B
+434.567,text 06,mileage km,36
+434.672,text 07,battery %,63
+434.772,text 0D,field 0x0D,--
+434.872,text 0E,field 0x0E,--
+434.972,flag 0B,flag 0x0B,03
+435.072,flag 0C,flag 0x0C,03
+435.173,text 0F,radar,Radar OFF
+435.279,text 01,lock,UNLOCK
+435.378,text 02,speed,0
+435.478,text 03,field 0x03,--
+435.578,text 04,gear,B
+435.683,text 06,mileage km,36
+435.784,text 07,battery %,63
+435.884,text 0D,field 0x0D,--
+435.984,text 0E,field 0x0E,--
+436.084,flag 0B,flag 0x0B,03
+436.185,flag 0C,flag 0x0C,03
+436.285,text 0F,radar,Radar OFF
+436.390,text 01,lock,UNLOCK
+436.490,text 02,speed,0
+436.589,text 03,field 0x03,--
+436.694,text 04,gear,B
+436.795,text 06,mileage km,36
+436.895,text 07,battery %,63
+436.995,text 0D,field 0x0D,--
+437.095,text 0E,field 0x0E,--
+437.196,flag 0B,flag 0x0B,03
+437.296,flag 0C,flag 0x0C,03
+437.396,text 0F,radar,Radar OFF
+437.501,text 01,lock,UNLOCK
+437.601,text 02,speed,0
+437.701,text 03,field 0x03,--
+437.806,text 04,gear,B
+437.906,text 06,mileage km,36
+438.007,text 07,battery %,63
+438.107,text 0D,field 0x0D,--
+438.208,text 0E,field 0x0E,--
+438.307,flag 0B,flag 0x0B,03
+438.407,flag 0C,flag 0x0C,03
+438.508,text 0F,radar,Radar OFF
+438.609,text 01,lock,UNLOCK
+438.709,text 02,speed,0
+438.814,text 03,field 0x03,--
+438.914,text 04,gear,B
+439.014,text 06,mileage km,36
+439.115,text 07,battery %,63
+439.215,text 0D,field 0x0D,--
+439.315,text 0E,field 0x0E,--
+439.415,flag 0B,flag 0x0B,03
+439.515,flag 0C,flag 0x0C,03
+439.616,text 0F,radar,Radar OFF
+439.724,text 01,lock,UNLOCK
+439.823,text 02,speed,0
+439.928,text 03,field 0x03,--
+440.029,text 04,gear,B
+440.129,text 06,mileage km,36
+440.229,text 07,battery %,63
+440.328,text 0D,field 0x0D,--
+440.429,text 0E,field 0x0E,--
+440.550,flag 0B,flag 0x0B,03
+440.628,flag 0C,flag 0x0C,03
+440.729,text 0F,radar,Radar OFF
+440.834,text 01,lock,UNLOCK
+440.938,text 02,speed,0
+441.039,text 03,field 0x03,--
+441.138,text 04,gear,B
+441.239,text 06,mileage km,36
+441.340,text 07,battery %,63
+441.440,text 0D,field 0x0D,--
+441.540,text 0E,field 0x0E,--
+441.640,flag 0B,flag 0x0B,03
+441.740,flag 0C,flag 0x0C,03
+441.841,text 0F,radar,Radar OFF
+441.945,text 01,lock,UNLOCK
+442.050,text 02,speed,0
+442.150,text 03,field 0x03,--
+442.250,text 04,gear,B
+442.350,text 06,mileage km,36
+442.450,text 07,battery %,63
+442.560,text 0D,field 0x0D,--
+442.650,text 0E,field 0x0E,--
+442.750,flag 0B,flag 0x0B,03
+442.850,flag 0C,flag 0x0C,03
+442.951,text 0F,radar,Radar OFF
+443.060,text 01,lock,UNLOCK
+443.160,text 02,speed,0
+443.260,text 03,field 0x03,--
+443.360,text 04,gear,B
+443.461,text 06,mileage km,36
+443.561,text 07,battery %,63
+443.661,text 0D,field 0x0D,--
+443.761,text 0E,field 0x0E,--
+443.861,flag 0B,flag 0x0B,03
+443.961,flag 0C,flag 0x0C,03
+444.062,text 0F,radar,Radar OFF
+444.171,text 01,lock,UNLOCK
+444.271,text 02,speed,0
+444.371,text 03,field 0x03,--
+444.471,text 04,gear,B
+444.573,text 06,mileage km,36
+444.672,text 07,battery %,63
+444.772,text 0D,field 0x0D,--
+444.872,text 0E,field 0x0E,--
+444.972,flag 0B,flag 0x0B,03
+445.072,flag 0C,flag 0x0C,03
+445.178,text 0F,radar,Radar OFF
+445.284,text 01,lock,UNLOCK
+445.383,text 02,speed,0
+445.483,text 03,field 0x03,--
+445.583,text 04,gear,B
+445.684,text 06,mileage km,36
+445.784,text 07,battery %,63
+445.884,text 0D,field 0x0D,--
+445.984,text 0E,field 0x0E,--
+446.084,flag 0B,flag 0x0B,03
+446.184,flag 0C,flag 0x0C,03
+446.290,text 0F,radar,Radar OFF
+446.394,text 01,lock,UNLOCK
+446.494,text 02,speed,0
+446.594,text 03,field 0x03,--
+446.695,text 04,gear,B
+446.794,text 06,mileage km,36
+446.894,text 07,battery %,63
