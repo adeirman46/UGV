@@ -1,0 +1,123 @@
+# RE.py log port=/dev/ttyUSB0 baud=115200 format=8N1 source=live started=2026-12-07T10:28:50
+0.022608 rx 84 f2 f7 fd ff fb 9f 01 40 00
+0.049614 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.098933 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.123186 rx 84 f2 f7 fd ff f9 a5 a5 01 40 00
+0.148880 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.198898 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.222560 rx 84 f2 f7 fd ff f7 63 01 40 00
+0.248851 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.298959 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.322925 rx 84 f2 f7 fd ff f3 99 9b 01 40 00
+0.349113 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.399082 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.423084 rx 84 f2 f7 fd ff f1 91 8d 01 40 00
+0.449041 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.499062 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.522637 rx 84 f2 f7 fd ff e5 a5 a5 01 40 00
+0.554278 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.604194 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.628595 rx 84 f2 f7 fd ff e3 a5 a5 01 40 00
+0.655156 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.705382 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.728597 rx 84 92 fb fd ff e9 f9 01 40 00
+0.754980 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.804449 rx f2 f7 ff ff 2b 00
+0.807223 rx f2 f7 7f 9f bd
+0.828687 rx 84 92 fb fd ff e7 f9 01 40 00
+0.855918 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.905236 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+0.929393 rx 84 f2 f7 fd ff e1 5b 3d 37 3d 1b bf 61 73 73 01 40 00
+0.955954 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.005442 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.034920 rx 84 f2 f7 fd ff fd 55 63 67 61 79 69 01 40 00
+1.056752 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.106564 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.134714 rx 84 f2 f7 fd ff fb 9f 01 40 00
+1.156036 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.206499 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.235601 rx 84 f2 f7 fd ff f9 a5 a5 01 40 00
+1.257574 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.307290 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.335677 rx 84 f2 f7 fd ff f7 63 01 40 00
+1.357198 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.406234 rx f2 f7 ff ff 2b 00
+1.408793 rx f2 f7 7f 9f bd
+1.435694 rx 84 f2 f7 fd ff f3 99 9b 01 40 00
+1.457709 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.507703 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.535683 rx 84 f2 f7 fd ff f1 91 8d 01 40 00
+1.557306 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.612350 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.642747 rx 84 f2 f7 fd ff e5 a5 a5 01 40 00
+1.663187 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.713234 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.741924 rx 84 f2 f7 fd ff e3 a5 a5 01 40 00
+1.764101 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.814210 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.843066 rx 84 92 fb fd ff e9 f9 01 40 00
+1.863341 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.913340 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+1.941798 rx 84 92 fb fd ff e7 f9 01 40 00
+1.963367 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.013459 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.042834 rx 84 f2 f7 fd ff e1 5b 3d 37 3d 1b bf 61 73 73 01 40 00
+2.062338 rx f2 f7 ff ff 2b 00
+2.065239 rx f2 f7 7f 9f bd
+2.113711 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.147718 rx 84 f2 f7 fd ff fd 55 63 67 61 79 69 01 40 00
+2.163514 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.213551 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.247679 rx 84 f2 f7 fd ff fb 9f 01 40 00
+2.263542 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.313543 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.346817 rx 84 f2 f7 fd ff f9 a5 a5 01 40 00
+2.363494 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.413628 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.446812 rx 84 f2 f7 fd ff f7 63 01 40 00
+2.463549 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.513535 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.546732 rx 84 f2 f7 fd ff f3 99 9b 01 40 00
+2.563664 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.614488 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.646842 rx 84 f2 f7 fd ff f1 91 8d 01 40 00
+2.669520 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.719995 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.751961 rx 84 f2 f7 fd ff e5 a5 a5 01 40 00
+2.768813 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.818794 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.851952 rx 84 f2 f7 fd ff e3 a5 a5 01 40 00
+2.868808 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.919645 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+2.951775 rx 84 92 fb fd ff e9 f9 01 40 00
+2.969548 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.018001 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.051807 rx 84 92 fb fd ff e7 f9 01 40 00
+3.068183 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.118172 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.152544 rx 84 f2 f7 fd ff e1 5b 3d 37 3d 1b bf 61 73 73 01 40 00
+3.168199 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.218195 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.258007 rx 84 f2 f7 fd ff fd 55 63 67 61 79 69 01 40 00
+3.268201 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.318307 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.357707 rx 84 f2 f7 fd ff fb 9f 01 40 00
+3.368341 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.418558 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.456978 rx 84 f2 f7 fd ff f9 a5 a5 01 40 00
+3.469496 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.518530 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.557764 rx 84 f2 f7 fd ff f7 63 01 40 00
+3.569046 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.619403 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.657748 rx 84 f2 f7 fd ff f3 99 9b 01 40 00
+3.668699 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.723558 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.761936 rx 84 f2 f7 fd ff f1 91 8d 01 40 00
+3.774287 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.824528 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.862034 rx 84 f2 f7 fd ff e5 a5 a5 01 40 00
+3.874252 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.923824 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
+3.962049 rx 84 f2 f7 fd ff e3 a5 a5 01 40 00
+3.974839 rx f2 f7 ff ff 2b 00 f2 f7 7f 9f bd
