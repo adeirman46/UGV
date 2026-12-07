@@ -12,6 +12,16 @@
 #   C  SAM 3.1                those labels -> per-pixel risk -> /ugv/semantics/risk
 #   D  elevation_mapping_cupy LiDAR elevation + that risk -> /ugv/terrain/costmap
 #   E  Nav2 Smac + MPPI       a path a skid-steer can drive; v and omega
+#      ugv_mission            GPS missions: OSM roads, or off-road, -> Nav2 sub-goals
+#      ugv_drive              /cmd_vel or the console's joystick -> the drive Teensy (USB)
+#      rosbridge :9090        for the operator console (ugv/tools/gcs)
+#      ugv_fcu                the CUAV V6X (+ NEO 3 Pro): GPS and IMU heading, started if not running
+#
+#   ./scripts/run/system/autonomy.sh --no-drive       everything but the tracks
+#   ./scripts/run/operate/gcs.sh                      this AND the operator console, one command
+#
+# Each stage turns off alone: --no-lidar --no-camera --no-localization --no-semantics
+# --no-vlm --no-terrain --no-navigation --no-drive --no-mission --no-rosbridge
 #
 # The VLM server first, on the host: ./scripts/run/module/vlm.sh
 #
@@ -46,10 +56,13 @@ while [ $# -gt 0 ]; do
     --no-localization) ARGS+=(localization:=false) ;;
     --no-semantics)    ARGS+=(semantics:=false) ;;
     --no-vlm)          ARGS+=(use_vlm:=false) ;;
+    --no-terrain)      ARGS+=(terrain:=false) ;;
     --no-navigation)   ARGS+=(navigation:=false) ;;
-    --can)             ARGS+=(can:=true) ;;
+    --no-drive)        ARGS+=(drive:=false) ;;
+    --no-mission)      ARGS+=(mission:=false) ;;
+    --no-rosbridge)    ARGS+=(rosbridge:=false) ;;
     --check)           CHECK=1 ;;
-    -h|--help)         sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help)         sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *)                 die "unknown option: ${1}" ;;
   esac
   shift
@@ -81,6 +94,14 @@ check_pkg ugv_terrain      "./scripts/ugv.sh build"
 check_pkg ugv_navigation   "./scripts/ugv.sh build"
 check_pkg nav2_mppi_controller "Nav2 — in the 'full' image: ./scripts/ugv.sh image"
 check_pkg robot_localization   "apt install ros-\${ROS_DISTRO}-robot-localization"
+check_pkg ugv_mission      "./scripts/ugv.sh build"
+check_pkg ugv_drive        "./scripts/ugv.sh build"
+check_pkg rosbridge_server "rebuild the image: ./scripts/ugv.sh image"
+if ls /dev/serial/by-id/*UGV-DRIVE* >/dev/null 2>&1; then
+  ok "drive Teensy: $(ls /dev/serial/by-id/*UGV-DRIVE* | head -1)"
+else
+  warn "no drive Teensy (UGV-DRIVE) on USB — flash scripts/low_level_control/RE_UGV_UART/combined (moved into its src/)"
+fi
 
 echo
 heading "what is publishing"
@@ -99,6 +120,13 @@ if [ "${CHECK}" = "1" ]; then
   exit 0
 fi
 
+# GPS + IMU (position, heading) come from the CUAV V6X and its NEO 3 Pro, through
+# ugv_fcu: localization, the mission node and the console all read them. Started
+# here unless something already publishes /ugv/imu/data.
+UGV_FCU_PID=""
+ensure_fcu || warn "no V6X: no GPS / heading — localization and missions cannot run"
+trap 'kill ${UGV_FCU_PID:-} 2>/dev/null || true' EXIT INT TERM
+
 curl -sf http://127.0.0.1:8000/v1/models >/dev/null 2>&1 \
   || warn "no VLM server — SAM 3.1 will use the fixed labels (./scripts/run/module/vlm.sh starts it)"
 
@@ -109,4 +137,8 @@ step "         '{header: {frame_id: map}, pose: {position: {x: 10.0, y: 0.0}}}'"
 step "stop:  ros2 topic pub --once /ugv/estop std_msgs/Bool \"{data: true}\""
 step "watch: ./scripts/run/inspect/rviz.sh   on the laptop"
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"      # SAM 3.1 from the cache, never a download
-exec ros2 launch ugv_bringup autonomy.launch.py "${ARGS[@]}"
+CAL="${UGV_HIGH_LEVEL}/control/ugv_drive/config/calibration.yaml"
+grep -q '^calibrated: true' "${CAL}" 2>/dev/null \
+  || warn "the drive is not calibrated: AUTO is refused, MANUAL works (./scripts/run/operate/drive.sh --calibrate)"
+step "console: ./scripts/run/operate/gcs.sh (here) or --host <this machine> (elsewhere) -> ws://<this machine>:9090"
+ros2 launch ugv_bringup autonomy.launch.py "${ARGS[@]}" calibration_file:="${CAL}"

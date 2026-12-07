@@ -24,5 +24,4 @@ gcs_bridge_node:
     pivot_below_m_s: 0.05         # slower than this with a turn rate = pivot (P)
     steering_right_positive: true # ch1 > 1500 turns right on the GCS
 
-    manual_control_topic: /ugv/fcu/manual_control
     log_channels: false           # print every packet, as listener.py did

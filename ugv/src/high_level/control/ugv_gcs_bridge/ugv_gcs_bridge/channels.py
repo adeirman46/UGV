@@ -1,4 +1,4 @@
-"""The Android GCS's RC channels -> what the Teensy and the V6X are told. Pure: no ROS, no sockets.
+"""The Android GCS's RC channels -> what the Teensy is told. Pure: no ROS, no sockets.
 
 Ported from the Raspberry Pi's listener.py, which this DGX replaces. The
 arithmetic is THE SAME, deliberately — floor division, gear rules and all —
@@ -13,7 +13,9 @@ Wire formats (unchanged):
   GCS -> DGX, UDP 4210   "V|ch1,ch2,...,ch12"   PWM 1000..2000, virtual sticks
                          "R|ch1,..."            the physical RC, logged only
   DGX -> Teensy, UDP     "G:D|T:40|S:-12|P:90.0|Ti:90.0|F:0|C:0"
-  DGX -> V6X, MAVLink    MANUAL_CONTROL x = z = throttle*10, y = r = steering*10
+
+(listener.py also sent MAVLink MANUAL_CONTROL to the V6X. That is gone: the V6X
+is not in the drive path.)
 
 Channel map (1-based, as the GCS numbers them):
   ch1 steering (drive)   ch2 throttle   ch4 pivot steering (turn in place)
@@ -41,12 +43,6 @@ class DriveCommand:
     def teensy_packet(self) -> bytes:
         return (f"G:{self.gear}|T:{self.throttle}|S:{self.steering}|P:{self.pan_deg:.1f}"
                 f"|Ti:{self.tilt_deg:.1f}|F:{int(self.fire)}|C:{self.camera}").encode("utf-8")
-
-    def manual_control(self) -> Tuple[int, int, int, int]:
-        """(x, y, z, r) for MAVLink MANUAL_CONTROL, exactly as listener.py sent them."""
-        t = max(-1000, min(1000, int(self.throttle * 10)))
-        s = max(-1000, min(1000, int(self.steering * 10)))
-        return t, s, t, s
 
     def stopped(self) -> "DriveCommand":
         """Same turret pose, no motion, no firing. What silence and e-stop mean.

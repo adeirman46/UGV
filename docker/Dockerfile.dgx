@@ -143,6 +143,12 @@ RUN mkdir -p /workspace \
 # 20 GB of checkpoints inside an image would be re-downloaded on every rebuild.
 ENV HF_HOME=/home/${UGV_USER}/.cache/huggingface
 
+# rosbridge: the operator console (ugv/tools/gcs, the tablet) speaks
+# WebSocket on 9090, not DDS. A few MB, LAST so adding it rebuilt nothing above.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-rosbridge-suite \
+    && rm -rf /var/lib/apt/lists/*
+
 # See Dockerfile.dev — discovery without multicast.
 COPY dds/ /opt/ugv/dds/
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh

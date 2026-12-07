@@ -21,7 +21,6 @@ navigation/
 └── ugv_navigation/      E  Nav2: Smac Hybrid-A* + MPPI on that costmap
 control/
 ├── ugv_gcs_bridge/      the Android GCS -> Teensy (UDP) + V6X
-└── ugv_can_driver/      the chassis CAN bus, receive only
 bringup/                 the launch files that start several stages at once
 simulation/              Gazebo: the same URDF, the same topics
 ```

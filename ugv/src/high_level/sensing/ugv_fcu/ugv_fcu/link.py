@@ -119,10 +119,9 @@ class FcuLink:
         self._last_seen: Dict[str, float] = {}
         self._last_request: Dict[str, float] = {}
 
-        # Two threads write: the reader (heartbeat, stream requests, the GCS
-        # relay) and the node's timer (MANUAL_CONTROL). pymavlink's encoder keeps
-        # a sequence counter and the port is one byte stream, so every write is
-        # under this lock.
+        # Every write (heartbeat, stream requests, the GCS relay) is under this
+        # lock: pymavlink's encoder keeps a sequence counter and the port is one
+        # byte stream.
         self._send_lock = threading.Lock()
         self._next_open_attempt = 0.0
         self._next_heartbeat = 0.0
@@ -303,26 +302,6 @@ class FcuLink:
                     mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                     _msg_id(name), interval_us, 0, 0, 0, 0, 0)
             self._last_request[name] = now
-
-    # ── commands ────────────────────────────────────────────────────────────
-
-    def manual_control(self, x: int, y: int, z: int, r: int, buttons: int = 0) -> bool:
-        """MAVLink MANUAL_CONTROL, -1000..1000 per axis. False if not connected.
-
-        Safe to call from any thread. What the Raspberry Pi's listener.py sent
-        through MAVProxy; here it goes straight down the link this object owns.
-        """
-        conn = self.conn
-        if conn is None or not self.connected:
-            return False
-        clamp = lambda v: max(-1000, min(1000, int(v)))  # noqa: E731
-        try:
-            with self._send_lock:
-                conn.mav.manual_control_send(self.target_system, clamp(x), clamp(y),
-                                             clamp(z), clamp(r), int(buttons) & 0xFFFF)
-            return True
-        except Exception:
-            return False
 
     # ── health ──────────────────────────────────────────────────────────────
 

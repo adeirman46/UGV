@@ -1,0 +1,39 @@
+# ugv_mission: the operator's points -> a route (OSM roads, or off-road) -> Nav2, a sub-goal at a time.
+mission_node:
+  ros__parameters:
+    map_frame: map
+    base_frame: base_link
+    fix_topic: /ugv/gnss/fix
+    imu_topic: /ugv/imu/data
+    odom_topic: /odometry/filtered
+    velocity_topic: /ugv/fcu/velocity     # speed for the console: the CUAV V6X's
+    costmap_topic: /ugv/terrain/costmap
+    fromll_service: /fromLL              # navsat_transform's; without it the map is assumed ENU-aligned
+
+    # Roads: every stretch OSM can route is driven on its roads; the rest is off-road (automatic)
+    osm_cache_dir: ~/.cache/ugv/osm      # fetch before going out: mission.sh --fetch-osm ...
+    osm_allow_fetch: true                # try Overpass when the area is not cached (needs internet)
+    osm_margin_m: 500.0
+    spacing_m: 10.0                      # a waypoint every this many metres, besides junctions and turns
+    snap_max_m: 60.0                     # a stop further than this from a road gets an off-road leg
+
+    # Following the route
+    lookahead_m: 8.0                     # the route point this far ahead is the target
+    subgoal_radii_m: [6.0, 8.5]          # inside the terrain map's 10 m half-width
+    goal_tolerance_m: 2.5
+    lethal_cost: 85                      # terrain cost at or above this: a wall for the sub-goal and the memory
+    resend_dist_m: 1.5
+    resend_s: 5.0
+
+    # Off-road stretches, blocked roads, and getting unstuck
+    memory_res_m: 1.0
+    replan_s: 10.0
+    stuck_window_s: 40.0                 # no 1.5 m of progress in this long: stuck
+    stuck_progress_m: 1.5
+    blocked_radius_m: 4.0
+
+    trail_step_m: 2.0                    # breadcrumbs for return-home
+    request_drive_mode: true             # start/resume -> drive AUTO; pause/abort/done -> HOLD
+    wait_for_auto_s: 10.0
+    tick_hz: 2.0
+    nav_action: navigate_to_pose

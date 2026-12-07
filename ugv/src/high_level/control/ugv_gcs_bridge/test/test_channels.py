@@ -5,7 +5,8 @@
 
 `_legacy` below is listener.py's channel arithmetic, copied verbatim (globals
 turned into a returned tuple, nothing else). Every test feeds both the same
-packets and demands identical Teensy packets and MANUAL_CONTROL values.
+packets and demands identical Teensy packets (listener.py's MANUAL_CONTROL is
+no longer sent: the V6X is not in the drive path).
 """
 
 import itertools
@@ -64,11 +65,10 @@ def _legacy(pwm_values, current_gear, pan_angle=90.0, tilt_angle=90.0, is_firing
 
 
 def _check(pwm, prev_gear):
-    gear, payload, mc = _legacy(pwm, prev_gear)
+    gear, payload, _mc = _legacy(pwm, prev_gear)
     cmd = map_channels(pwm, DriveCommand(gear=prev_gear))
     assert cmd.gear == gear, (pwm, prev_gear, cmd.gear, gear)
     assert cmd.teensy_packet().decode() == payload, (pwm, cmd.teensy_packet(), payload)
-    assert cmd.manual_control() == mc, (pwm, cmd.manual_control(), mc)
 
 
 EDGES = [900, 1000, 1001, 1249, 1250, 1251, 1495, 1499, 1500, 1501, 1505, 1749, 1750, 1751, 2000, 2100]
@@ -110,7 +110,6 @@ def test_stopped_holds_the_turret_and_releases_the_trigger():
     s = cmd.stopped()
     assert (s.gear, s.throttle, s.steering, s.fire) == ("N", 0, 0, False)
     assert (s.pan_deg, s.tilt_deg, s.camera) == (33.0, 120.0, 1)
-    assert s.manual_control() == (0, 0, 0, 0)
 
 
 def test_twist_mapping():

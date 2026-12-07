@@ -99,6 +99,21 @@ def attitude_ned_frd_to_enu_flu(q_ned_frd: Quat) -> Quat:
     return quat_normalize(q)
 
 
+def body_velocity_from_ned(vn: float, ve: float, vd: float, q_enu_flu: Quat) -> Vec3:
+    """The FCU's world velocity (NED, m/s) -> the vehicle's own: (forward, left, up), FLU.
+
+    PX4's EKF2 velocity is the IMU integrated and held to the GNSS's Doppler
+    velocity — the "speed from the V6X". Rotated by the vehicle's heading (yaw
+    only: a tracked vehicle does not move sideways or up on its own, so the
+    roll/pitch of a slope should not move speed between the axes), forward is
+    the track speed with its SIGN: reversing reads negative, which the GNSS's
+    own ground speed (unsigned) cannot tell."""
+    e, n, u = ve, vn, -vd
+    yaw = euler_from_quat(q_enu_flu)[2]
+    c, s = math.cos(yaw), math.sin(yaw)
+    return (c * e + s * n, -s * e + c * n, u)
+
+
 def frd_to_flu(v: Vec3) -> Vec3:
     """A body-frame vector (rate, acceleration) from FRD to FLU."""
     x, y, z = v

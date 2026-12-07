@@ -29,6 +29,17 @@ def _rotate(q, v):
     return r[1:]
 
 
+def test_body_velocity_forward_and_reverse():
+    # Facing north (MAVLink identity), driving north at 1.5 m/s: forward +1.5.
+    q = cv.attitude_ned_frd_to_enu_flu((1.0, 0.0, 0.0, 0.0))
+    assert _close(cv.body_velocity_from_ned(1.5, 0.0, 0.0, q), (1.5, 0.0, 0.0), 1e-9)
+    # Same heading, moving south: reversing reads negative.
+    assert _close(cv.body_velocity_from_ned(-0.8, 0.0, 0.0, q), (-0.8, 0.0, 0.0), 1e-9)
+    # Facing east (yaw 90 deg in NED), moving east at 2 m/s: forward; drifting north = to the left.
+    q_e = cv.attitude_ned_frd_to_enu_flu(cv.quat_from_euler(0.0, 0.0, math.pi / 2))
+    assert _close(cv.body_velocity_from_ned(0.3, 2.0, -0.1, q_e), (2.0, 0.3, 0.1), 1e-9)
+
+
 def test_facing_north_level_is_yaw_90_in_enu():
     q = cv.attitude_ned_frd_to_enu_flu((1.0, 0.0, 0.0, 0.0))
     roll, pitch, yaw = cv.euler_from_quat(q)

@@ -17,6 +17,7 @@
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>diagnostic_msgs</exec_depend>
   <!-- pymavlink comes from pip (docker/deps/install_semantics.sh): the apt
        python3-pymavlink lags several releases and has no MAVLink 2 extensions

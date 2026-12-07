@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The operator's link to the tracks: Android GCS (UDP) -> Teensy (UDP) + CUAV V6X (MAVLink).
+"""The operator's link to the tracks: Android GCS (UDP) -> Teensy (UDP).
 
     ros2 launch ugv_gcs_bridge gcs_bridge.launch.py
 
@@ -23,8 +23,7 @@ something goes quiet:
 Topics:
   in   /ugv/estop                std_msgs/Bool   true = stop, false = release
        /cmd_vel                  geometry_msgs/Twist (only with accept_cmd_vel)
-  out  /ugv/fcu/manual_control   sensor_msgs/Joy  axes [x, y, z, r] in -1..1 -> ugv_fcu
-       /diagnostics              source, gear, throttle, steering, packet age
+  out  /diagnostics              source, gear, throttle, steering, packet age
 """
 
 from __future__ import annotations
@@ -38,7 +37,6 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Joy
 from std_msgs.msg import Bool
 
 from ugv_gcs_bridge.channels import DriveCommand, from_twist, map_channels, parse_packet
@@ -80,7 +78,6 @@ class GcsBridgeNode(Node):
         self.create_subscription(Bool, "/ugv/estop", self._on_estop, latched)
         if self.accept_cmd_vel:
             self.create_subscription(Twist, "/cmd_vel", self._on_twist, 10)
-        self.pub_joy = self.create_publisher(Joy, p("manual_control_topic", "/ugv/fcu/manual_control").value, 10)
         self.pub_diag = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
 
         self.tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -165,12 +162,6 @@ class GcsBridgeNode(Node):
             self.tx.sendto(cmd.teensy_packet(), self.teensy)
         except OSError as exc:
             self.get_logger().error(f"Teensy {self.teensy}: {exc}", throttle_duration_sec=5.0)
-        x, y, z, r = cmd.manual_control()
-        joy = Joy()
-        joy.header.stamp = self.get_clock().now().to_msg()
-        joy.axes = [x / 1000.0, y / 1000.0, z / 1000.0, r / 1000.0]
-        joy.buttons = []
-        self.pub_joy.publish(joy)
 
     def _diagnostics(self) -> None:
         with self._lock:

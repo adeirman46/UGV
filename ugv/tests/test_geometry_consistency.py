@@ -16,11 +16,6 @@ EVERY CHECK HERE EXISTS BECAUSE THE VALUE WAS ACTUALLY WRONG AT SOME POINT:
     than it was. (The camera's pose now comes from TF — the URDF itself — so
     there is no copy left to check. The terrain map's base height is one.)
 
-  * the track gauge was 0.600 m in an odometry module and 1.333 m in reality.
-    Yaw rate is (v_R - v_L) / gauge, so the vehicle would have believed it was
-    turning 2.2x faster than it was. (The CAN driver's wheel odometry is the
-    copy left to check.)
-
   * Nav2's robot_radius was 0.55 m for a vehicle whose circumscribed radius is
     1.46 m. It would have planned through gaps it cannot fit.
 
@@ -47,7 +42,6 @@ NAV2 = ROOT / "src/high_level/navigation/ugv_navigation/config/nav2.yaml"
 TERRAIN = ROOT / "src/high_level/mapping/ugv_terrain/config/terrain.yaml"
 LIO = [ROOT / "src/high_level/localization/ugv_localization/config/fastlio_mid360.yaml",
        ROOT / "src/high_level/localization/ugv_localization/config/fastlio_sim.yaml"]
-CAN = ROOT / "src/high_level/control/ugv_can_driver/config/can.yaml"
 
 failures = []
 
@@ -123,7 +117,6 @@ def main():
     urdf = URDF.read_text()
     nav2 = yaml.safe_load(NAV2.read_text())
     terrain = yaml.safe_load(TERRAIN.read_text())
-    can = yaml.safe_load(CAN.read_text())
 
     sprocket = urdf_prop(urdf, "sprocket_diameter")
     gauge = urdf_prop(urdf, "track_gauge")
@@ -141,11 +134,6 @@ def main():
     check("base_link height, terrain map", base_z, tp["base_height_m"], 0.002,
           "the terrain map judges steps and slopes from the wrong ground")
 
-    # ── The gauge, which sets yaw rate ──────────────────────────────────────
-    check("track gauge, CAN driver", gauge,
-          can["can_telemetry_node"]["ros__parameters"]["track_gauge_m"], 0.005,
-          "wheel odometry reports the wrong turn rate")
-
     # ── The footprint, which decides what it fits through ───────────────────
     for scope in ("local_costmap", "global_costmap"):
         fp = eval(nav2[scope][scope]["ros__parameters"]["footprint"])
@@ -158,11 +146,6 @@ def main():
             failures.append(f"{scope} footprint {length}x{width} is smaller than "
                             f"the hull {hull_l}x{hull_w} — it will plan through "
                             f"gaps it cannot fit")
-
-    # ── The sprocket, which turns rpm into metres ───────────────────────────
-    check("sprocket diameter, CAN driver", sprocket,
-          can["can_telemetry_node"]["ros__parameters"]["sprocket_pitch_diameter_m"],
-          0.001, "every distance is scaled wrong")
 
     # ── The terrain map IS the local costmap's window ───────────────────────
     lc = nav2["local_costmap"]["local_costmap"]["ros__parameters"]

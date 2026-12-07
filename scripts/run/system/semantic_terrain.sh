@@ -64,12 +64,12 @@ if [ "${LIO}" = "1" ]; then
   ensure_lio || warn "no odometry — the terrain map will stay empty until FAST-LIO2 runs"
 fi
 
-# ── 2. The V6X: IMU + GNSS, and MANUAL_CONTROL for the GCS bridge ──────────
+# ── 2. The V6X: IMU + GNSS (read only) ──────────────────────────────────────
 UGV_FCU_PID=""
 if ensure_fcu; then
   launch_args+=(fcu:=false)          # running now, here or elsewhere — not a second copy
 else
-  warn "no V6X: no IMU/GNSS, and the GCS bridge cannot reach the flight controller"
+  warn "no V6X: no IMU/GNSS"
   launch_args+=(fcu:=false)
 fi
 

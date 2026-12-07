@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_drive</name>
+  <version>0.1.0</version>
+  <description>
+    The DGX's hands on the tracks: the operator console's joystick (MANUAL) and
+    Nav2's /cmd_vel (AUTO) -> the drive Teensy over USB (RE_UGV_UART/combined
+    firmware). The remote is the safety pilot and always wins; gear changes are
+    sequenced; /cmd_vel goes through a measured calibration (drive_calibrate.py).
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>python3-serial</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

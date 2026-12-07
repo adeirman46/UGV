@@ -28,8 +28,8 @@ convenience — a fault in a whole-vehicle launch has every node as a suspect.
             │    MPPI, GPU, 50 Hz      │  local, DiffDrive
             └──────────────┬───────────┘
                            ▼
-                    /cmd_vel → ugv_gcs_bridge → the Teensy
-                    (the plan: MAVROS → the V6X in OFFBOARD → S.Bus → the Teensy)
+                    /cmd_vel → ugv_drive → USB → RE_UGV_UART/combined → UART → the tracks
+                    (the remote always wins; missions from ugv_mission: missions.md)
 ```
 
 ---
@@ -193,8 +193,9 @@ and none of them produced an error at runtime.
 ros2 topic pub --once /ugv/estop std_msgs/Bool "{data: true}"
 ```
 
-`ugv_gcs_bridge` takes it directly, ahead of everything else, and also stops the
-Teensy on its own when commands stop arriving for 0.5 s. Nav2 crashing, the
+`ugv_drive` takes it directly ("S" to the Teensy: disarm, drive back to the
+remote), ahead of everything else, and the Teensy drops the DGX on its own when
+commands stop arriving for 0.5 s. Nav2 crashing, the
 bridge's input dying and the container being rebuilt all look identical from the
 vehicle's side, and all three stop it. Behind that, the plan's layers: the V6X's
 RC override and command watchdog, and the Teensy's own S.Bus failsafe.

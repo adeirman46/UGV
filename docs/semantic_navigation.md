@@ -11,7 +11,7 @@ The vehicle as it is now, and the semantic stack from
                                      │  ▼            │
                               ┌──────┴──────────────────────────────────────────────┐
   CUAV V6X (PX4) ══USB MAVLink══ ugv_fcu        ugv_gcs_bridge  (was the Pi's listener.py)
-    IMU, GNSS                 │  /ugv/imu/data  /ugv/fcu/manual_control → MANUAL_CONTROL
+    IMU, GNSS (read only)     │  /ugv/imu/data                                     
                               │  /ugv/gnss/fix                                      │
   Livox MID-360 ══ethernet═════ /livox/lidar ─► FAST-LIO2 ─► odom→base_link         │
   IMX900 ══USB══════════════════ /ugv/cam/front/image_raw/compressed (JPEG)         │
@@ -291,7 +291,6 @@ with SAM 3.1 kept for what it has not seen. That is phase 5 of the plan.
 | `/cloud_registered_body` | `PointCloud2` | FAST-LIO2 | The terrain map's input: deskewed, in `body` (tied to `base_link` by `fastlio2.sh`) |
 | `/ugv/terrain/costmap` | `nav_msgs/OccupancyGrid` | terrain_map_node | 0..99 graded, 100 lethal, −1 unknown; robot-centric in `odom` |
 | `/ugv/terrain/grid_map` | `grid_map_msgs/GridMap` | 〃 | Every layer, for rviz |
-| `/ugv/fcu/manual_control` | `sensor_msgs/Joy` | gcs_bridge | axes x,y,z,r in −1..1 → MAVLink `MANUAL_CONTROL` |
 | `/ugv/estop` | `std_msgs/Bool` | operator | Latched; true stops until an explicit false |
 
 ## Decisions, and why
@@ -352,7 +351,7 @@ gear/stick edge and 20 000 random packets.
 
 | Pi | DGX | Notes |
 |---|---|---|
-| `listener.py` | `ugv_gcs_bridge` + `ugv_fcu` | Same ports and packets. `MANUAL_CONTROL` goes straight down the USB link; MAVProxy is no longer needed |
+| `listener.py` | `ugv_gcs_bridge` | Same ports and packets. The MANUAL_CONTROL it sent to the V6X is gone: the V6X is read only (GPS + IMU), the Teensy drives |
 | `gateway_switcher.py` | [`ugv/tools/network/gateway_switcher.py`](../ugv/tools/network/gateway_switcher.py) | Same UDP 5005 JSON. Interfaces are arguments (the Pi's `eth0` does not exist here). Runs as a systemd service: `scripts/setup/machine/gateway_switcher.sh` |
 | `gstreamer_stream.py` | [`ugv/tools/gui/rtsp_view.py`](../ugv/tools/gui/rtsp_view.py) | Same pipeline. The URL and password come from `--url`/`UGV_RTSP_URL`, not the source file. Reconnects on drop |
 

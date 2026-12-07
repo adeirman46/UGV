@@ -1,0 +1,16 @@
+# ugv_drive calibration: what the drive outputs do on the ground.
+#
+# NOT MEASURED YET. Until it is, AUTO (Nav2's /cmd_vel) is refused; MANUAL and
+# HOLD work without it. Measure it on the vehicle, in open space, remote in hand:
+#
+#   ./scripts/run/operate/drive.sh --calibrate
+#
+# which drives a few output levels, watches FAST-LIO2, and overwrites this file.
+# Output % = what the UART frame carries (after the Teensy's limits).
+calibrated: false
+measured: ""
+forward:   [[0, 0.0], [100, 0.0]]     # throttle output %  -> m/s, gear D
+reverse:   [[0, 0.0], [100, 0.0]]     # throttle output %  -> m/s, gear R
+pivot:     [[0, 0.0], [100, 0.0]]     # rotation-speed output % -> rad/s, gear N
+curvature: [[0, 0.0], [100, 0.0]]     # steering output % of travel -> 1/m, gear D
+pivot_rotate_pct: 100

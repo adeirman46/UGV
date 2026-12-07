@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_mission</name>
+  <version>0.1.0</version>
+  <description>
+    GPS missions for the UGV: the operator's points -> a route (OpenStreetMap
+    roads with waypoints at junctions and turns, or off-road A* over the terrain
+    the LiDAR has seen, for a start and a goal with no road between) -> Nav2, one
+    terrain-aware sub-goal at a time. Stuck recovery, breadcrumb return-home.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geographic_msgs</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>robot_localization</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

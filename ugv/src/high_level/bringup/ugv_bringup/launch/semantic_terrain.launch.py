@@ -18,7 +18,7 @@ OFF here, and the terrain map reads FAST-LIO2's motion-compensated
     4  ugv_localization        FAST-LIO2 + robot_localization -> map -> odom -> base_link
     5  ugv_semantics           VLM table (slow) + SAM 3.1 risk image (fast)
     6  ugv_terrain             elevation + slope/step/roughness + risk -> /ugv/terrain/costmap
-    7  ugv_gcs_bridge          Android GCS -> Teensy + V6X MANUAL_CONTROL (what the Pi did)
+    7  ugv_gcs_bridge          Android GCS -> Teensy (what the Pi did)
 
 The VLM SERVER is not in here: it is the `vlm` compose service
 (./scripts/run/module/vlm.sh). Without it vlm_node publishes nothing and

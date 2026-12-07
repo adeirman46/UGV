@@ -1,0 +1,32 @@
+# ugv_drive: the operator console and Nav2 -> the drive Teensy (RE_UGV_UART/combined firmware, USB).
+drive_node:
+  ros__parameters:
+    # /dev/serial/by-id/usb-Teensyduino_UGV-DRIVE_<serial>-if00 is found by itself ("auto").
+    port: auto
+    rate_hz: 25.0                 # "D ..." lines; the Teensy drops the DGX after 0.5 s without one
+
+    # Sent to the Teensy when it connects; 0 = leave the firmware's own. The SAFE
+    # firmware caps the DGX at 10 % of full speed whatever this says.
+    speed_limit_pct: 0
+    rotate_limit_pct: 0
+
+    # MANUAL (the console's remote, /ugv/drive/sticks): its throttle and rotation-speed
+    # sticks go no higher than this. The firmware's limits come on top (SAFE: 10 % of
+    # full speed, steering 50 %, rotate 30 %), as they do for the remote.
+    manual_max_pct: 100.0
+
+    # AUTO: Nav2's /cmd_vel through the measured calibration. Empty = the
+    # package's config/calibration.yaml (drive.sh passes the source tree's).
+    calibration_file: ""
+    closed_loop: false            # PI on the measured speed on top of the calibration
+    # Measured speed (gear changes wait for a stop; closed loop): the CUAV V6X's EKF velocity
+    # (IMU + NEO 3 Pro GNSS) — "fcu" — or FAST-LIO2 / the EKF's odometry — "odom".
+    speed_source: fcu
+    speed_topic: /ugv/fcu/velocity
+    odom_topic: /odometry/filtered
+
+    cmd_vel_timeout_s: 0.5
+    manual_timeout_s: 0.5
+    engage_timeout_s: 3.0         # how long "H 1" is retried after a mode request
+    status_timeout_s: 1.0
+    odom_timeout_s: 0.5

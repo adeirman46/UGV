@@ -1,10 +1,7 @@
-"""Android GCS -> Teensy + CUAV V6X.
+"""Android GCS -> Teensy.
 
     ros2 launch ugv_gcs_bridge gcs_bridge.launch.py
     ros2 launch ugv_gcs_bridge gcs_bridge.launch.py log_channels:=true
-
-Run ugv_fcu too (fcu.launch.py): it owns the V6X's serial port, so it is the
-one that turns /ugv/fcu/manual_control into MAVLink MANUAL_CONTROL.
 """
 
 import os

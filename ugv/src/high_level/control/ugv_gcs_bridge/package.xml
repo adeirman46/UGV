@@ -6,7 +6,7 @@
   <description>
     The operator's link to the tracks, ported from the Raspberry Pi's listener.py
     to the DGX that replaces it: Android GCS RC channels over UDP 4210 -> the
-    Teensy over UDP and the CUAV V6X as MAVLink MANUAL_CONTROL (through ugv_fcu).
+    Teensy over UDP.
     Same packets and channel arithmetic; adds a fixed send rate, stop-on-silence,
     a latched e-stop, and an optional /cmd_vel input for autonomy.
   </description>

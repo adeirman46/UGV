@@ -8,7 +8,7 @@ A DGX Spark that owns the autonomy — LiDAR odometry, a VLM, SAM 3.1 and a GPU
 terrain map — a CUAV V6X flight controller for the IMU and GNSS, and a Teensy
 that drives the tracks.
 
-[Quick start](#quick-start) · [**How do I…?**](docs/howto.md) · [Semantic navigation](docs/semantic_navigation.md) · [Scripts](scripts/README.md)
+[Quick start](#quick-start) · [**How do I…?**](docs/howto.md) · [**Missions**](docs/missions.md) · [Semantic navigation](docs/semantic_navigation.md) · [Scripts](scripts/README.md)
 
 </div>
 
@@ -20,7 +20,7 @@ that drives the tracks.
   Android GCS ──UDP 4210──┐                         ┌──UDP──► Teensy 4.1 ──► tracks, turret
   QGroundControl ◄─UDP 14550 relay─┐                │
                           ┌────────┴───────────────────────────────────────────┐
-  CUAV V6X (PX4) ══USB═══ │  ugv_fcu          IMU 100 Hz · GNSS · MANUAL_CONTROL │
+  CUAV V6X (PX4) ══USB═══ │  ugv_fcu          IMU 100 Hz · GNSS (read only)      │
     IMU · GNSS            │  ugv_gcs_bridge   the operator's sticks -> Teensy    │
   Livox MID-360 ═eth═════ │  FAST-LIO2        odom -> base_link                  │
   IMX900 camera ═usb═════ │  vlm_node ──► vLLM: Cosmos-Reason2   (slow, on change)│
@@ -70,6 +70,9 @@ command, what you should see, and what to do when you don't.
 | watch SAM 3.1 live on the camera | `./scripts/run/module/sam3.sh --live --labels person floor=0.1` |
 | run the whole semantic terrain stack | `./scripts/run/system/semantic_terrain.sh` |
 | drive from the Android GCS | `./scripts/run/operate/gcs_bridge.sh` |
+| drive from the operator console (GCS), or run GPS missions | `./scripts/run/operate/gcs.sh`: the vehicle side and the console, one command — [docs/missions.md](docs/missions.md) |
+| measure what the sticks do (needed for AUTO) | `./scripts/run/operate/drive.sh --calibrate` |
+| save roads for a place with no signal | `./scripts/run/operate/mission.sh --fetch-osm LAT LON KM` |
 | stop everything moving | `./scripts/ugv.sh ros2 topic pub --once /ugv/estop std_msgs/msg/Bool "{data: true}"` |
 | rebuild after changing code | `./scripts/ugv.sh build [package...]` |
 | get a shell in the container | `./scripts/ugv.sh` |
@@ -163,10 +166,11 @@ DGX. What changed is what silence means:
 > The e-stop (`/ugv/estop`) does not clear itself.
 
 `teleop.sh` publishes `/cmd_vel` from a keyboard or gamepad: the simulator
-drives on it, and so does the vehicle, through the same bridge, once two speeds
-are measured — [docs/howto.md §10](docs/howto.md#10-let-autonomy-drive). The
-plan's own path for it — MAVROS to the V6X in OFFBOARD, S.Bus to the Teensy — is
-not built yet.
+drives on it. On the vehicle, `/cmd_vel` (Nav2, AUTO) and the operator console's
+remote (MANUAL) reach the tracks through **`ugv_drive` and the drive Teensy**
+(`scripts/low_level_control/RE_UGV_UART/combined`), with the RC remote always able
+to take over — [docs/missions.md](docs/missions.md). That replaces the plan's
+MAVROS → V6X OFFBOARD path: the V6X is GPS + IMU only.
 
 Every script, with what each one is for:
 [`scripts/README.md`](scripts/README.md).
@@ -201,10 +205,29 @@ under the operator's thumb.
 
 The joystick publishes **continuously at 10 Hz, zeros included**. That is the
 contract, not a choice: silence does not mean "hold still", it means the
-operator is gone. On the current vehicle the joystick's `/cmd_vel` reaches the
-Teensy through `ugv_gcs_bridge` once `accept_cmd_vel` is on —
-[docs/howto.md §10](docs/howto.md#10-let-autonomy-drive); until then the console
-shows the vehicle but does not drive it.
+operator is gone.
+
+### The operator console (GCS)
+
+The desktop console with the remote's sticks and map missions:
+[`ugv/tools/gcs/`](ugv/tools/gcs/), an HTML / CSS / JS page (Leaflet) in a Qt
+WebEngine window, over the same rosbridge. One command starts it **and** the
+vehicle side it talks to:
+
+```bash
+./scripts/run/operate/gcs.sh                   # the whole vehicle (autonomy.sh) + the console
+./scripts/run/operate/gcs.sh --teleop          # lighter: drive, missions, front camera, V6X, rosbridge
+./scripts/run/operate/gcs.sh --host 100.x.y.z  # the console alone, for a vehicle running elsewhere
+./scripts/run/operate/gcs.sh --fullscreen      # console options pass through (--mode, --joystick, ...)
+```
+
+The first run sets up the console's Python in `ugv/tools/gcs/.venv` (~250 MB, no
+sudo). The vehicle side runs in the container, its output in
+`~/.cache/ugv/gcs/vehicle.log`; if a drive node or rosbridge already runs, it is
+used as it is. Closing the console window (or Ctrl-C) stops what the script
+started, and the drive Teensy gives the tracks back to the remote. What the
+console does: [ugv/tools/gcs/README.md](ugv/tools/gcs/README.md); missions:
+[docs/missions.md](docs/missions.md).
 
 ### The autonomy stack
 
@@ -221,7 +244,8 @@ vehicle — a fault in a whole-vehicle launch has every node as a suspect.
 ./scripts/run/system/navigation.sh           # E: Nav2 — Smac Hybrid-A* + MPPI on that costmap
 ./scripts/run/system/autonomy.sh             # all of it
 ./scripts/run/system/autonomy.sh --check     # what is missing, then stop
-./scripts/run/module/can.sh                  # chassis telemetry: battery, motors, faults
+./scripts/run/operate/drive.sh               # the tracks: the console's remote / Nav2 -> the drive Teensy
+./scripts/run/operate/mission.sh             # GPS missions (OSM roads, off-road) + rosbridge for the console
 ```
 
 The map is **elevation_mapping_cupy** (ETH), vendored at a pin and used as a
@@ -340,8 +364,8 @@ UGV/
         ├── localization/        A: FAST-LIO2 (vendored) + robot_localization
         ├── perception/          B+C: ugv_semantics (VLM + SAM 3.1)
         ├── mapping/             D: ugv_terrain (elevation_mapping_cupy, vendored)
-        ├── navigation/          E: Nav2 — Smac + MPPI
-        ├── control/             ugv_gcs_bridge (GCS -> Teensy) · ugv_can_driver
+        ├── navigation/          E: Nav2 — Smac + MPPI · ugv_mission (OSM / off-road missions)
+        ├── control/             ugv_drive (console + Nav2 -> drive Teensy) · ugv_gcs_bridge (GCS -> Teensy)
         ├── simulation/          Gazebo: the same URDF, the same topics
         └── bringup/             autonomy.launch.py · semantic_terrain.launch.py
 ```
@@ -363,11 +387,14 @@ confidence.
 | Suite | What it pins down |
 |---|---|
 | [`test_conversions`](ugv/src/high_level/sensing/ugv_fcu/test/test_conversions.py) | MAVLink NED/FRD → ROS ENU/FLU. Facing north is yaw +90°; nose up points the nose up; GNSS prefers the receiver's own accuracy, and the ellipsoid height over MSL. |
-| [`test_channels`](ugv/src/high_level/control/ugv_gcs_bridge/test/test_channels.py) | The GCS bridge against a verbatim copy of the Pi's `listener.py`: identical Teensy packets and MANUAL_CONTROL over every gear/stick edge and 20 000 random packets. |
+| [`test_channels`](ugv/src/high_level/control/ugv_gcs_bridge/test/test_channels.py) | The GCS bridge against a verbatim copy of the Pi's `listener.py`: identical Teensy packets over every gear/stick edge and 20 000 random packets. |
 | [`test_semantics`](ugv/src/high_level/perception/ugv_semantics/test/test_semantics.py) | A VLM answer that should be rejected is; overlapping masks take the HIGHER risk; the novelty gate ignores a brightness change and catches a new scene. |
 | [`test_emc_map`](ugv/src/high_level/mapping/ugv_terrain/test/test_emc_map.py) | elevation_mapping_cupy on the GPU: an obstacle lands where it is, not where its mirror is; the camera's risk lands on the side it saw it; canopy is not an obstacle and a hoop-height branch is; the upside-down MID-360 maps the world, not the vehicle; the deck hides the ground ahead from the camera. |
 | [`test_projection_cost`](ugv/src/high_level/mapping/ugv_terrain/test/test_projection_cost.py) | A log is lethal, a 10° slope is not; no return is unknown, not free; the camera can add cost, never remove it; the lens model matches OpenCV to 0.1 px. |
 | [`test_urdf_geometry`](ugv/src/high_level/mapping/ugv_terrain/test/test_urdf_geometry.py) | The rear-hoop mount as the URDF says it, and the FAST-LIO2 TF bridge with the LiDAR upside down. |
+| [`test_drive`](ugv/src/high_level/control/ugv_drive/test/test_drive.py) | The drive Teensy's status line (with the remote's own sticks); the console's remote sticks taken as the radio's; `/cmd_vel` through the calibration (dead band, saturation, pivot hysteresis); never a gear change with a speed stick up. |
+| [`test_mission`](ugv/src/high_level/navigation/ugv_mission/test/test_mission.py) | GPS ↔ map; OSM routes with waypoints at junctions and turns, off-road legs, the offline cache; off-road A* round a wall and replanning as it grows; the sub-goal takes the gap and the dry way round. |
+| [`test_autonomous`](scripts/low_level_control/RE_UGV_UART/alt_codes/combined_teensy/test_autonomous.cpp) | The drive firmware on a PC: the remote always wins, the DGX cannot take the drive back by itself, its speed and steering caps hold; a 300 000-frame fuzz. |
 | [`test_geometry_consistency`](ugv/tests/test_geometry_consistency.py) | The same number in the URDF, Nav2, the terrain map and FAST-LIO2 agrees. |
 
 `./scripts/run/system/terrain.sh --check` is the end-to-end one: the map node
@@ -451,8 +478,6 @@ VLM that calls a log "trail" cannot make the log drivable.
   is different, and what to do when the build stalls
 - [**docs/network.md**](docs/network.md) — the link: rosbridge over Tailscale,
   and why DDS stays on the machine
-- [**docs/odometry.md**](docs/odometry.md) — the track odometry from the chassis
-  CAN bus, and how to calibrate it
 - [**docs/ugv.pdf**](docs/ugv.pdf) — the LaTeX manual. **Out of date**: it still
   describes the STM32 low level and the voxel layer.
 

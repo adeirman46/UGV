@@ -9,16 +9,16 @@ The vehicle's IMU and GNSS, for robot_localization and everything downstream:
     /ugv/imu/data      sensor_msgs/Imu        HIGHRES_IMU + ATTITUDE_QUATERNION, FLU
     /ugv/gnss/fix      sensor_msgs/NavSatFix  GPS_RAW_INT — the receiver, unfused
     /ugv/fcu/fix_fused sensor_msgs/NavSatFix  GLOBAL_POSITION_INT — PX4's own EKF
+    /ugv/fcu/velocity  geometry_msgs/TwistWithCovarianceStamped, base_link (FLU):
+                       linear = EKF2's velocity (IMU + the NEO 3 Pro's GNSS Doppler)
+                       turned into forward / left / up — the vehicle's speed, signed
+                       (reverse < 0) — and angular.z = the gyro's yaw rate. Without a
+                       GNSS fix the linear part is NaN: the IMU alone drifts within
+                       seconds, so no speed is better than a made-up one.
     /diagnostics       diagnostic_msgs/DiagnosticArray
 
-and takes, for the V6X:
-
-    /ugv/fcu/manual_control  sensor_msgs/Joy  axes [x, y, z, r] in -1..1
-                             -> MAVLink MANUAL_CONTROL at manual_control_rate_hz.
-                             From ugv_gcs_bridge: what the Raspberry Pi's
-                             listener.py used to send through MAVProxy. Stale
-                             (> manual_control_timeout_s) -> zeros, never the
-                             last value. Never heard at all -> nothing is sent.
+It only READS the V6X: the V6X is the GPS + IMU sensor, not in the drive path.
+The tracks are driven by the Teensy (ugv_drive), never through the FCU.
 
 Frames: the attitude is the FCU's estimate of the VEHICLE, already rotated by
 the board-orientation parameter (SENS_BOARD_ROT on PX4, AHRS_ORIENTATION on
@@ -39,8 +39,9 @@ import threading
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.node import Node
+from geometry_msgs.msg import TwistWithCovarianceStamped
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
-from sensor_msgs.msg import Imu, Joy, NavSatFix, NavSatStatus
+from sensor_msgs.msg import Imu, NavSatFix, NavSatStatus
 
 from ugv_fcu import conversions as cv
 from ugv_fcu.link import FcuLink
@@ -68,7 +69,6 @@ class FcuNode(Node):
         self.accel_sigma = p("accel_stddev_m_s2", 0.1).value
         self.uere = p("gnss_uere_m", 3.0).value
         self.attitude_timeout = p("attitude_timeout_s", 0.5).value
-        self.manual_timeout = p("manual_control_timeout_s", 0.5).value
 
         # RELIABLE, so both reliable and best-effort subscribers can connect. A
         # best-effort PUBLISHER is invisible to a reliable subscriber — no
@@ -80,6 +80,9 @@ class FcuNode(Node):
         self.pub_fix = self.create_publisher(NavSatFix, p("fix_topic", "/ugv/gnss/fix").value, 10)
         self.pub_fused = self.create_publisher(
             NavSatFix, p("fused_fix_topic", "/ugv/fcu/fix_fused").value, 10)
+        self.pub_vel = self.create_publisher(
+            TwistWithCovarianceStamped, p("velocity_topic", "/ugv/fcu/velocity").value, 10)
+        self.vel_sigma = p("velocity_stddev_m_s", 0.1).value      # EKF2 with a good GNSS: ~0.05-0.1 m/s
         self.pub_diag = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
 
         self.link = FcuLink(
@@ -102,17 +105,14 @@ class FcuNode(Node):
         self._battery_v = float("nan")
         self._battery_pct = -1
         self._have_highres = False
+        self._yaw_rate = float("nan")     # rad/s, FLU z, from the last IMU sample
+        self._speed = float("nan")        # m/s forward, for the diagnostics
         self._lock = threading.Lock()
 
         self._running = True
         self._thread = threading.Thread(target=self._reader, name="fcu_reader", daemon=True)
         self._thread.start()
         self.create_timer(1.0, self._publish_diagnostics)
-        self._manual = None               # (axes, time) from ugv_gcs_bridge
-        self._manual_sent = 0
-        self.create_subscription(Joy, p("manual_control_topic", "/ugv/fcu/manual_control").value,
-                                 self._on_manual, 10)
-        self.create_timer(1.0 / p("manual_control_rate_hz", 20.0).value, self._send_manual)
         self.get_logger().info(f"FCU on {self.url}; IMU -> {self.pub_imu.topic_name}, "
                                f"GNSS -> {self.pub_fix.topic_name}")
 
@@ -159,24 +159,10 @@ class FcuNode(Node):
             self._publish_fix(fix)
         elif t == "GLOBAL_POSITION_INT":
             self._publish_fused(msg)
+            self._publish_velocity(msg)
         elif t == "SYS_STATUS":
             self._battery_v = msg.voltage_battery / 1000.0 if msg.voltage_battery != 65535 else float("nan")
             self._battery_pct = msg.battery_remaining
-
-    # ── MANUAL_CONTROL ──────────────────────────────────────────────────────
-
-    def _on_manual(self, msg: Joy) -> None:
-        if len(msg.axes) >= 4:
-            self._manual = (list(msg.axes[:4]), self.get_clock().now())
-
-    def _send_manual(self) -> None:
-        if self._manual is None:
-            return                        # no bridge running: leave the V6X alone
-        axes, t = self._manual
-        if (self.get_clock().now() - t).nanoseconds * 1e-9 > self.manual_timeout:
-            axes = [0.0, 0.0, 0.0, 0.0]   # the bridge went quiet: neutral, not the last value
-        if self.link.manual_control(*(a * 1000.0 for a in axes)):
-            self._manual_sent += 1
 
     # ── publishing ──────────────────────────────────────────────────────────
 
@@ -187,6 +173,7 @@ class FcuNode(Node):
         m.header.frame_id = self.imu_frame
         m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z = acc
         m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z = gyr
+        self._yaw_rate = gyr[2]
         m.linear_acceleration_covariance = cv.diagonal_covariance((self.accel_sigma,) * 3)
         m.angular_velocity_covariance = cv.diagonal_covariance((self.gyro_sigma,) * 3)
 
@@ -226,6 +213,30 @@ class FcuNode(Node):
         m.position_covariance_type = NavSatFix.COVARIANCE_TYPE_UNKNOWN
         self.pub_fused.publish(m)
 
+    def _publish_velocity(self, msg) -> None:
+        """The vehicle's speed from the V6X: EKF2's NED velocity (cm/s) turned into the body frame."""
+        with self._lock:
+            q = self._orientation
+        m = TwistWithCovarianceStamped()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = "base_link"
+        have_fix = self._gnss is not None and self._gnss.status >= NavSatStatus.STATUS_FIX
+        if q is not None and have_fix:
+            fwd, left, up = cv.body_velocity_from_ned(msg.vx / 100.0, msg.vy / 100.0, msg.vz / 100.0, q)
+            v_var = self.vel_sigma ** 2
+        else:
+            fwd = left = up = float("nan")
+            v_var = -1.0
+        self._speed = fwd
+        m.twist.twist.linear.x, m.twist.twist.linear.y, m.twist.twist.linear.z = fwd, left, up
+        m.twist.twist.angular.z = self._yaw_rate
+        cov = [0.0] * 36
+        cov[0] = cov[7] = cov[14] = v_var
+        cov[21] = cov[28] = 1e6                    # roll / pitch rates: not provided
+        cov[35] = self.gyro_sigma ** 2
+        m.twist.covariance = cov
+        self.pub_vel.publish(m)
+
     def _publish_diagnostics(self) -> None:
         link = self.link
         rates = link.rates()
@@ -253,9 +264,9 @@ class FcuNode(Node):
             "hdop": f"{g.hdop:.2f}" if g and g.hdop is not None else "n/a",
             "sigma_h_m": f"{g.sigma_h:.2f}" if g and g.sigma_h is not None else "n/a",
             "battery_v": f"{self._battery_v:.2f}", "battery_pct": str(self._battery_pct),
+            "speed_m_s": f"{self._speed:.2f}" if self._speed == self._speed else "no fix",
             "relayed_to_gcs": str(link.relayed_to_gcs),
             "relayed_from_gcs": str(link.relayed_from_gcs),
-            "manual_control_sent": str(self._manual_sent),
         }
         st.values = [KeyValue(key=k, value=v) for k, v in kv.items()]
 

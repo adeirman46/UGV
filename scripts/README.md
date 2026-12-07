@@ -13,10 +13,10 @@ setup/
 └── assets/     things to fetch/build  vendor_livox vendor_fastlio vendor_elevation_mapping
                                        fetch_semantic_models convert_cad
 run/
-├── module/     ONE subsystem, alone   fcu lidar camera rear_camera vlm sam3 can model
+├── module/     ONE subsystem, alone   fcu lidar camera rear_camera vlm sam3 model
 ├── system/     several, together      fastlio2 localization terrain semantic_terrain
 │                                      navigation autonomy
-├── operate/    driving it             teleop tablet_teleop gcs_bridge
+├── operate/    driving it             gcs drive mission teleop tablet_teleop gcs_bridge
 ├── inspect/    looking at it          rviz map
 └── sim/        without a vehicle      forest
 ```
@@ -80,7 +80,6 @@ DGX.
 | [`lidar.sh`](run/module/lidar.sh) | The MID-360, after checking the network — which is where it fails. `--mount-check`: its height and tilt on the rear hoop. |
 | [`camera.sh`](run/module/camera.sh) | The cameras on ROS 2 + a window (raw, SAM 3.1 risk). `--list` first; `--calibrate` for the lens. |
 | [`rear_camera.sh`](run/module/rear_camera.sh) | The SIYI A2 mini rear camera: RTSP in a window, W/S tilt through the Teensy's PWM (pin 3, the camera's brown wire) (`--control sdk`: SIYI's SDK over Ethernet). `--check` first. |
-| [`can.sh`](run/module/can.sh) | The chassis CAN bus. **Receive only.** |
 | [`model.sh`](run/module/model.sh) | The URDF in rviz. `--mesh` for the CAD, `--pick` to click a mount position and get its `<origin>` line. |
 
 ## run/system — several together
@@ -98,9 +97,12 @@ DGX.
 
 | | |
 |---|---|
+| [`drive.sh`](run/operate/drive.sh) | The tracks from the DGX: the console's joystick (MANUAL) and Nav2 (AUTO) -> the drive Teensy. `--check`, `--calibrate`. |
+| [`mission.sh`](run/operate/mission.sh) | GPS missions (OSM roads, off-road) + rosbridge for the console. `--fetch-osm` for offline roads. |
 | [`teleop.sh`](run/operate/teleop.sh) | `/cmd_vel` from the keyboard, or `--joy` for a gamepad. |
+| [`gcs.sh`](run/operate/gcs.sh) | The operator console (ugv/tools/gcs) **and** the vehicle side it needs (autonomy.sh, or `--teleop`), one command. Closing the console stops both. |
 | [`tablet_teleop.sh`](run/operate/tablet_teleop.sh) | Cameras, model, bridge and console — for a phone or tablet. |
-| [`gcs_bridge.sh`](run/operate/gcs_bridge.sh) | The Android GCS -> Teensy + V6X, as the Raspberry Pi did it — but it stops on silence. |
+| [`gcs_bridge.sh`](run/operate/gcs_bridge.sh) | The Android GCS -> Teensy (UDP), as the Raspberry Pi did it — but it stops on silence. |
 
 > Closing the teleop window **stops the vehicle**: whatever consumes `/cmd_vel`
 > stops on silence, and a host that crashed and a window that was closed look

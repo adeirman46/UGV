@@ -21,6 +21,10 @@ fcu_node:
     imu_topic: /ugv/imu/data
     fix_topic: /ugv/gnss/fix
     fused_fix_topic: /ugv/fcu/fix_fused
+    # The vehicle's speed from the V6X: EKF2 velocity (IMU + the NEO 3 Pro's GNSS Doppler) in the
+    # body frame, + the gyro's yaw rate. ugv_drive and the drive calibration read it.
+    velocity_topic: /ugv/fcu/velocity
+    velocity_stddev_m_s: 0.1
     # MUST exist in the URDF. imu_link needs only a translation (the FCU already
     # rotates into the vehicle frame); gnss_link must be the GPS puck's position.
     imu_frame_id: imu_link
@@ -36,8 +40,3 @@ fcu_node:
     gnss_uere_m: 3.0              # sigma = HDOP x this, only when the receiver sends no h_acc
     attitude_timeout_s: 0.5
 
-    # MANUAL_CONTROL from ugv_gcs_bridge (the Android GCS), as the Raspberry Pi
-    # sent it. Stale -> zeros; never received -> nothing sent at all.
-    manual_control_topic: /ugv/fcu/manual_control
-    manual_control_rate_hz: 20.0
-    manual_control_timeout_s: 0.5

@@ -56,7 +56,8 @@ nothing has eight suspects.
 | run the whole semantic terrain stack | `run/system/semantic_terrain.sh` | [8](#8-the-semantic-terrain-map) |
 | drive from the Android GCS | `run/operate/gcs_bridge.sh` | [9](#9-drive-it) |
 | emergency stop | `ros2 topic pub … /ugv/estop …` | [9](#9-drive-it) |
-| let autonomy drive | measure two numbers, then `accept_cmd_vel` | [10](#10-let-autonomy-drive) |
+| drive from the operator console (GCS), or run missions | `run/operate/gcs.sh` | [10](#10-let-autonomy-drive) |
+| let autonomy drive | `drive.sh --calibrate` once, then `gcs.sh` | [10](#10-let-autonomy-drive) |
 | switch between Starlink and 4G | `setup/machine/gateway_switcher.sh` | [11](#11-network-starlink-and-4g) |
 | watch the Dahua camera | `tools/gui/rtsp_view.py` | [12](#12-the-dahua-rtsp-camera) |
 | record a drive | `ros2 bag record` | [13](#13-record-a-drive) |
@@ -416,17 +417,29 @@ Look at `source`. It reads `gcs` while you drive, and `silent -> stop` otherwise
 
 ## 10. Let autonomy drive
 
-Nav2 and the tablet console publish `/cmd_vel`. The bridge ignores it until it
-knows how fast "throttle 100" is. To set that up:
+The tracks are driven by the **drive Teensy** (`scripts/low_level_control/RE_UGV_UART/combined`,
+moved into its `src/` and flashed; USB name `UGV-DRIVE`) through `ugv_drive`. The remote always wins: the Teensy
+hands the drive to the DGX only while the remote is on, gear switch at N and
+sticks at rest. Everything in [missions.md](missions.md); the short version:
 
-1. On flat ground, drive straight at throttle 50 and time 10 m. Twice the measured
-   speed is `full_speed_m_s`.
-2. Pivot in place at steering 50 and time one full turn. `2 × 2π / seconds` is
-   `full_yaw_rate_rad_s`.
-3. In `ugv/src/high_level/control/ugv_gcs_bridge/config/gcs_bridge.yaml`, set
-   those two values and `accept_cmd_vel: true`.
+```bash
+./scripts/run/operate/drive.sh --check       # the Teensy answers?
+./scripts/run/operate/drive.sh --calibrate   # once, open ground: what the sticks do in m/s (FAST-LIO2)
+./scripts/run/operate/gcs.sh                 # everything (autonomy.sh) and the console, one command
+./scripts/run/operate/gcs.sh --teleop        # lighter: drive, missions, camera, rosbridge, the console
+```
 
-A GCS packet always takes over from `/cmd_vel` the moment it arrives.
+The console (`ugv/tools/gcs`; on another machine `gcs.sh --host <dgx>`):
+TELEOPERATION to drive from it, or AUTONOMOUS, points on the map → **PLAN ROUTE** → **START**.
+Closing it stops what `gcs.sh` started; the remote has the tracks again.
+Without the calibration AUTO is refused; MANUAL works.
+
+Without the console:
+
+```bash
+ros2 topic pub --once /ugv/drive/mode std_msgs/String "{data: MANUAL}"   # RC MANUAL AUTO HOLD
+ros2 topic echo /ugv/drive/state
+```
 
 ## 11. Network: Starlink and 4G
 

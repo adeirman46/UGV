@@ -13,6 +13,9 @@ VLM -> SAM 3.1 -> semantic elevation map -> Nav2 Smac + MPPI:
      C  SAM 3.1                those labels -> per-pixel risk -> /ugv/semantics/risk
      D  elevation_mapping_cupy LiDAR elevation + that risk -> /ugv/terrain/costmap
      E  Nav2 Smac + MPPI       a path a skid-steer can drive; v and omega
+        ugv_mission            the operator's GPS points -> OSM / off-road route -> Nav2 sub-goals
+        ugv_drive              /cmd_vel (AUTO) or the console joystick (MANUAL) -> the drive Teensy
+        rosbridge              ws://<dgx>:9090 for the operator console (ugv/tools/gcs)
 
 The VLM SERVER is not in here: it is the `vlm` compose service
 (./scripts/run/module/vlm.sh). Without it SAM 3.1 segments the fixed labels.
@@ -32,14 +35,14 @@ from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, GroupAction,
                             IncludeLaunchDescription)
 from launch.conditions import IfCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _include(package, launch_file, condition=None, arguments=None):
-    src = PythonLaunchDescriptionSource(
+    src = AnyLaunchDescriptionSource(          # .py and .xml (rosbridge's) alike
         os.path.join(get_package_share_directory(package), "launch", launch_file))
     inc = IncludeLaunchDescription(src, launch_arguments=(arguments or {}).items())
     return GroupAction(condition=condition, actions=[inc]) if condition else inc
@@ -57,8 +60,14 @@ def generate_launch_description():
         DeclareLaunchArgument("navigation", default_value="true"),
         DeclareLaunchArgument("terrain", default_value="true",
                               description="the semantic elevation map Nav2 reads"),
-        DeclareLaunchArgument("can", default_value="false",
-                              description="chassis CAN telemetry; needs can0 up"),
+        DeclareLaunchArgument("drive", default_value="true",
+                              description="ugv_drive: the Teensy (RE_UGV_UART/combined firmware) on USB"),
+        DeclareLaunchArgument("mission", default_value="true",
+                              description="ugv_mission: GPS missions, OSM roads, off-road"),
+        DeclareLaunchArgument("rosbridge", default_value="true",
+                              description="WebSocket 9090 for the operator console"),
+        DeclareLaunchArgument("calibration_file", default_value="",
+                              description="ugv_drive's measured calibration (empty: the package's)"),
         DeclareLaunchArgument("camera_device", default_value="0"),
         DeclareLaunchArgument("use_meshes", default_value="false",
                               description="draw the tessellated CAD in rviz"),
@@ -111,6 +120,15 @@ def generate_launch_description():
         _include("ugv_navigation", "navigation.launch.py",
                  IfCondition(LaunchConfiguration("navigation"))),
 
-        _include("ugv_can_driver", "can.launch.py",
-                 IfCondition(LaunchConfiguration("can"))),
+        _include("ugv_mission", "mission.launch.py",
+                 IfCondition(LaunchConfiguration("mission"))),
+
+        # The only node that talks to the tracks. The remote can always take
+        # the drive back from it, and it never takes it back by itself.
+        _include("ugv_drive", "drive.launch.py",
+                 IfCondition(LaunchConfiguration("drive")),
+                 {"calibration_file": LaunchConfiguration("calibration_file")}),
+
+        _include("rosbridge_server", "rosbridge_websocket_launch.xml",
+                 IfCondition(LaunchConfiguration("rosbridge"))),
     ])
