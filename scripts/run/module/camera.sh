@@ -113,6 +113,32 @@ if [ -z "${DEVICES}" ] && [ "${LIST}" != "1" ]; then
   fi
 fi
 
+# A USB 3 camera on a USB 2 link offers only its slowest modes, and nothing in
+# software gets more out of it. Measured on the DGX (2026-12-08): the Arducam
+# B0627 (IMX900) enumerated at 480 Mb/s advertised exactly ONE mode, YUYV
+# 2064x1552 at 5 fps, where it is a 30+ fps camera on USB 3. The kernel says
+# which link it got; say it here, before the slowness reads as a software bug.
+# On the host only: the relayed copy would say it twice.
+if ! in_container; then
+  _seen=" "
+  for _node in /sys/class/video4linux/video*; do
+    [ -e "${_node}/device" ] || continue
+    # One USB device registers two video nodes; warn once per camera.
+    _usb="$(readlink -f "${_node}/device/.." 2>/dev/null || true)"
+    case "${_seen}" in *" ${_usb} "*) continue ;; esac
+    _seen="${_seen}${_usb} "
+    _speed="$(cat "${_usb}/speed" 2>/dev/null || true)"
+    _name="$(cat "${_usb}/product" 2>/dev/null || true)"
+    if [ -n "${_speed}" ] && [ "${_speed%%.*}" -lt 5000 ] \
+       && printf '%s' "${_name}" | grep -qi "usb3"; then
+      warn "/dev/${_node##*/} (${_name}) is on a USB 2 link: ${_speed} Mb/s"
+      step "there it offers only its slow modes (this Arducam: YUYV 2064x1552 at 5 fps)."
+      step "a USB 3 cable straight into a DGX USB-C port, no USB 2 hub, extension or"
+      step "adapter; then 'lsusb -t' shows the camera at 5000M or more."
+    fi
+  done
+fi
+
 # --list BEFORE anything else. It asks the kernel what each /dev/video node is,
 # which needs no ROS, no workspace and no container — and it is the first thing
 # you want when a camera will not open, which is exactly when the rest is least

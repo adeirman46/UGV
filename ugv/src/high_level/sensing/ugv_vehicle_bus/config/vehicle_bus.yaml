@@ -1,0 +1,12 @@
+vehicle_bus_node:
+  ros__parameters:
+    port: ""            # the USB485 adapter; empty = the only /dev/ttyUSB*
+    invert: "auto"      # A/B swapped: auto = whichever decodes (RE.py live does the same)
+    rate_hz: 5.0        # /ugv/vehicle/status
+    stale_s: 3.0        # the speed not refreshed for this long reads as null (the dashboard sends it ~1/s)
+    slow_stale_s: 10.0  # gear, battery, mileage, lock: they come less reliably (gear ~ every 2 s, gaps of 4 s+)
+    log_dir: ""         # set: write live_<time>.log / .csv there, as stream.sh does
+    replay: ""          # an RE.py log to play instead of the adapter (no UGV needed)
+    replay_rate: 1.0
+    replay_loop: true
+    re_dir: ""          # RE_Speed_and_Battery/; empty = found from $UGV_REPO or this package's source

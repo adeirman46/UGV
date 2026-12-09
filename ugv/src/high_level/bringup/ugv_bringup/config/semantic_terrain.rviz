@@ -1,0 +1,178 @@
+# rviz2 for the semantic terrain stack: what the camera and the LiDAR make together.
+#
+#   ./scripts/run/system/semantic_terrain.sh      opens this (--no-gui: it does not)
+#
+# What you are looking at, in the order the data flows:
+#   Overlay     the camera through SAM 3.1: each region the VLM named, tinted
+#               by its risk. The panel in the corner.
+#   Scan        FAST-LIO2's registered scan (grey), every point, the last 1 s.
+#   Terrain     elevation_mapping_cupy's map. HEIGHT is the LiDAR's elevation,
+#               COLOUR is the camera's risk fused into its semantic layer, on
+#               the plugin's rainbow:
+#                   0 magenta (safe)  0.4 cyan  0.6 green  0.8 yellow  1 red (keep off)
+#               BLUE where the camera has not seen the cell: its risk is NaN,
+#               and the plugin draws NaN blue (the same blue as a risk of 0.2).
+#   Cost        the same map coloured by the FINAL cost, max(slope/step/
+#               roughness, risk). Off by default; tick it to see what Nav2 gets.
+#   Costmap     /ugv/terrain/costmap, the OccupancyGrid Nav2 plans on, flat at
+#               z = 0 of odom. Off by default: it cuts through the 3D map.
+#   Path        where FAST-LIO2 has been.
+#
+# Fixed Frame is odom: the map stays put while the vehicle moves through it.
+# The view orbits base_link, so it follows the vehicle.
+#
+# Empty terrain = no odometry. The map is built in odom from FAST-LIO2's
+# /cloud_registered_body; without /Odometry nothing is inserted. Check
+# /tmp/ugv_lio.log inside the container.
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Terrain1
+      Splitter Ratio: 0.5
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 60
+      Color: 80; 80; 80
+      Alpha: 0.25
+      Reference Frame: base_footprint
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Topic:
+        Value: /robot_description
+        Durability Policy: Transient Local
+      Alpha: 0.6
+    # FAST-LIO2's deskewed scan in the world frame (camera_init, bridged to odom):
+    # every point (dense_publish_en), ~7 100 a scan. Grey, so the coloured
+    # terrain reads first.
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Scan
+      Enabled: true
+      Topic:
+        Value: /cloud_registered
+        Depth: 1
+        History Policy: Keep Last
+        # RELIABLE. A dense scan is ~340 kB: several UDP fragments on the
+        # loopback, and a best-effort reader drops the whole scan for one lost
+        # fragment — the cloud flickers and thins out.
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Style: Points
+      Size (Pixels): 2
+      Alpha: 0.6
+      # 1 s: ten scans. The MID-360's pattern is non-repetitive, so each scan
+      # lands in the previous ones' gaps; a second of them is what it sees.
+      # The scans are registered (odom), so they stay put while driving.
+      Decay Time: 1
+      Position Transformer: XYZ
+      Color Transformer: FlatColor
+      Color: 200; 200; 200
+    # Height = elevation (LiDAR), colour = risk (camera, through SAM 3.1).
+    - Class: grid_map_rviz_plugin/GridMap
+      Name: Terrain1
+      Enabled: true
+      Topic:
+        Value: /ugv/terrain/grid_map
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Height Transformer: Layer
+      Height Layer: elevation
+      Color Transformer: IntensityLayer
+      Color Layer: risk
+      Use Rainbow: true
+      Invert Rainbow: false
+      Autocompute Intensity Bounds: false
+      Min Intensity: 0
+      Max Intensity: 1
+      Alpha: 0.9
+      Show Grid Lines: false
+      History Length: 1
+    # The final cost on the same surface: max(geometric, semantic), 1 = lethal.
+    - Class: grid_map_rviz_plugin/GridMap
+      Name: Cost
+      Enabled: false
+      Topic:
+        Value: /ugv/terrain/grid_map
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Height Transformer: Layer
+      Height Layer: elevation
+      Color Transformer: IntensityLayer
+      Color Layer: cost
+      Use Rainbow: true
+      Invert Rainbow: false
+      Autocompute Intensity Bounds: false
+      Min Intensity: 0
+      Max Intensity: 1
+      Alpha: 0.9
+      Show Grid Lines: false
+      History Length: 1
+    - Class: rviz_default_plugins/Map
+      Name: Costmap
+      Enabled: false
+      Topic:
+        Value: /ugv/terrain/costmap
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Color Scheme: costmap
+      Alpha: 0.5
+      Draw Behind: true
+    - Class: rviz_default_plugins/Path
+      Name: Path
+      Enabled: true
+      Topic:
+        Value: /path
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+      Color: 25; 255; 120
+      Line Style: Lines
+    - Class: rviz_default_plugins/Image
+      Name: Overlay
+      Enabled: true
+      Topic:
+        Value: /ugv/semantics/overlay
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Normalize Range: true
+  Global Options:
+    Background Color: 30; 32; 38
+    Fixed Frame: odom
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Current View
+      Target Frame: base_link
+      Distance: 30
+      Pitch: 0.75
+      Yaw: 3.4
+      Focal Point: {X: 0, Y: 0, Z: 0}
+      Near Clip Distance: 0.01
+Window Geometry:
+  Height: 760
+  Width: 1360
+  Displays: {collapsed: false}
+  Overlay: {collapsed: false}

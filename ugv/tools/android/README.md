@@ -1,5 +1,11 @@
 # The console, as an APK
 
+**The operator console (`ugv/tools/gcs/web`) is `dist/pindad_ugv_gcs.apk`**, built on the DGX without an Android
+SDK: `python3 ugv/tools/android/build_gcs_apk.py` (the Android part of the APK below with the console's page in
+it, zip-aligned and v2-signed in Python; the script's docstring says why and how). Installing it: the top-level
+README, "The console on a phone (APK)". What follows is the older tablet app, which is also that APK's Android
+part.
+
 `dist/pindad_ugv_v1.apk` is committed — 3.8 MB, `id.pindad.ugv.console`,
 `minSdk` 22, so Android 5.1 and up. Install it and it works; nothing here has to
 be built to use the vehicle.

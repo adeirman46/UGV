@@ -61,11 +61,17 @@ def generate_launch_description():
         # ON: the DGX is the only thing that talks to the Teensy now. It sends
         # "stop" at 20 Hz while no operator is connected, which is the point.
         ("gcs", "true", "the Android GCS bridge to the Teensy"),
-        ("camera_device", "0", "which /dev/video index is the front camera"),
+        # An index or a path. semantic_terrain.sh passes the camera's
+        # /dev/v4l/by-id name: a UVC camera that drops off USB comes back as
+        # another /dev/videoN, and only the by-id link follows it.
+        ("camera_device", "0", "front camera: /dev/video index or /dev/v4l/by-id path"),
         ("cloud_topic", "/cloud_registered_body", "the terrain map's point cloud"),
+        ("rviz", "false", "open config/semantic_terrain.rviz"),
     ]
     args = [DeclareLaunchArgument(n, default_value=d, description=h) for n, d, h in flags]
     urdf = os.path.join(get_package_share_directory("ugv_description"), "urdf", "ugv.urdf.xacro")
+    rviz_config = os.path.join(get_package_share_directory("ugv_bringup"), "config",
+                               "semantic_terrain.rviz")
 
     return LaunchDescription(args + [
         Node(package="robot_state_publisher", executable="robot_state_publisher",
@@ -87,4 +93,7 @@ def generate_launch_description():
         _include("ugv_terrain", "terrain.launch.py", "terrain",
                  {"cloud_topic": LaunchConfiguration("cloud_topic")}),
         _include("ugv_gcs_bridge", "gcs_bridge.launch.py", "gcs"),
+        Node(package="rviz2", executable="rviz2", name="rviz2", output="log",
+             arguments=["-d", rviz_config],
+             condition=IfCondition(LaunchConfiguration("rviz"))),
     ])

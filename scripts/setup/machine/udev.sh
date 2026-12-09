@@ -65,7 +65,7 @@ RULES=/etc/udev/rules.d/99-ugv.rules
 
 cat > "${RULES}" <<'RULE'
 # The CUAV V6X and the Teensys are USB ACM devices and are found by
-# /dev/serial/by-id (ugv_fcu, rear_camera.sh), which needs no rule.
+# /dev/serial/by-id (ugv_fcu), which needs no rule.
 #
 # CH340-bridged adapters, read directly by the host.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", \

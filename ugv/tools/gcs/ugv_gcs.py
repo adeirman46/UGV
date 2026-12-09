@@ -4,10 +4,11 @@
 The page (web/index.html + app.js) does the work: it talks to the vehicle's DGX over rosbridge
 (ws://<vehicle>:9090) by itself. This window adds what a web page cannot do, as a WebChannel object "gcs":
 
-    gateway(host, provider)   the vehicle's 4G / Starlink switch: UDP 5005, gateway_switcher.py on the DGX
+    gateway(host, provider)   the vehicle's 4G / Starlink switch: UDP 5005, ugv/tools/network/gateway_switcher.py
+    gatewayStatus(host)       ask it which one is in use; its answers (to both) come back as net(json)
     pad(json)                 a USB gamepad or the RC transmitter itself (/dev/input/js*), as the remote's
                               channels: {"steer", "thr", "rotate"} -1..1, "gear" / "shift", "gone"
-    config()                  --host / --port / --camera-topic / --video-path from the command line
+    config()                  --host / --port / --camera-topic / --gateway-host from the command line
     saveHost(host)            the last address, for the next start
 
 Started by scripts/run/operate/gcs.sh, which also sets up its Python environment (.venv here) and starts the
@@ -24,7 +25,8 @@ import signal
 import socket
 import sys
 
-from PySide6.QtCore import QFile, QIODevice, QObject, QSettings, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import (QFile, QIODevice, QObject, QSettings, QSocketNotifier, QStandardPaths, QTimer, QUrl,
+                            Signal, Slot)
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineSettings
@@ -36,25 +38,55 @@ import shiboken6
 import gamepad as gp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GATEWAY_PORT = 5005
 
 
 class Bridge(QObject):
     """The page's "gcs" object."""
 
     pad = Signal(str)                   # JSON: the remote's channels from a gamepad / the transmitter (see main())
+    net = Signal(str)                   # JSON: the gateway switcher's answer, {"ok", "provider", "manual", "health", ...}
 
     def __init__(self, args, settings: QSettings):
         super().__init__()
         self.args, self.settings = args, settings
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.setblocking(False)
+        self._addr: dict[str, tuple] = {}
+        # Its answers come back to this socket; read them in Qt's own loop.
+        self._rx = QSocketNotifier(self.udp.fileno(), QSocketNotifier.Type.Read, self)
+        self._rx.activated.connect(self._read)
+
+    def _read(self, *_a) -> None:
+        while True:
+            try:
+                data, _src = self.udp.recvfrom(4096)
+            except BlockingIOError:
+                return
+            except OSError:             # an ICMP "port unreachable" from an earlier send: nobody listens there
+                return
+            try:
+                if isinstance(json.loads(data), dict):
+                    self.net.emit(data.decode())
+            except (UnicodeDecodeError, ValueError):
+                pass
+
+    def _send(self, host: str, msg: dict) -> str:
+        """'' if sent, else why not."""
+        host = self.args.gateway_host or host
+        try:
+            if host not in self._addr:
+                self._addr[host] = socket.getaddrinfo(host, self.args.gateway_port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
+            self.udp.sendto(json.dumps(msg).encode(), self._addr[host])
+            return ""
+        except OSError as e:
+            self._addr.pop(host, None)
+            return f"Network switch not reached: {e}"
 
     @Slot(result=str)
     def config(self) -> str:
         a = self.args
         return json.dumps({"host": a.host or str(self.settings.value("host", "")), "port": a.port,
-                           "camera_topic": a.camera_topic, "video_path": a.video_path, "connect": True,
-                           "mode": a.mode or ""})
+                           "camera_topic": a.camera_topic, "connect": True, "mode": a.mode or ""})
 
     @Slot(str)
     def saveHost(self, host: str) -> None:
@@ -62,15 +94,14 @@ class Bridge(QObject):
 
     @Slot(str, str, result=str)
     def gateway(self, host: str, provider: str) -> str:
-        """'' if sent, else why not."""
+        """'' if sent, else why not. The switcher's answer comes as net()."""
         if provider not in ("4g", "starlink"):
             return f"unknown network {provider}"
-        try:
-            addr = socket.getaddrinfo(host, GATEWAY_PORT, type=socket.SOCK_DGRAM)[0][4]
-            self.udp.sendto(json.dumps({"action": "switch_gateway", "provider": provider}).encode(), addr)
-            return ""
-        except OSError as e:
-            return f"Network switch not sent: {e}"
+        return self._send(host, {"action": "switch_gateway", "provider": provider})
+
+    @Slot(str, result=str)
+    def gatewayStatus(self, host: str) -> str:
+        return self._send(host, {"action": "status"})
 
 
 class Page(QWebEnginePage):
@@ -95,8 +126,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Pindad UGV ground control")
     ap.add_argument("--host", help="the vehicle's address (default: the last one used)")
     ap.add_argument("--port", type=int, default=9090, help="rosbridge on the vehicle")
-    ap.add_argument("--camera-topic", default="/ugv/cam/front/image_raw/compressed")
-    ap.add_argument("--video-path", default="cctv", help="MediaMTX WebRTC path for CCTV: http://host:8889/<path>/")
+    ap.add_argument("--camera-topic", default="/ugv/cam/front/image_raw/compressed",
+                    help="the IMX900 (autonomy) camera, the IMX900 button; FRONT, REAR and ZOOM are the IP cameras")
+    ap.add_argument("--gateway-host", default="", help="the 4G / Starlink switcher's machine (default: the vehicle's)")
+    ap.add_argument("--gateway-port", type=int, default=5005)
+    ap.add_argument("--video-path", help=argparse.SUPPRESS)    # the old CCTV iframe: the IP cameras come over rosbridge now
     ap.add_argument("--joystick", metavar="DEV", help="gamepad, e.g. /dev/input/js0 (default: auto)")
     ap.add_argument("--mode", choices=("teleop", "auto"), help="open in this mode (default: the last one used)")
     ap.add_argument("--fullscreen", action="store_true")

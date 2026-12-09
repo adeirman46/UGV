@@ -214,6 +214,8 @@ Home is the first fix, or **SET HOME**.
 | `/ugv/mission/command` | `std_msgs/String` (JSON) | console → mission: plan, start, pause, resume, abort, rth, set_home, fetch_osm |
 | `/ugv/mission/status` | `std_msgs/String` (JSON) | mission → console, 2 Hz |
 | `/ugv/mission/geometry` | `std_msgs/String` (JSON) | mission → console: waypoints, route, path, trail, home |
+| `/ugv/cam/zoom/ptz/command` | `std_msgs/String` (JSON) | console → the zoom camera's lens (`ipcam_node.py`): `{zoom}` / `{focus}` -1..1 every 0.2 s while held, 0 to stop; `{wide: true}`; `{stop: true}`. Silent for 1 s: stopped |
+| `/ugv/cam/zoom/ptz/state` | `std_msgs/String` (JSON) | `ipcam_node.py` → console, 4 Hz while subscribed: `state`, `ok`, `error`, `moving`, `wide`, `focusing` |
 
 ## Tests
 

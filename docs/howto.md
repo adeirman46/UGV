@@ -51,6 +51,7 @@ nothing has eight suspects.
 | run LiDAR odometry | `run/system/fastlio2.sh` | [5](#5-where-is-the-vehicle) |
 | start, test or stop the VLM | `run/module/vlm.sh` | [6](#6-the-vlm) |
 | watch the VLM + SAM 3.1 on the camera | `run/module/sam3.sh` | [7](#7-sam-31) |
+| both of those in one command | `run/system/camera_autonomous.sh` | [7](#7-sam-31) |
 | see the semantic elevation map work, no hardware | `run/system/terrain.sh --check` | [8](#8-the-semantic-terrain-map) |
 | run the map on the simulator | `run/sim/forest.sh`, `fastlio2.sh --sim`, `terrain.sh --sim` | [8](#8-the-semantic-terrain-map) |
 | run the whole semantic terrain stack | `run/system/semantic_terrain.sh` | [8](#8-the-semantic-terrain-map) |
@@ -173,8 +174,20 @@ because the node relays MAVLink both ways. With QGC still open, the node says
 ./scripts/run/module/camera.sh --devices 0  # on ROS 2: /ugv/cam/index_0/image_raw, + a window
 ```
 
-The MID-360 is an Ethernet device. If `--check` says no interface holds a
-`192.168.1.x` address, it prints the exact `ip addr add` command to run.
+The MID-360 is an Ethernet device at 192.168.1.125, and this machine needs
+192.168.1.5 on the port it is on. On the DGX that port is `enP7s7`, shared with
+the vehicle network (profile `pindad-bridge`, 192.168.50.1), so 192.168.1.5 is
+a second address in that profile: `lidar.sh --setup-net` puts it there,
+permanently, without taking the port down. `--check` finds the sensor by
+discovery when the address is missing and names the port. The motor is parked
+(standby) whenever the script exits.
+
+The sensor hangs upside down on the rear hoop; rviz draws the cloud in
+`base_link`, where the URDF turns it the right way up.
+
+The Arducam (IMX900) is a USB 3 camera. On a USB 2 link it offers one mode,
+2064x1552 at 5 fps, and `camera.sh` warns about it: use a USB 3 cable straight
+into a DGX USB-C port, with no USB 2 hub, extension or adapter in between.
 
 ## 5. Where is the vehicle?
 
@@ -238,6 +251,7 @@ describe "a path with trees". It is prompted for terrain, from a vehicle.
 The plan's semantic loop, live on the camera, in one OpenCV window:
 
 ```bash
+./scripts/run/system/camera_autonomous.sh       # the VLM server (started if needed) + this, one command
 ./scripts/run/module/sam3.sh                    # the VLM's labels, SAM 3.1 segmenting them
 ./scripts/run/module/sam3.sh --no-vlm           # the fixed terrain labels only
 ./scripts/run/module/sam3.sh --labels person chair=0.6 floor=0.1   # your own labels, =risk
@@ -443,25 +457,56 @@ ros2 topic echo /ugv/drive/state
 
 ## 11. Network: Starlink and 4G
 
-This is the Pi's `gateway_switcher.py`, now on the DGX. It **replaces the default
-route**, so test it first:
+The Pi's `gateway_switcher.py` (Dec 2026: the VLAN layout on the TL-SG108E),
+in [`ugv/tools/network/gateway_switcher.py`](../ugv/tools/network/gateway_switcher.py):
+
+| | VLAN | this machine | router |
+|---|---|---|---|
+| Starlink | 10, untagged on `--dev` | 192.168.1.150/24 | 192.168.1.1 |
+| 4G (Orbit) | 20, tagged: `<dev>.20` | 192.168.8.150/24 | 192.168.8.1 |
+| IP cameras | 10, with 4G-looking addresses | 192.168.8.161 front (CCTV), .162 zoom, .163 rear: a /32 route each through `--dev` | |
+
+Starlink first; 2 failed internet checks in a row (every 3 s) and it moves to 4G,
+and back to Starlink after 3 good ones, unless 4G was chosen by hand. It **takes
+over the default route**, so test it first; `--dev` is the port the switch is on
+(the Pi's `eth0`, the DGX's `enP7s7`; `ip -br link`):
 
 ```bash
-python3 ugv/tools/network/gateway_switcher.py --dry-run \
-    --gateway starlink=192.168.1.1@enP7s7 --gateway 4g=192.168.8.1@enP7s7
-```
-
-The interface names must be this machine's (`ip -br addr`), not the Pi's
-`eth0`. Then install it as a service:
-
-```bash
-sudo ./scripts/setup/machine/gateway_switcher.sh \
-    --gateway starlink=192.168.1.1@enP7s7 --gateway 4g=192.168.8.1@enP7s7
+./scripts/setup/machine/gateway_switcher.sh --dry-run --dev enP7s7     # prints, changes nothing
+sudo ./scripts/setup/machine/gateway_switcher.sh --run --dev enP7s7    # for real, in this terminal
+sudo ./scripts/setup/machine/gateway_switcher.sh --dev enP7s7          # as a service, from boot
+./scripts/setup/machine/gateway_switcher.sh --status                   # what it is doing
 journalctl -u ugv-gateway-switcher -f
 ```
 
-The GCS switches it exactly as before, with
-`{"action": "switch_gateway", "provider": "starlink"}` on UDP 5005.
+Without the switcher (no VLANs: the cameras, the LiDAR and the DGX on the switch's
+plain ports, as on Dec 8), the DGX needs an address of its own on 192.168.8.0/24
+to reach the cameras (.161 front CCTV, .162 zoom, .163 rear) and the Teensy (.177); .150 was
+the Pi's. Take it out again (`-ipv4.addresses`) once the switcher's VLANs are in use:
+
+```bash
+nmcli con modify pindad-bridge +ipv4.addresses 192.168.8.150/24 && nmcli dev reapply enP7s7
+ping -c1 192.168.8.161; ping -c1 192.168.8.163
+```
+
+**Wi-Fi (the DGX, Dec 2026):** Starlink and the 4G router are Wi-Fi networks, NetworkManager profiles `UGV` and
+`Tselhome-1837` (Tselhome has no DHCP: the DGX uses 192.168.8.234 with a route to its router 192.168.8.1;
+both profiles route their router over Wi-Fi, since the wired port also carries 192.168.1.x and 192.168.8.x).
+The DGX's one radio joins one or the other; no root needed to run it, root for the boot service:
+
+```bash
+./scripts/setup/machine/gateway_switcher.sh --run --wifi wlP9s9    # in this terminal
+sudo ./scripts/setup/machine/gateway_switcher.sh --wifi wlP9s9     # as a service, from boot
+./scripts/setup/machine/gateway_switcher.sh --ask 4g               # or starlink, or --status
+```
+
+It answers UDP 5005 (the desktop console) and HTTP 5006 (the phone APK). Only the network in use can be
+checked: down for 2 checks, it moves to the other one if that is in range; back to Starlink only by hand.
+
+The console and the Android app switch it as before, with
+`{"action": "switch_gateway", "provider": "starlink"}` on UDP 5005; it answers
+with its state, and `{"action": "status"}` asks for only that. The differences
+from the Pi's file, and why, are at the top of the script.
 
 For a tablet reaching the vehicle over Starlink, see `setup/machine/starlink.sh`
 (Tailscale) in the [README](../README.md#over-starlink-to-a-phone-or-tablet).

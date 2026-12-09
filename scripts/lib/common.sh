@@ -628,14 +628,24 @@ livox_driver_running() {
   return 1
 }
 
+# The sensor's own commands: discover | standby | normal | reboot.
+#
+# Python and the standard library only, speaking Livox's protocol directly
+# (ugv/tools/livox/livox_ctl.py). It replaced an SDK-linked C++ tool that was
+# built on the x86 laptop and could not run on the DGX, which is aarch64 with
+# no SDK on the host, so the motor was never stopped there. Exit 0 accepted,
+# 1 refused or no answer, 2 the driver holds the port.
+livox_ctl() {
+  local py
+  py="$(find_python socket 2>/dev/null)" || py=python3
+  "${py}" "${UGV_PROJECT}/tools/livox/livox_ctl.py" "$@"
+}
+
 ugv_lidar_standby() {
   [ "${UGV_NO_STANDBY:-0}" = "1" ] && return 0
-  local bin="${UGV_PROJECT}/tools/livox/livox_reboot"
-  local sdk="${UGV_HIGH_LEVEL}/sensing/vendor/install"
-  [ -x "${bin}" ] || return 1
 
   # The driver holds the sensor's UDP ports until the moment it dies, and the
-  # SDK needs them. A command sent while it is still shutting down is refused.
+  # command needs them. A command sent while it is still shutting down is refused.
   local i
   for i in $(seq 1 20); do
     livox_driver_running || break
@@ -643,10 +653,7 @@ ugv_lidar_standby() {
   done
   livox_driver_running && return 1
 
-  LD_LIBRARY_PATH="${sdk}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
-    timeout 40 "${bin}" \
-      "${UGV_HIGH_LEVEL}/sensing/ugv_lidar/config/MID360_config.json" 20 \
-      standby 2>/dev/null | grep -q "ret_code 0"
+  livox_ctl standby >/dev/null 2>&1
 }
 
 stop_lidar() {
@@ -812,7 +819,10 @@ ensure_lio() {
     return 0
   fi
   step "starting FAST-LIO2"
-  "${UGV_REPO}/scripts/run/system/fastlio2.sh" >/tmp/ugv_lio.log 2>&1 &
+  # "$@": fastlio2.sh options, e.g. --no-gui when the caller has its own rviz.
+  # Its default opens one and blocks on it, so closing that window stops the
+  # odometry under everything else.
+  "${UGV_REPO}/scripts/run/system/fastlio2.sh" "$@" >/tmp/ugv_lio.log 2>&1 &
   UGV_LIO_PID=$!
   trap 'stop_lio; stop_lidar' EXIT INT TERM
   local i

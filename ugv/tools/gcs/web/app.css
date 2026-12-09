@@ -192,7 +192,7 @@ body.demo { background: linear-gradient(180deg, #3f78bd 0%, #86b2dc 47%, #cfdcd2
 .act.off .c { box-shadow: none; }
 .view-plan #flytools { display: none; }
 
-/* ---------- camera (right edge) & map tools ---------- */
+/* ---------- camera (upper left, beside the action column) & map tools ---------- */
 #camtools { position: absolute; right: var(--r); top: calc(var(--t) + 48px); display: flex; flex-direction: column; align-items: center;
   gap: 7px; z-index: 20; width: 56px; }
 .shutter { width: 52px; height: 52px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .92); display: grid; place-items: center;
@@ -255,7 +255,7 @@ body.demo { background: linear-gradient(180deg, #3f78bd 0%, #86b2dc 47%, #cfdcd2
 .stick { position: absolute; bottom: var(--b); width: var(--stick); height: var(--stick); z-index: 25; touch-action: none; }
 #stick-l { left: calc(var(--l) + 2px); }
 #stick-r { right: calc(var(--r) + 2px); }
-.stick .base { position: absolute; inset: 0; border-radius: 24%;
+.stick .base { position: absolute; inset: 0; border-radius: 50%;
   background:
     radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .07) 0 22%, transparent 23%),
     linear-gradient(160deg, rgba(40, 48, 60, .55), rgba(8, 11, 16, .62));
@@ -545,7 +545,8 @@ body { background: #06090e; }
   box-shadow: 0 6px 20px rgba(245, 159, 0, .34); }
 
 /* right edge: camera source (big camera) or map tools (big map) */
-#camtools { right: var(--r); top: calc(var(--t) + 64px); width: auto; align-items: stretch; }
+#camtools { left: calc(var(--l) + 68px); right: auto; top: calc(var(--t) + 64px); width: auto; flex-direction: row;
+  align-items: flex-start; }
 #camtools button.lbl { width: 56px; height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 #camtools button.lbl small { font-size: 8.5px; letter-spacing: .1em; font-weight: 850; color: var(--muted); }
 #camtools button.active { color: var(--accent); border-color: rgba(46, 230, 166, .55); }
@@ -553,6 +554,27 @@ body { background: #06090e; }
 .main-video #camtools { display: flex; } .main-map #camtools { display: none; }
 #maptools { top: calc(var(--t) + 64px); }
 .mode-auto #maptools { right: calc(var(--r) + var(--panel) + 12px); }
+
+/* the zoom camera's lens, on the right edge level with the camera buttons, while it is the big picture: hold to move */
+#zoompad { position: absolute; right: var(--r); top: calc(var(--t) + 64px); z-index: 24; display: none; flex-direction: column;
+  align-items: stretch; gap: 5px; width: 66px; padding: 8px 6px; border-radius: 18px; }
+.ptzcam.main-video #zoompad { display: flex; }
+.mode-auto:not(.plan-hidden) #zoompad { right: calc(var(--r) + var(--panel) + 12px); }
+#zoompad .zh { font-size: 8.5px; letter-spacing: .16em; font-weight: 850; color: var(--faint); text-align: center; }
+#zoompad .sep { height: 1px; margin: 3px 4px; background: var(--stroke-strong); }
+#zoompad button { height: 50px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; background: rgba(255, 255, 255, .06); border: 1px solid var(--stroke); touch-action: none; user-select: none;
+  -webkit-user-select: none; transition: background .12s, border-color .12s, color .12s; }
+#zoompad button:hover { border-color: var(--stroke-strong); }
+#zoompad button b { font-size: 17px; line-height: 22px; font-weight: 850; }
+#zoompad button small { font-size: 8px; letter-spacing: .12em; font-weight: 850; color: var(--muted); }
+#zoompad button.on { color: var(--accent); background: rgba(46, 230, 166, .15); border-color: rgba(46, 230, 166, .6); }
+#zoompad button.on small { color: var(--accent); }
+#zoompad.off button { opacity: .5; }
+#zoompad .zgauge { position: relative; align-self: center; width: 6px; height: 56px; border-radius: 3px; overflow: hidden;
+  background: rgba(255, 255, 255, .14); }
+#zoompad .zgauge i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 3px; background: var(--accent); }
+#zoompad .zgauge[hidden] { display: none; }
 
 /* the remote: the left gimbal only rotates (left / right), the right one is throttle (up only) and steering */
 .stick.rot .base::after { background: linear-gradient(rgba(255, 255, 255, .16), rgba(255, 255, 255, .16)) center / 74% 1px no-repeat; }
@@ -676,7 +698,7 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
 .shead small { font-size: 8.5px; letter-spacing: .08em; font-weight: 800; color: rgba(255, 255, 255, .5); }
 /* the throttle's lower half: "stop", as on the remote (its CH2 below the middle is not used) */
 .stick.thr .unused { position: absolute; left: 1.5px; right: 1.5px; bottom: 1.5px; height: calc(50% - 1.5px); pointer-events: none;
-  border-radius: 0 0 22% 22% / 0 0 44% 44%;
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
   background: repeating-linear-gradient(135deg, rgba(255, 255, 255, .055) 0 5px, transparent 5px 11px); }
 .stick.thr .unused::before { content: "STOP"; position: absolute; left: 50%; bottom: 9px; transform: translateX(-50%); font-size: 8px;
   letter-spacing: .16em; font-weight: 850; color: rgba(255, 255, 255, .34); }
@@ -720,8 +742,6 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
 #plan-tab:hover { border-color: var(--stroke-strong); }
 #plan-tab svg:first-child { color: var(--muted); }
 .mode-auto.plan-hidden #plan-tab { display: flex; animation: pop .25s ease both; }
-.mode-auto #camtools { display: none; }
-.mode-auto.plan-hidden #camtools { display: flex; }
 .mode-auto.plan-hidden #maptools { right: calc(var(--r) + 72px); }
 .mode-auto.plan-hidden #bottom, .mode-auto.plan-hidden #toasts { left: 50%; }
 .mode-auto.plan-hidden.main-map .legend { display: grid !important; grid-template-columns: auto auto; gap: 5px 14px; left: var(--l); }
@@ -732,3 +752,41 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
 @media (max-width: 1320px) { .brand > div { display: none; } .brand { padding: 0 5px; } #pill-state { width: 170px; } }
 /* the bottom row (with the swap window's frame, its label and its click) above the camera / map placed under it (21) */
 #bottom { z-index: 22; }
+
+/* the UGV's own gear (its dashboard, RS485) beside the speed, as on a car's: F forward, N, B back, L */
+.vgear { font-style: normal; font-size: 10.5px; font-weight: 900; line-height: 16px; min-width: 16px; padding: 0 3px; text-align: center;
+  border-radius: 5px; color: var(--accent-ink); background: var(--accent); }
+.vgear:empty { display: none; }
+.vgear[data-g=N] { background: rgba(255, 255, 255, .22); color: var(--text); }
+.vgear[data-g=B] { background: var(--warn); color: #2a1800; }
+.vgear[data-g=L] { background: #8ccaff; color: #03172e; }
+@media (max-width: 1320px) { #st-gps small { display: none; } }
+
+/* ---------- phones (scripts/run/operate/gcs_phone.sh serves this page over Tailscale) ----------
+   Landscape is the console: what a phone has no room for goes, the E-STOP stays on screen. Portrait is too
+   narrow for a stick on each side: a cover asks to turn the phone, with an E-STOP of its own. */
+@media (max-width: 1100px) {
+  .brand, #st-gps, #st-link, #st-time, .tgroup { display: none; }
+  /* the link stays (the APK and the phone's browser switch it over HTTP): 4G, and icons for the other two */
+  .netseg button { padding: 0 9px; gap: 4px; }
+  .netseg svg { display: block !important; }
+  .netseg button[data-v=starlink] .t, .netseg button[data-v=rf] .t, .netseg button[data-v="4g"] svg { display: none !important; }
+  #pill-state { width: auto; max-width: 170px; }
+  .estop { min-width: 96px; padding: 0 10px; }
+}
+@media (max-height: 520px) { #btn-camswitch, .stick .shead small { display: none; } }
+/* short screens: the lens pad as a row under the toolbar, clear of the right stick */
+@media (max-height: 620px) {
+  #zoompad { flex-direction: row; width: auto; top: calc(var(--t) + 50px); padding: 5px; gap: 4px; border-radius: 14px; }
+  #zoompad button { width: 44px; height: 40px; }
+  #zoompad .zh, #zoompad button small, #zoompad .zgauge { display: none; }
+  #zoompad .sep { width: 1px; height: auto; margin: 4px 2px; }
+}
+#rotate { display: none; }
+@media (orientation: portrait) and (max-width: 760px) {
+  #rotate { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 28px; text-align: center;
+    background: rgba(5, 9, 13, .96); }
+  #rotate b { display: block; font-size: 19px; margin-bottom: 8px; }
+  #rotate small { display: block; color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 26px; }
+  #rotate .estop { min-width: 170px; height: 54px; }
+}

@@ -25,7 +25,9 @@ message set requested here is common to both.
 
 from __future__ import annotations
 
+import fcntl
 import os
+import termios
 import threading
 import time
 from collections import defaultdict
@@ -68,6 +70,17 @@ def vehicle_type_name(mav_type: int) -> str:
         return mavlink.enums["MAV_TYPE"][mav_type].name.replace("MAV_TYPE_", "")
     except KeyError:
         return f"type {mav_type}"
+
+
+def exclusive(conn) -> bool:
+    """TIOCEXCL on the serial port just opened: no other program may open it now. QGroundControl
+    checks lock files only, so it would open the port too and the two would split the bytes between
+    them, garbling both; refused (busy), it connects through the relay on UDP 14550 instead."""
+    try:
+        fcntl.ioctl(conn.port.fileno(), termios.TIOCEXCL)
+        return True
+    except (AttributeError, OSError, ValueError):
+        return False
 
 
 class FcuLink:
@@ -152,6 +165,7 @@ class FcuLink:
             if self.url.startswith("/dev/") or self.url.startswith("serial:"):
                 device = self.url.split(":", 1)[1] if self.url.startswith("serial:") else self.url
                 self.conn = mavutil.mavlink_connection(device, baud=self.baud, **kwargs)
+                exclusive(self.conn)
             else:
                 self.conn = mavutil.mavlink_connection(self.url, **kwargs)
         except Exception as exc:  # serial.SerialException, OSError, ...
@@ -302,6 +316,18 @@ class FcuLink:
                     mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
                     _msg_id(name), interval_us, 0, 0, 0, 0, 0)
             self._last_request[name] = now
+
+    def send(self, fn) -> bool:
+        """fn(mav) under the write lock, mav = pymavlink's encoder for the FCU. False if not open."""
+        if self.conn is None:
+            return False
+        try:
+            with self._send_lock:
+                fn(self.conn.mav)
+            return True
+        except Exception as exc:
+            self._log(f"send to {self.url} failed: {exc}")
+            return False
 
     # ── health ──────────────────────────────────────────────────────────────
 

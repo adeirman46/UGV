@@ -98,7 +98,13 @@
             map_en: false
 
             scan_publish_en: true
-            dense_publish_en: false
+            # TRUE: /cloud_registered is every motion-compensated point of the
+            # scan (~7 100 here, measured), not the filter_size_surf voxel copy (~2 700,
+            # a regular 0.2 m lattice that reads as a sparse sensor). Only rviz
+            # reads it. It changes nothing FAST-LIO2 computes — the odometry
+            # still matches the voxel-filtered points — and nothing the terrain
+            # map gets: /cloud_registered_body is the full scan either way.
+            dense_publish_en: true
             # TRUE: this is the scan the terrain map (elevation_mapping_cupy)
             # reads. /livox/lidar cannot be: FAST-LIO2 needs the driver in
             # CustomMsg mode, a PointCloud2 subscriber there is never matched.

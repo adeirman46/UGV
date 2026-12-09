@@ -23,6 +23,7 @@
 # latency; faster publishing is the opposite. For FAST-LIO2 leave it at 10 — the
 # mapper accumulates anyway, and latency costs it more than frame density.
 #   ./scripts/run/module/lidar.sh --check      is it on the network and healthy?
+#   ./scripts/run/module/lidar.sh --setup-net  192.168.1.5 on the sensor's port, permanently
 #   ./scripts/run/module/lidar.sh --status     what the SENSOR says about itself
 #   ./scripts/run/module/lidar.sh --reboot     restart the sensor's firmware
 #   ./scripts/run/module/lidar.sh --standby    stop the scan motor
@@ -45,9 +46,15 @@
 # low-power state with the motor stopped, and it answers ret_code 0.
 #
 # The MID-360 is an ETHERNET device, not USB. It needs the host to hold a static
-# address on the same subnet — 192.168.1.5 by default, with the sensor at
-# 192.168.1.1xx where xx comes from its serial number. `--check` tells you
-# whether that is the problem before you look anywhere else.
+# address on its subnet: 192.168.1.5, with the sensor at 192.168.1.1xx where xx
+# is the end of its serial number (ours: .125). On the DGX it shares the one
+# wired port, enP7s7, with the vehicle network (profile pindad-bridge,
+# 192.168.50.1), so 192.168.1.5 is a SECOND address in that profile rather than
+# a profile of its own. `--setup-net` puts it there; `--check` finds the sensor
+# by discovery and says what is missing.
+#
+# The point cloud is drawn in base_link: the sensor hangs upside down under the
+# rear hoop, and the URDF's livox_joint turns it the right way up (lidar.rviz).
 #
 # USE THE LIDAR'S OWN IMU for LiDAR-inertial odometry, not the V6X's. It is at
 # 200 Hz and hardware-synchronised to the scan; the V6X's is not (the plan:
@@ -76,41 +83,12 @@ case "${1:-}" in
 esac
 
 
-# ── Which interface is the sensor on? ───────────────────────────────────────
-# A wired interface that is UP but holds no IPv4 address is, on a machine with
-# a LiDAR plugged into it, almost always the answer. Naming it turns "configure
-# your interface" into a command that can be pasted.
-livox_candidate_iface() {
-  local iface
-  for iface in $(ip -brief link show up 2>/dev/null | awk '{print $1}'); do
-    case "${iface}" in
-      lo|docker*|br-*|veth*|virbr*|wl*|tun*|tap*) continue ;;
-    esac
-    # No global IPv4 => unconfigured => the likely one.
-    if ! out_matches 'inet ' ip -4 addr show dev "${iface}" scope global; then
-      echo "${iface}"; return 0
-    fi
-  done
-  # Failing that, any wired interface already on the sensor's subnet.
-  for iface in $(ip -brief link show up 2>/dev/null | awk '{print $1}'); do
-    case "${iface}" in lo|docker*|br-*|veth*|virbr*|wl*) continue ;; esac
-    if out_matches 'inet 192\.168\.1\.' ip -4 addr show dev "${iface}"; then
-      echo "${iface}"; return 0
-    fi
-  done
-  return 1
-}
-
-# Every wired interface, whether or not it has a link. `livox_candidate_iface`
-# above only walks interfaces that are administratively UP and unconfigured,
-# which is the right set once a link exists — but the fault below is that no
-# link exists, and that set is the one that has to include a dead port.
-# Asked of sysfs rather than by name. A blocklist of prefixes is what the rest
-# of this file uses, and it is wrong here: it let `tailscale0` through — a tun
-# device that reports carrier 1 and speed -1 forever, which is enough to make a
-# "is any wire live?" test answer yes on a machine with nothing plugged in.
-# Real hardware is the thing with a device symlink; wifi is the thing with a
-# phy. Neither is a naming convention, so neither can be missed by a new one.
+# Every wired interface, whether or not it has a link. Asked of sysfs rather
+# than by name: a blocklist of prefixes let `tailscale0` through, a tun device
+# that reports carrier 1 and speed -1 forever, which made "is any wire live?"
+# answer yes on a machine with nothing plugged in. Real hardware is the thing
+# with a device symlink; wifi is the thing with a phy. Neither is a naming
+# convention, so neither can be missed by a new one.
 livox_wired_ifaces() {
   local path iface
   for path in /sys/class/net/*; do
@@ -122,90 +100,79 @@ livox_wired_ifaces() {
 }
 
 # This vehicle's sensor. The address ends in the LAST TWO DIGITS OF THE SERIAL,
-# so it is not 100 on most units — ours is 125. Found by listening, which beats
-# scanning because the MID-360 broadcasts before anyone asks it to:
-#     sudo tcpdump -i eno1 -n -c 20
+# so it is not 100 on most units — ours is 125. Ask it from any port, with no
+# address on its subnet needed:
+#     python3 ugv/tools/livox/livox_ctl.py discover
 LIVOX_IP="${LIVOX_IP:-192.168.1.125}"
 HOST_IP="${LIVOX_HOST_IP:-192.168.1.5}"
 
+# The port the sensor is on: the one already holding ${HOST_IP}, else the one
+# that answers Livox discovery. Discovery is a broadcast out of each wired port,
+# so it works before this machine has any address on the sensor's subnet — and
+# on the DGX, where that port already carries 192.168.50.1 for the vehicle
+# network and "the unconfigured port" guessed nothing.
+livox_port() {
+  local iface
+  iface="$(ip -4 -o addr show 2>/dev/null \
+    | awk -v a="${HOST_IP}/" 'index($4, a) == 1 {print $2; exit}')"
+  [ -n "${iface}" ] || iface="$(livox_ctl discover 2>/dev/null | awk 'NR == 1 {print $1}')"
+  [ -n "${iface}" ] && echo "${iface}"
+}
+
 if [ "${1:-}" = "--setup-net" ]; then
-  heading "configuring an interface for the MID-360"
-  IFACE="${2:-$(livox_candidate_iface || true)}"
-  [ -n "${IFACE}" ] || die "no candidate interface. Pass one: ./lidar.sh --setup-net eno1"
-  # A NetworkManager profile, not `ip addr add`.
-  #
-  # `ip addr add` lasts until NetworkManager notices. It manages this interface
-  # with a DHCP profile ("Wired connection 1"), and every time that renews or
-  # re-activates it REPLACES the addresses on the link — silently taking
-  # 192.168.1.5 away again. The Livox SDK then binds to an address that is no
-  # longer there and prints
-  #
+  heading "giving this machine ${HOST_IP} on the MID-360's port"
+  IFACE="${2:-$(livox_port || true)}"
+  [ -n "${IFACE}" ] || die "no port answered Livox discovery. Is the sensor powered (9-27 V, it is not PoE)? Or name the port: $0 --setup-net enP7s7"
+  [ -e "/sys/class/net/${IFACE}" ] || die "no such interface: ${IFACE}"
+
+  # NetworkManager, not `ip addr add`. NetworkManager re-applies its profile on
+  # every renewal and re-activation and REPLACES addresses it did not set; the
+  # Livox SDK then binds to an address that is gone and prints only
   #     bind failed
   #     [ERROR] Init lds lidar fail!
+  # which says nothing about an interface, and cost hours here, twice.
   #
-  # which says nothing about an interface. It cost hours here, twice, because
-  # between the two the LiDAR really was working — same command, same config,
-  # opposite result.
-  #
-  # A named static profile with autoconnect survives renewals and reboots.
-  step "creating a permanent static profile on ${IFACE} (needs sudo)"
-  sudo nmcli connection delete ugv-lidar >/dev/null 2>&1 || true
-  if sudo nmcli connection add type ethernet ifname "${IFACE}" con-name ugv-lidar \
-       ipv4.method manual ipv4.addresses "${HOST_IP}/24" \
-       ipv4.never-default yes ipv6.method ignore \
-       connection.autoconnect yes >/dev/null 2>&1 \
-     && sudo nmcli connection up ugv-lidar >/dev/null 2>&1; then
-    ok "profile 'ugv-lidar' created — it comes back after a reboot"
+  # And into the profile that ALREADY owns the port. One profile per port is
+  # active at a time: on the DGX, enP7s7 carries the vehicle network
+  # (pindad-bridge, 192.168.50.1) through the same switch as the sensor, and a
+  # profile of the LiDAR's own took the port from it and dropped 192.168.50.1.
+  NMCLI=(nmcli)
+  nmcli general permissions 2>/dev/null | grep -q "settings.modify.system[[:space:]]*yes" \
+    || NMCLI=(sudo nmcli)
+  profile="$(nmcli -g GENERAL.CONNECTION device show "${IFACE}" 2>/dev/null || true)"
+  if [ -n "${profile}" ] && [ "${profile}" != "--" ]; then
+    if nmcli -g ipv4.addresses connection show "${profile}" 2>/dev/null | grep -qF "${HOST_IP}/24"; then
+      ok "'${profile}' on ${IFACE} already holds ${HOST_IP}/24"
+    else
+      step "adding ${HOST_IP}/24 to '${profile}', the profile already on ${IFACE}"
+      "${NMCLI[@]}" connection modify "${profile}" +ipv4.addresses "${HOST_IP}/24" \
+        || die "NetworkManager refused"
+    fi
+    # reapply, not `connection up`: the address goes on without taking the
+    # port, and the vehicle network on it, down and up.
+    "${NMCLI[@]}" device reapply "${IFACE}" >/dev/null 2>&1 \
+      || warn "saved, not applied live: it comes up with the profile's next activation"
   else
-    warn "NetworkManager refused; falling back to a temporary address"
-    step "this one does NOT survive a renewal or a reboot"
-    sudo ip addr add "${HOST_IP}/24" dev "${IFACE}" 2>/dev/null \
-      || warn "address already present, or not permitted"
-    sudo ip link set "${IFACE}" up
+    # Nothing active on the port (a fresh machine, the sensor cabled straight
+    # in): a static profile of its own. never-default keeps the route to the
+    # internet on the Wi-Fi.
+    profile=ugv-lidar
+    step "nothing is active on ${IFACE}: creating profile '${profile}'"
+    "${NMCLI[@]}" connection delete "${profile}" >/dev/null 2>&1 || true
+    "${NMCLI[@]}" connection add type ethernet ifname "${IFACE}" con-name "${profile}" \
+         ipv4.method manual ipv4.addresses "${HOST_IP}/24" ipv4.never-default yes \
+         ipv6.method ignore connection.autoconnect yes >/dev/null \
+      || die "NetworkManager refused"
+    "${NMCLI[@]}" connection up "${profile}" >/dev/null 2>&1 \
+      || warn "saved; it comes up by itself once ${IFACE} has a link"
   fi
   ok "${IFACE} now holds:"
-  ip -4 addr show dev "${IFACE}" | grep "inet " | sed 's/^/     /'
-  step "now run: ./scripts/run/module/lidar.sh --check"
+  ip -4 addr show dev "${IFACE}" | grep "inet " | sed 's/^/     /' || true
+  step "now: $0 --check"
   exit 0
 fi
 
-# ── Work mode ────────────────────────────────────────────────────────────────
-livox_mode() {   # $1 = sleep | normal
-  local mode="${1}"
-  local bin="${UGV_PROJECT}/tools/livox/livox_reboot"
-  local sdk="${UGV_HIGH_LEVEL}/sensing/vendor/install"
-  [ -x "${bin}" ] || return 1
-  # The SDK needs the ports the driver holds; it has to be gone first.
-  livox_driver_running && return 1
-  LD_LIBRARY_PATH="${sdk}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
-    timeout 40 "${bin}" \
-      "${UGV_HIGH_LEVEL}/sensing/ugv_lidar/config/MID360_config.json" 20 \
-      "${mode}" 2>&1 | grep -vE "\[console\] \[info\]" || true
-}
-
-standby_lidar() {
-  [ "${NO_STANDBY:-0}" = "1" ] && return 0
-
-  # WAIT FOR THE DRIVER TO GO FIRST. It holds the sensor's UDP ports until the
-  # last moment, and the SDK needs them to send anything — so a command issued
-  # while it is still shutting down is refused, and the motor stays on. The
-  # first version of this printed "could not reach the sensor" for exactly that
-  # reason, half a second too early.
-  local i
-  for i in $(seq 1 20); do
-    livox_driver_running || break
-    sleep 0.5
-  done
-
-  step "stopping the scan motor"
-  if livox_mode standby | grep -q "ret_code 0"; then
-    ok "the scan motor is stopped"
-  else
-    warn "could not stop the motor — it will keep spinning and heating"
-    step "try it directly:  ./scripts/run/module/lidar.sh --standby"
-  fi
-}
-
+# ── The scan motor, and the firmware: livox_ctl (common.sh) ─────────────────
 if [ "${1:-}" = "--standby" ] || [ "${1:-}" = "--spin" ]; then
   want="normal"; [ "${1}" = "--standby" ] && want="standby"
   heading "scan motor: ${want}"
@@ -214,47 +181,31 @@ if [ "${1:-}" = "--standby" ] || [ "${1:-}" = "--spin" ]; then
     step "  pkill -f livox_ros_driver2_node"
     exit 1
   fi
-  livox_mode "${want}"
+  livox_ctl "${want}" || exit 1
   step "check it:  ./scripts/run/module/lidar.sh --status"
   exit 0
 fi
 
 if [ "${1:-}" = "--reboot" ]; then
-  heading "rebooting the sensor"
-
+  heading "rebooting the sensor's firmware"
   # A firmware reboot, not a power cut. They are not the same thing: this unit
   # sat in
   #
   #     work state   ERROR
   #     HMS 0x02100003  scan module is abnormal, the system is trying to recover
   #
-  # through FOUR power cycles, and one LivoxLidarRequestReboot cleared it — work
-  # state Normal, both scan-module faults gone, 10 Hz and 20 064 points a scan.
-  # livox_ros_driver2 never exposes the command, so this is the smallest program
-  # that can send it.
-  BIN="${UGV_PROJECT}/tools/livox/livox_reboot"
-  SDK="${UGV_HIGH_LEVEL}/sensing/vendor/install"
-  if [ ! -x "${BIN}" ]; then
-    [ -d "${SDK}/lib" ] || die "the Livox SDK is not built. Run: ./scripts/setup/assets/vendor_livox.sh"
-    step "building it (once)"
-    g++ -O2 -std=c++14 -o "${BIN}" "${BIN}.cpp" \
-      -I"${SDK}/include" -L"${SDK}/lib" -llivox_lidar_sdk_shared -lpthread \
-      || die "could not build ${BIN}.cpp"
-  fi
-
+  # through FOUR power cycles, and one reboot request cleared it: work state
+  # Normal, both scan-module faults gone, 10 Hz and 20 064 points a scan.
+  # livox_ros_driver2 never exposes the command.
   if livox_driver_running; then
-    warn "stopping the driver first — it holds the ports the SDK needs"
+    warn "stopping the driver first — it holds the ports the command needs"
     pkill -f "/livox_ros_driver2_node( |$)" 2>/dev/null || true
     pkill -f "/lidar_health_node( |$)" 2>/dev/null || true
     sleep 3
   fi
-
-  LD_LIBRARY_PATH="${SDK}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
-    "${BIN}" "${UGV_HIGH_LEVEL}/sensing/ugv_lidar/config/MID360_config.json" 30 \
-    2>&1 | grep -vE "\[console\] \[info\]" || true
-
-  step "it takes about a minute to come back"
-  step "then check it:  ./scripts/run/module/lidar.sh --status"
+  livox_ctl reboot || exit 1
+  step "it scans again about 15 s later (measured on this unit)"
+  step "check it:  ./scripts/run/module/lidar.sh --status"
   exit 0
 fi
 
@@ -339,14 +290,10 @@ if [ "${1:-}" = "--check" ]; then
     step "  4. the cable or the port is damaged. Try the other end, or a"
     step "     known-good cable into a laptop: a live MID-360 lights the port."
     echo
-    step "the host side is already correct and does not need touching:"
-    if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "ugv-lidar"; then
-      step "  profile 'ugv-lidar' exists, autoconnect on. NetworkManager will"
-      step "  bring 192.168.1.5 up BY ITSELF the moment a link appears."
-    else
-      step "  no 'ugv-lidar' profile yet — after the link is up, run:"
-      step "    ./scripts/run/module/lidar.sh --setup-net <iface>"
-    fi
+    step "the host side does not need touching if a profile on the port"
+    step "already holds ${HOST_IP}: NetworkManager brings it up BY ITSELF the"
+    step "moment a link appears. Otherwise, once the link is up:"
+    step "    ./scripts/run/module/lidar.sh --setup-net"
     echo
     step "watch for the link while you work on it:"
     step "  ./scripts/run/module/lidar.sh --check    # or:"
@@ -357,33 +304,20 @@ if [ "${1:-}" = "--check" ]; then
   step "host addresses:"
   ip -4 addr show 2>/dev/null | grep -E "inet " | sed 's/^/     /'
 
-  # Is anything on the sensor's subnet at all?
-  if out_matches 'inet 192\.168\.1\.' ip -4 addr show; then
-    ok "the host is on the sensor's subnet"
+  # Is this machine on the sensor's subnet? If not, discovery still reaches
+  # the sensor (a broadcast out of each port) and names the port to fix.
+  if out_matches "inet ${HOST_IP}/" ip -4 addr show; then
+    ok "the host holds ${HOST_IP}"
   else
-    warn "NO interface holds a 192.168.1.x address — this is the problem"
-    IFACE="$(livox_candidate_iface || true)"
-    if [ -n "${IFACE}" ]; then
-      LINK="$(ip -brief link show "${IFACE}" 2>/dev/null | awk '{print $2}')"
-      step "'${IFACE}' is a wired interface that is ${LINK} with no IPv4 —"
-      step "on a machine with a LiDAR plugged in, that is almost always it."
-      echo
-      # The link is up by now — that was checked above — so this really is a
-      # host-side address problem, and --setup-net is the right answer. Unless
-      # the profile already exists and simply is not active, in which case
-      # recreating it is noise and `up` is the one command that is needed.
-      if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "ugv-lidar"; then
-        step "profile 'ugv-lidar' already exists but is not active. Bring it up:"
-        printf '        sudo nmcli connection up ugv-lidar\n'
-      else
-        step "make it permanent — a plain 'ip addr add' is undone the next time"
-        step "NetworkManager renews DHCP on this interface, which is what keeps"
-        step "taking the address away between one run and the next:"
-        printf '        ./scripts/run/module/lidar.sh --setup-net %s\n' "${IFACE}"
-      fi
+    warn "no interface holds ${HOST_IP} — this is the problem"
+    FOUND="$(livox_ctl discover 2>/dev/null | head -1 || true)"
+    if [ -n "${FOUND}" ]; then
+      read -r F_IF F_IP F_SN F_KIND <<< "${FOUND}"
+      step "the sensor answers discovery on ${F_IF}: ${F_KIND} ${F_SN} at ${F_IP}"
+      step "give this machine ${HOST_IP} on that port (permanent, keeps what is there):"
+      printf '        ./scripts/run/module/lidar.sh --setup-net %s\n' "${F_IF}"
     else
-      step "no unconfigured wired interface found. Is the cable in?"
-      step "  ip -brief link show    # look for a wired one that is UP"
+      step "and no wired port answers Livox discovery: power, or the cable"
     fi
     exit 1
   fi
@@ -393,15 +327,17 @@ if [ "${1:-}" = "--check" ]; then
     ok "the sensor answers at ${LIVOX_IP}"
   else
     warn "no reply from ${LIVOX_IP}"
-    # It broadcasts unprompted, so listening finds it faster than scanning —
-    # and works even when the host is on the wrong subnet entirely.
-    step "it broadcasts before anyone asks; listen for the real address:"
-    step "  sudo tcpdump -i <iface> -n -c 20"
-    step "the address ends in the LAST TWO DIGITS OF THE SERIAL NUMBER, printed"
-    step "on the sensor's label — 192.168.1.1xx, not necessarily 100."
-    step "find it:"
-    step "  sudo nmap -sn 192.168.1.0/24    # or:"
-    step "  sudo arp-scan --interface=\$(ip route get 192.168.1.1 | awk '{print \$3; exit}') 192.168.1.0/24"
+    # The address ends in the last two digits of the serial, so a different
+    # unit is at a different address. Discovery says which.
+    FOUND="$(livox_ctl discover 2>/dev/null | head -1 || true)"
+    if [ -n "${FOUND}" ]; then
+      read -r F_IF F_IP F_SN F_KIND <<< "${FOUND}"
+      step "discovery finds ${F_KIND} ${F_SN} at ${F_IP} on ${F_IF}"
+      step "if that is not ${LIVOX_IP}, it is another unit: put ${F_IP} in"
+      step "  ugv/src/high_level/sensing/ugv_lidar/config/MID360_config.json"
+    else
+      step "nothing answers Livox discovery either: power (9-27 V), or the cable"
+    fi
     exit 1
   fi
 
@@ -426,12 +362,17 @@ if [ "${1:-}" = "--check" ]; then
     warn "no usable python3 — skipping the sensor's own report"
   elif livox_driver_running; then
     step "the driver holds UDP 56201; stop it and re-run for the sensor report"
-  elif "${PY}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 8; then
-    ok "the sensor reports itself healthy"
   else
-    echo
-    warn "the sensor is NOT healthy — the network is not your problem"
-    exit 1
+    rc=0
+    "${PY}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 8 || rc=$?
+    case "${rc}" in
+      0) ok "the sensor reports itself healthy" ;;
+      # Standby is where this project parks it; the driver starts the motor.
+      2) ok "the sensor is healthy and parked in standby" ;;
+      *) echo
+         warn "the sensor is NOT healthy — the network is not your problem"
+         exit 1 ;;
+    esac
   fi
   exit 0
 fi
@@ -522,14 +463,13 @@ if [ "${UGV_HOST:-0}" != "1" ] && [ "${HOST:-0}" != "1" ]; then
   #
   # The driver holds the sensor's UDP ports until it dies, and `docker compose
   # run --rm` removes the container the instant it does — so a trap INSIDE has
-  # no window to run in. The host shell does, and the tool it needs is built
-  # here anyway.
+  # no window to run in. The host shell does: on exit, the trap set by
+  # ugv_claim above sends standby (livox_ctl, plain Python, any architecture).
   # Read the one flag that matters here BEFORE the full parse below: the relay
   # happens first, and --no-standby has to be honoured on this side of it.
   case " ${UGV_ARGV[*]} " in *" --no-standby "*) NO_STANDBY=1 ;; esac
   if ! in_container && [ "${NO_STANDBY:-0}" != "1" ]; then
     UGV_RELAY_KEEP_SHELL=1 relay_to_container "${UGV_ARGV[@]}" || true
-    standby_lidar
     exit 0
   fi
   relay_to_container "${UGV_ARGV[@]}" || true
@@ -578,9 +518,15 @@ fi
 # every command, answers every ping, and sends no points — so the driver comes
 # up clean and rviz shows an empty grid, which reads as a driver bug. Say what
 # it actually is, up front, and still start: the state can clear on its own.
+# Exit 2 is standby, where this project parks the sensor: the driver starts the
+# motor itself, so that is not a fault and is not reported as one.
 PY="$(find_python socket 2>/dev/null || true)"
 if [ -n "${PY}" ] && ! livox_driver_running; then
-  if ! "${PY}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 5 >/dev/null 2>&1; then
+  rc=0
+  "${PY}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 5 >/dev/null 2>&1 || rc=$?
+  if [ "${rc}" = "2" ]; then
+    step "the sensor is in standby; the driver starts its motor"
+  elif [ "${rc}" != "0" ]; then
     warn "the sensor reports a fault — expect an empty cloud"
     step "what it says:  ./scripts/run/module/lidar.sh --status"
   fi

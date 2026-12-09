@@ -40,3 +40,8 @@ fcu_node:
     gnss_uere_m: 3.0              # sigma = HDOP x this, only when the receiver sends no h_acc
     attitude_timeout_s: 0.5
 
+
+    # On each connection, check the PX4 parameters a GPS needs and set any that differ
+    # (ugv_fcu/px4_setup.py: SYS_HAS_GPS 1, EKF2_GPS_CTRL 7, GPS_SAT_INFO 1), rebooting the V6X
+    # once if one of them needs it. No QGroundControl. false: the parameters are left alone.
+    px4_setup: true

@@ -20,8 +20,11 @@ find it, zoom it, focus it, send it to presets, get its stream URL.
 
 Connection (every command): --host, --port, --user, --password, or the
 environment ZOOM_CAM_IP, ZOOM_CAM_ONVIF_PORT, ZOOM_CAM_USER, ZOOM_CAM_PASSWORD.
-With none given it tries the manual's defaults: 192.168.1.10 then
-192.168.1.161, user admin, password 123456 then empty ("123456 or none").
+With none given it tries the vehicle's zoom camera, 192.168.8.162, then the
+manual's defaults, 192.168.1.10 and 192.168.1.161 (each only when this machine
+is on its network); user admin, password 123456 then empty ("123456 or none").
+On the vehicle the operator console drives it: ugv_camera's ipcam_node.py
+(ipcams.sh), with zoom_control.py.
 
 As a library (what zoom_camera_view.py does):
 
@@ -72,7 +75,7 @@ from threading import RLock
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 # ── Defaults: the camera's leaflet ──────────────────────────────────────────
-DEFAULT_HOSTS = ("192.168.1.10", "192.168.1.161")
+DEFAULT_HOSTS = ("192.168.8.162", "192.168.1.10", "192.168.1.161")   # the vehicle's, then the manual's two
 DEFAULT_USER = "admin"
 DEFAULT_PASSWORDS = ("123456", "")            # "Password: 123456 or none"
 # Where ONVIF lives on cameras like this one. 80 is the web UI's port and the
@@ -700,7 +703,7 @@ class OnvifCamera:
                 password: str | None = None, timeout: float = 4.0, log=None) -> "OnvifCamera":
         """Find the camera and log in to it.
 
-        host None: the leaflet's two addresses. port None: the usual ONVIF
+        host None: DEFAULT_HOSTS, the on-link ones. port None: the usual ONVIF
         ports, first one that answers SOAP. password None: '123456', then
         empty. Raises Unreachable / AuthError with what was tried."""
         log = log or (lambda _msg: None)
@@ -727,6 +730,10 @@ class OnvifCamera:
             if found:
                 break
         if found is None:
+            silent = [h for h in hosts if arp_silent(h)]
+            if silent:                      # say that first: it is what to go and look at
+                raise Unreachable(f"{', '.join(silent)} does not answer on the network at all (no ARP reply): "
+                                  "is it powered, its cable in, its switch port in the cameras' VLAN?")
             raise Unreachable("no ONVIF answer at " + ", ".join(tried))
         log(f"ONVIF at {found.device_url} (camera clock {found.clock_offset:+.0f} s from ours)")
 
@@ -750,7 +757,7 @@ class OnvifCamera:
 def on_link(host: str) -> bool:
     """True when `host` is reached on one of our ports directly, not through a
     gateway. Off-link, a TCP test lies: the 4G router accepts a connection to
-    ANY address (rear_camera_view.py measured 10.99.99.99 "connecting" in
+    ANY address (measured here: 10.99.99.99 "connecting" in
     20 ms), and every probe then waits out its timeout on nothing."""
     try:
         out = subprocess.run(["ip", "-o", "route", "get", host], capture_output=True,
@@ -758,6 +765,18 @@ def on_link(host: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return True                                 # cannot tell: let the probe decide
     return bool(out) and " via " not in out
+
+
+def arp_silent(host: str) -> bool:
+    """True when this machine asked for `host` on its own network and nothing answered: the kernel's ARP entry
+    for it is incomplete (flags 0). Then no port, no password and no profile can help: the camera is off,
+    unplugged, or behind a switch port it cannot be reached through. Linux only; False when it cannot tell."""
+    try:
+        with open("/proc/net/arp") as f:
+            rows = [line.split() for line in f.readlines()[1:]]
+    except OSError:
+        return False
+    return any(r[0] == host and len(r) >= 4 and r[2] == "0x0" for r in rows)
 
 
 def _tcp_open(host: str, port: int, timeout: float) -> bool:
@@ -1098,8 +1117,8 @@ def main(argv: list[str] | None = None) -> int:
         return args.fn(args)
     except Unreachable as e:
         print(f"   ✗ camera unreachable: {e}", file=sys.stderr)
-        print("     12 V on the camera? cable in? this machine on 192.168.1.x? "
-              "(scripts/run/module/zoom_camera.sh --check)", file=sys.stderr)
+        print("     12 V on the camera? cable in? this machine on its network? (the vehicle's camera is "
+              "192.168.8.162: this machine needs 192.168.8.x, ugv_camera/config/ipcams.yaml)", file=sys.stderr)
         return 3
     except AuthError as e:
         print(f"   ✗ login refused: {e}", file=sys.stderr)

@@ -25,7 +25,7 @@ from it, its dependency is missing from the image.
 |---|---|---|---|---|
 | **CUAV V6X** (IMU, GNSS) | USB ACM | `pymavlink`, `pyserial` | dgx | `deps/install_semantics.sh` |
 | | | `mavros` *(the plan's command path, not used yet)* | full | apt |
-| **Teensy 4.1** | UDP (tracks) · USB (rear-camera tilt) | none in the image | — | its firmware is flashed from the host |
+| **Teensy 4.1** | UDP (tracks) | none in the image | — | its firmware is flashed from the host |
 | **Livox MID-360** | Ethernet | **Livox-SDK2** | all three | `deps/install_livox_sdk.sh` |
 | | | `livox_ros_driver2` | workspace | vendored — see below |
 | | | `ethtool`, `iproute2` | dev | apt |

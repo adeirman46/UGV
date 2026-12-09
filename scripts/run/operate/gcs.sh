@@ -9,8 +9,14 @@
 #   ./scripts/run/operate/gcs.sh --reinstall       rebuild the console's Python environment first
 #
 #   autonomy.sh's options pass through to it:  --no-vlm --no-semantics --no-camera --no-lidar ...
+#                                               --no-vehicle-bus --no-ipcams --bus-port /dev/ttyUSB1
 #   and the console's options to the console:   --fullscreen  --mode teleop|auto  --joystick /dev/input/js0
-#                                               --camera-topic T  --video-path cctv
+#                                               --camera-topic T  --gateway-port 5005
+#
+# The console shows the UGV's own dashboard (speed, gear, battery: RS485, read the way RE.py
+# does) and the front (CCTV) / rear IP cameras. ONE PROGRAM PER RS485 ADAPTER: if speed_to_teensy.py,
+# stream.sh or RE.py already reads it, the console goes without (and says so) rather than
+# splitting the bytes with it.
 #
 # In order:
 #   1. the console's Python (PySide6 + Qt WebEngine) in ugv/tools/gcs/.venv: the first run
@@ -35,6 +41,7 @@ LOG="${XDG_CACHE_HOME:-${HOME}/.cache}/ugv/gcs/vehicle.log"
 
 VEHICLE=full          # full | teleop | none
 REINSTALL=0
+BUS=1
 HOST=""
 AUTONOMY_ARGS=()
 CONSOLE_ARGS=()
@@ -43,11 +50,13 @@ while [ $# -gt 0 ]; do
     --teleop)    VEHICLE=teleop ;;
     --console)   VEHICLE=none ;;
     --reinstall) REINSTALL=1 ;;
-    --no-lidar|--no-camera|--no-localization|--no-semantics|--no-vlm|--no-terrain|--no-navigation|--no-drive|--no-mission|--no-rosbridge)
+    --no-lidar|--no-camera|--no-localization|--no-semantics|--no-vlm|--no-terrain|--no-navigation|--no-drive|--no-mission|--no-rosbridge|--no-ipcams)
                  AUTONOMY_ARGS+=("${1}") ;;
+    --no-vehicle-bus) AUTONOMY_ARGS+=("${1}"); BUS=0 ;;
+    --bus-port)  [ $# -ge 2 ] || die "--bus-port needs a value"; AUTONOMY_ARGS+=("${1}" "${2}"); shift ;;
     --host)      [ $# -ge 2 ] || die "--host needs the vehicle's address"; HOST="${2}"; shift ;;
     --host=*)    HOST="${1#--host=}" ;;
-    -h|--help)   sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help)   sed -n '2,/^# ── Load/{/^# ── Load/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *)           CONSOLE_ARGS+=("${1}") ;;
   esac
   shift
@@ -145,6 +154,16 @@ if [ "${VEHICLE}" != "none" ]; then
     ok "already running here: ${up[*]}. Used as it is, and left running when the console closes"
     for d in "${down[@]}"; do warn "not running: ${d}"; done
   else
+    # The RS485 adapter answers every program that opens it, and each gets SOME of
+    # the bytes: a second reader would break speed_to_teensy.py's speed (the PID's
+    # feedback) as well as its own. Whoever has it keeps it.
+    if [ "${BUS}" = "1" ]; then
+      holder="$(pgrep -af 'speed_to_teensy[.]py|RE[.]py (live|sniff|probe|scan)' 2>/dev/null | grep -v -- '--replay' | head -1 || true)"
+      if [ -n "${holder}" ]; then
+        warn "the RS485 adapter is in use (${holder#* }): no speed / gear / battery from it on the console"
+        AUTONOMY_ARGS+=(--no-vehicle-bus)
+      fi
+    fi
     mkdir -p "$(dirname "${LOG}")"
     step "autonomy.sh ${AUTONOMY_ARGS[*]}"
     step "its output: ${LOG}"

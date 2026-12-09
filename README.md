@@ -8,7 +8,7 @@ A DGX Spark that owns the autonomy — LiDAR odometry, a VLM, SAM 3.1 and a GPU
 terrain map — a CUAV V6X flight controller for the IMU and GNSS, and a Teensy
 that drives the tracks.
 
-[Quick start](#quick-start) · [**How do I…?**](docs/howto.md) · [**Missions**](docs/missions.md) · [Semantic navigation](docs/semantic_navigation.md) · [Scripts](scripts/README.md)
+[Quick start](#quick-start) · [**How do I…?**](docs/howto.md) · [**Missions**](docs/missions.md) · [Semantic navigation](docs/semantic_navigation.md) · [Scripts](scripts/README.md) · [**📱 Phone app (APK)**](#the-console-on-a-phone-apk)
 
 </div>
 
@@ -228,6 +228,34 @@ used as it is. Closing the console window (or Ctrl-C) stops what the script
 started, and the drive Teensy gives the tracks back to the remote. What the
 console does: [ugv/tools/gcs/README.md](ugv/tools/gcs/README.md); missions:
 [docs/missions.md](docs/missions.md).
+
+### The console on a phone (APK)
+
+**Download: [`dist/pindad_ugv_gcs.apk`](dist/pindad_ugv_gcs.apk)** (3.5 MB, Android 7 or newer). It is the
+console above on a phone: the cameras (FRONT, REAR, ZOOM with its zoom / focus buttons, IMX900), the map and
+missions, the sticks, **E-STOP**, and the **4G / STARLINK** switch.
+
+Installing it, once per phone:
+
+1. **Tailscale** on the phone (Play Store), signed in to the vehicle's tailnet: the account the DGX
+   (`edgexpert-9fcb`, 100.65.48.79) is on. A teammate with their own Tailscale account: the owner shares the DGX
+   with them (Tailscale admin console → Machines → `edgexpert-9fcb` → Share).
+2. **The APK onto the phone**: open the file above on GitHub and tap *Download raw file*; or, from the DGX,
+   `tailscale file cp dist/pindad_ugv_gcs.apk <phone-name>:` (Taildrop: it lands in the phone's Downloads;
+   once per machine first: `sudo tailscale set --operator=$USER`).
+3. **Install**: tap it in Downloads; Android asks to allow *Install unknown apps* for the browser / file
+   manager: allow it. An older "UGV" app on the phone (the tablet app, same app id, another signature) must be
+   uninstalled first.
+4. **Open "UGV"**: it connects to the DGX at `100.65.48.79` by itself (Settings → Address to change it). It runs
+   landscape and keeps the screen on.
+
+On the vehicle it needs rosbridge (started by `gcs.sh`, `autonomy.sh` or `mission.sh`), and for the 4G /
+STARLINK buttons the gateway switcher (`sudo ./scripts/setup/machine/gateway_switcher.sh --wifi wlP9s9`: the
+DGX's Wi-Fi joins Starlink's `UGV` or the 4G router's `Tselhome-1837`).
+
+After a change to the console (`ugv/tools/gcs/web/`), the APK is rebuilt on the DGX in a second, no Android SDK:
+`python3 ugv/tools/android/build_gcs_apk.py`. It is signed with the key in `~/.config/ugv/android/`: keep that
+folder, or the next APK will not install over this one.
 
 ### The autonomy stack
 

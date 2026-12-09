@@ -31,6 +31,7 @@
   <symbol id="i-remote" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="11" rx="4"/><path d="M8 8V4M16 8V4"/><circle cx="8.5" cy="13.5" r="1.6"/><circle cx="15.5" cy="13.5" r="1.6"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
   <symbol id="i-speed" viewBox="0 0 24 24"><path d="M4.5 17a8 8 0 1 1 15 0"/><path d="m12 13 3.5-4.5"/><circle cx="12" cy="13" r="1.3"/></symbol>
+  <symbol id="i-batt" viewBox="0 0 24 24"><rect x="2.5" y="7" width="17" height="10" rx="2.4"/><path d="M21.5 10.3v3.4M6 10.5v3M9.5 10.5v3"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M5 18.5v-3M9.5 18.5v-6M14 18.5v-9M18.5 18.5v-12"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5 12 15.5l6-6"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
@@ -55,6 +56,10 @@
   <symbol id="i-sat" viewBox="0 0 24 24"><path d="m12 7.6 4.4 4.4-4.4 4.4L7.6 12z"/><path d="M9.8 9.8 6.4 6.4M5 9.6l4.6-4.6M14.2 14.2l3.4 3.4M14.4 19l4.6-4.6"/><path d="M16.5 3.6a3.9 3.9 0 0 1 3.9 3.9M16.3 6.3a1.3 1.3 0 0 1 1.4 1.4"/></symbol>
   <symbol id="i-rf" viewBox="0 0 24 24"><path d="M12 10.5V21"/><circle cx="12" cy="8.6" r="1.7"/><path d="M8.6 12a4.9 4.9 0 0 1 0-6.8M15.4 5.2a4.9 4.9 0 0 1 0 6.8M5.8 14.8a8.9 8.9 0 0 1 0-12.4M18.2 2.4a8.9 8.9 0 0 1 0 12.4"/></symbol>
   <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-zin" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 5.2 5.2M7.5 10.5h6M10.5 7.5v6"/></symbol>
+  <symbol id="i-zout" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 5.2 5.2M7.5 10.5h6"/></symbol>
+  <symbol id="i-near" viewBox="0 0 24 24"><path d="M12 21v-8.5"/><path d="M7 5.5c0 4 2.2 7 5 7s5-3 5-7l-2.6 2.2L12 3.5 9.6 7.7z"/><path d="M12 18c-2.4 0-4.3-1.2-5-3M12 18c2.4 0 4.3-1.2 5-3"/></symbol>
+  <symbol id="i-far" viewBox="0 0 24 24"><path d="M2.5 19.5 9 9l3.6 5.8 2.2-3.3 6.7 8z"/><circle cx="17.5" cy="5.5" r="1.8"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 40 40"><path d="M20 3.5 32.5 34 20 26.8 7.5 34z" fill="#2ee6a6" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></symbol>
 </svg>
 
@@ -62,7 +67,6 @@
   <!-- the big picture: the vehicle's camera, or the map -->
   <div id="videowrap">
     <img id="video" alt="">
-    <iframe id="cctv" title="CCTV" hidden></iframe>
     <div id="novideo"><div class="nv"><div class="nv-ic"><svg class="i"><use href="#i-novideo"/></svg></div><b id="nv-text">NO VIDEO</b><small id="nv-sub"></small></div></div>
   </div>
   <div id="mapwrap"><div id="map"></div></div>
@@ -72,8 +76,8 @@
     <button class="pill glass" id="pill-state" title="Who drives, and why"><i class="dot" id="state-dot"></i><span id="state-text">Starting…</span><svg class="i sm chev"><use href="#i-down"/></svg></button>
     <div class="seg glass bigseg netseg" id="net">
       <button data-v="4g" title="4G: this console drives over the vehicle's 4G (the green dot: its internet link now)"><svg class="i sm"><use href="#i-cell"/></svg>4G<i class="up"></i></button>
-      <button data-v="starlink" title="Starlink: this console drives over the vehicle's Starlink (the green dot: its internet link now)"><svg class="i sm"><use href="#i-sat"/></svg>STARLINK<i class="up"></i></button>
-      <button data-v="rf" title="2.4 GHz: the remote drives, over its own radio (S.Bus, as sbus_to_uart); the sticks here show it live"><svg class="i sm"><use href="#i-rf"/></svg>2.4 GHz</button>
+      <button data-v="starlink" title="Starlink: this console drives over the vehicle's Starlink (the green dot: its internet link now)"><svg class="i sm"><use href="#i-sat"/></svg><span class="t">STARLINK</span><i class="up"></i></button>
+      <button data-v="rf" title="2.4 GHz: the remote drives, over its own radio (S.Bus, as sbus_to_uart); the sticks here show it live"><svg class="i sm"><use href="#i-rf"/></svg><span class="t">2.4 GHz</span></button>
     </div>
     <div class="seg glass bigseg modeseg" id="mode" title="Who drives: this console, or the vehicle itself">
       <button data-v="teleop"><svg class="i sm"><use href="#i-sticks"/></svg>TELEOPERATION</button>
@@ -82,7 +86,8 @@
     <div class="spacer"></div>
     <div class="stats glass">
       <div class="stat" id="st-gps" title="GNSS: CUAV V6X + NEO 3 Pro (horizontal accuracy)"><svg class="i sm"><use href="#i-gps"/></svg><b class="num w3" id="v-gps">-</b><small>m</small></div>
-      <div class="stat" id="st-speed" title="Speed"><svg class="i sm"><use href="#i-speed"/></svg><b class="num w4" id="v-speed">--</b><small>km/h</small></div>
+      <div class="stat" id="st-speed" title="Speed"><svg class="i sm"><use href="#i-speed"/></svg><i class="vgear" id="v-vgear" title="The UGV's gear, from its dashboard (RS485)"></i><b class="num w4" id="v-speed">--</b><small>km/h</small></div>
+      <div class="stat" id="st-batt" title="Battery, from the UGV's dashboard (RS485)"><svg class="i sm"><use href="#i-batt"/></svg><b class="num w3" id="v-batt">-</b><small>%</small></div>
       <div class="stat" id="st-link" title="Link to the vehicle (round trip)"><svg class="i sm"><use href="#i-link"/></svg><b class="num w4" id="v-link">--</b><small>ms</small></div>
       <div class="stat" id="st-time"><svg class="i sm"><use href="#i-clock"/></svg><b class="num w5" id="v-time">--:--</b></div>
     </div>
@@ -114,6 +119,8 @@
       <div><span>Speed cap</span><b id="ms-cap">-</b></div>
       <div><span>Autonomy</span><b id="ms-auto">-</b></div>
       <div><span>Mission</span><b id="ms-mission">-</b></div>
+      <div><span>Dashboard</span><b id="ms-bus">-</b></div>
+      <div><span>Internet</span><b id="ms-net">-</b></div>
     </div>
     <p class="mhint">The remote is the safety pilot: the vehicle hands over only while it is on, gear switch at <b>N</b> and sticks at rest, and takes back control the moment a stick moves.</p>
     <div class="mbtns">
@@ -131,17 +138,31 @@
     <button class="act" id="act-rc"><div class="c"><svg class="i"><use href="#i-remote"/></svg></div><span>Remote</span></button>
   </nav>
 
-  <!-- right edge: camera source (big camera) / map tools (big map) -->
+  <!-- upper left: camera source (big camera); right edge: map tools (big map) -->
   <aside class="tools" id="camtools">
     <button class="camswitch" id="btn-camswitch" title="Switch camera (C)"><svg class="i"><use href="#i-camswitch"/></svg></button>
-    <button class="glass lbl" data-v="front" title="Front camera"><svg class="i"><use href="#i-video"/></svg><small>FRONT</small></button>
-    <button class="glass lbl" data-v="risk" title="The front camera with SAM 3.1's terrain risk"><svg class="i"><use href="#i-warn"/></svg><small>RISK</small></button>
-    <button class="glass lbl" data-v="cctv" title="CCTV (MediaMTX WebRTC)"><svg class="i"><use href="#i-video"/></svg><small>CCTV</small></button>
+    <button class="glass lbl" data-v="front" title="Front: the CCTV camera on the rear hoop, looking forward"><svg class="i"><use href="#i-video"/></svg><small>FRONT</small></button>
+    <button class="glass lbl" data-v="rear" title="The rear IP camera"><svg class="i"><use href="#i-video"/></svg><small>REAR</small></button>
+    <button class="glass lbl" data-v="zoom" title="The zoom camera (its lens: the buttons on the right, + − 0 [ ] keys, the mouse wheel)"><svg class="i"><use href="#i-zin"/></svg><small>ZOOM</small></button>
+    <button class="glass lbl" data-v="imx900" title="The IMX900 camera the terrain semantics see"><svg class="i"><use href="#i-video"/></svg><small>IMX900</small></button>
   </aside>
   <div class="tools" id="maptools">
     <button class="glass active" id="mt-follow" title="Follow the vehicle"><svg class="i"><use href="#i-target"/></svg></button>
     <button class="glass" id="mt-fit" title="Show the whole route"><svg class="i"><use href="#i-fit"/></svg></button>
     <button class="glass" id="mt-layer" title="Satellite / streets"><svg class="i"><use href="#i-layers"/></svg></button>
+  </div>
+
+  <!-- right edge, while the zoom camera is the big picture: its lens (ipcam_node.py, ptz: true). Held = moving. -->
+  <div class="glass" id="zoompad">
+    <div class="zh">ZOOM</div>
+    <button data-zoom="1" title="Zoom in: hold (key +, or the mouse wheel over the picture). The picture shows the factor."><svg class="i"><use href="#i-zin"/></svg><small>IN</small></button>
+    <div class="zgauge" id="zp-gauge" hidden title="Zoom position, as the camera reports it"><i></i></div>
+    <button data-zoom="-1" title="Zoom out: hold (key −)"><svg class="i"><use href="#i-zout"/></svg><small>OUT</small></button>
+    <button id="zp-wide" title="All the way out (key 0)"><b>1×</b><small>WIDE</small></button>
+    <div class="sep"></div>
+    <div class="zh">FOCUS</div>
+    <button data-focus="-1" title="Focus nearer: hold (key [). Manual focus (MF in the picture) until the next zoom, which gives back autofocus (AF)."><svg class="i"><use href="#i-near"/></svg><small>NEAR</small></button>
+    <button data-focus="1" title="Focus farther: hold (key ]). Manual focus (MF in the picture) until the next zoom, which gives back autofocus (AF)."><svg class="i"><use href="#i-far"/></svg><small>FAR</small></button>
   </div>
 
   <div class="legend glass"><span><i style="border-color:#4da3ff"></i>road</span><span><i style="border-color:#ffb547;border-top-style:dashed"></i>off-road</span>
@@ -211,8 +232,9 @@
         <div class="seg" id="set-scale"><button data-v="0.3">30%</button><button data-v="0.6">60%</button><button data-v="1">100%</button></div></div>
     </div>
     <div class="sect"><h4>CAMERA</h4>
-      <div class="item"><div>Source</div><div class="seg" id="set-cam"><button data-v="front">Front</button><button data-v="risk">Risk</button><button data-v="cctv">CCTV</button></div></div>
-      <div class="item col"><div>Front camera topic<small>sensor_msgs/CompressedImage over rosbridge.</small></div><input id="set-topic" type="text" spellcheck="false"></div>
+      <div class="item col"><div>Source<small>Front, Rear, Zoom: the vehicle's IP cameras (Front is the CCTV on the rear hoop), decoded on the DGX, each one only while it is shown. Zoom's lens: hold the buttons on the right, or + − (zoom), 0 (all the way out), [ ] (focus near / far), or the mouse wheel over the picture. IMX900: the autonomy camera. Risk: SAM 3.1's terrain risk on it (only here, not with the camera buttons).</small></div>
+        <div class="seg" id="set-cam"><button data-v="front">Front</button><button data-v="rear">Rear</button><button data-v="zoom">Zoom</button><button data-v="imx900">IMX900</button><button data-v="risk">Risk</button></div></div>
+      <div class="item col"><div>IMX900 camera topic<small>sensor_msgs/CompressedImage over rosbridge.</small></div><input id="set-topic" type="text" spellcheck="false"></div>
     </div>
     <div class="sect"><h4>MAP</h4>
       <div class="item"><div>Map style</div><div class="seg" id="set-layer"><button data-v="sat">Satellite</button><button data-v="street">Streets</button></div></div>
@@ -232,6 +254,7 @@
     </div>
   </div>
 </div>
+<div id="rotate"><div><b>Turn the phone sideways</b><small>The console is made for landscape: a stick on each side.</small><button class="estop" id="rotate-estop">E-STOP</button></div></div>
 <script src="leaflet/leaflet.js"></script>
 <script src="app.js"></script>
 </body>

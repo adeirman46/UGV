@@ -6,7 +6,8 @@
     python3 ugv/tools/zoom_camera/zoom_camera_view.py --host 192.168.1.161 --password ''
     python3 ugv/tools/zoom_camera/zoom_camera_view.py --url rtsp://...   video from this URL instead
 
-Normally started by scripts/run/module/zoom_camera.sh. Video is the RTSP URL
+A bench tool: on the vehicle the operator console drives the camera (ipcams.sh:
+ugv_camera's ipcam_node.py with zoom_control.py). Video is the RTSP URL
 the camera gives over ONVIF (or --url); zoom and focus go over ONVIF too
 (onvif_cam.py), from a background thread, so a slow camera never stalls the
 window.
@@ -80,10 +81,7 @@ def put(img, text: str, org, color, scale: float) -> None:
 
 class Stream(threading.Thread):
     """Reads the RTSP stream in the background and keeps only the newest
-    frame, so the window shows now and not a queue of the past.
-
-    The same idea as rear_camera_view.Stream, not an import of it: that
-    module opens pyserial and the Teensy link as it loads."""
+    frame, so the window shows now and not a queue of the past."""
 
     def __init__(self, url: str, transport: str, latency_ms: int) -> None:
         super().__init__(daemon=True)
@@ -301,10 +299,10 @@ def main() -> int:
     args = ap.parse_args()
 
     if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
-        print("no display: this opens a window. Over ssh use: zoom_camera.sh --check, or onvif_cam.py", file=sys.stderr)
+        print("no display: this opens a window. Over ssh use onvif_cam.py (info, zoom, focus)", file=sys.stderr)
         return 2
     if "GUI:                           NONE" in cv2.getBuildInformation():
-        print("this OpenCV is headless: run it through scripts/run/module/zoom_camera.sh (the container's has a GUI)",
+        print("this OpenCV is headless: run it in the ugv container (its OpenCV has a GUI)",
               file=sys.stderr)
         return 2
 
@@ -353,7 +351,7 @@ def main() -> int:
                 put(img, f"ZOOM  {state}", (12, lh), RED, s)
                 if ctl.error and not ctl.cam:
                     put(img, ctl.error[:110], (12, 2 * lh), RED, s * 0.7)
-                    put(img, "check: 12 V, the cable, 192.168.1.x on this machine:  zoom_camera.sh --check",
+                    put(img, "check: 12 V, the cable, this machine on its network:  onvif_cam.py info",
                         (12, 3 * lh), RED, s * 0.7)
             shown = stream.state if stream else ctl.state
             if shown != printed:

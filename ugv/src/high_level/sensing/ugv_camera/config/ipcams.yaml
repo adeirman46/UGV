@@ -1,0 +1,40 @@
+# The vehicle's IP cameras, for the operator console: /ugv/cam/<name>/image_raw/compressed (ipcam_node.py).
+#   cctv  the console's FRONT: the forward-looking CCTV camera on the rear hoop, 15 cm below the LiDAR
+#         (cctv_camera_link in the URDF); the Martin UGV app's "driver" camera
+#   rear  the console's REAR
+#   zoom  the console's ZOOM: the motorised-zoom box camera (ONVIF_ICAMERA MCA52_AF), with its lens on
+#         /ugv/cam/zoom/ptz/command and .../ptz/state (ipcam_node.py)
+#
+# Per camera, either
+#   url:  rtsp://user:password@host:554/...            the stream itself
+# or
+#   host, user, password (onvif_port: 0, profile: 1)   its RTSP URL is asked over ONVIF (port 0: the usual ones);
+#                                                     profile 1 is usually the substream, 0 the main stream
+# plus, optionally: fps (10), width (640, the JPEG's), jpeg_quality (50), idle_close_s (10), frame_id, and
+#   ptz: true    the lens too, over ONVIF: zoom and focus from the console. With no password set its factory
+#                logins are tried (admin / 123456, then none); a camera without ptz gets only the one set.
+#
+# Logins do NOT go in this file (it is in git): put them in ipcams.local.yaml next to it (not in git),
+# with the same layout; it is read after this one and wins, key by key. Dahua (substream: subtype=1):
+#
+#   cameras:
+#     cctv: {url: "rtsp://admin:...@192.168.8.161:554/cam/realmonitor?channel=1&subtype=1"}
+#     rear: {url: "rtsp://admin:...@192.168.8.163:554/cam/realmonitor?channel=1&subtype=1"}
+#
+# A refused login is tried again only every 10 min: a Dahua locks its account for 30 min after 5 bad logins.
+#
+# The addresses: on the DGX's Ethernet port, untagged (ARP, 2026-12-08): .161 MAC 98:f9:cc:a3:8c:f2 and .163
+# MAC 24:52:6a:67:7b:12 (Dahua); .162 MAC f0:00:06:1a:73:1e (the zoom camera, 2026-12-09: its stream 1 is
+# 640x360 25 fps, H.265 on the wire; it reports no zoom position, so the console has no zoom gauge, and the picture shows
+# the zoom factor). The DGX needs an address on 192.168.8.0/24 to reach them (and the Teensy at
+# 192.168.8.177): 192.168.8.150/24 on that port, the Raspberry Pi's old address,
+#     nmcli con modify pindad-bridge +ipv4.addresses 192.168.8.150/24 && nmcli dev reapply enP7s7
+# or, with the VLAN set-up of gateway_switcher.py (docs/howto.md), its /32 routes to the cameras.
+cameras:
+  cctv:
+    host: 192.168.8.161
+  rear:
+    host: 192.168.8.163
+  zoom:
+    host: 192.168.8.162
+    ptz: true

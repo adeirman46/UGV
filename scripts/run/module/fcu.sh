@@ -13,6 +13,13 @@
 # reopen QGC: the node relays MAVLink both ways on UDP 14550, which QGC
 # auto-connects to, so it works exactly as it did on the cable.
 #
+# NO QGROUNDCONTROL NEEDED FOR SETUP. On every connection the node checks the PX4
+# parameters a GPS needs (SYS_HAS_GPS 1, EKF2_GPS_CTRL 7, GPS_SAT_INFO 1) and sets
+# any that differ, rebooting the V6X once (~10 s) if one of them needs it. With
+# them at 0, PX4 ignores a GPS that has satellites: "No valid global position".
+# If QGC is open when the V6X is plugged in, it takes the USB port first: in QGC,
+# Application Settings > AutoConnect, untick "Pixhawk", and it uses the relay.
+#
 # What a healthy probe prints, indoors:
 #   hb yes | imu 100.0 Hz | att 100.0 Hz | gps  5.0 Hz | rpy_enu 0.3 -0.8 87.2 | acc_flu 0.05 -0.02 9.79
 #   yaw 90 = facing NORTH (ENU). acc_z ~ +9.8 at rest. "no fix" indoors is the sky, not a fault.
@@ -24,7 +31,7 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 
 UGV_ARGV=("$@")
 case "${1:-}" in
-  -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
+  -h|--help) sed -n '2,/^# ── Load/{/^# ── Load/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
 esac
 
 PROBE=0; URL=""; prev=""

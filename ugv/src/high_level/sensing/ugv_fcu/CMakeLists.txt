@@ -14,6 +14,7 @@ install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_conversions test/test_conversions.py)
+  ament_add_pytest_test(test_px4_setup test/test_px4_setup.py)
 endif()
 
 ament_package()

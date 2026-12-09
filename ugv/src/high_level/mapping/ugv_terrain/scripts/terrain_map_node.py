@@ -99,7 +99,21 @@ class TerrainMapNode(Node):
         # timeout can only wait for the TF if something else is receiving it.
         # On the callback's own thread it waited for nothing and dropped scans
         # ("extrapolation into the future").
-        self.tf_listener = TransformListener(self.tf, self, spin_thread=True)
+        #
+        # Its OWN NODE, not this one. tf2_ros's spin_thread adds the node it is
+        # given to a second executor, so with `self` that thread ran the scan,
+        # risk and publish callbacks too. Each scan whose TF had not arrived
+        # parked a thread in the 0.2 s lookup, /tf stopped being drained, and
+        # its 100-deep queue stayed full: measured on the vehicle, the buffer
+        # sat a constant 9.5 s behind FAST-LIO2 and no scan reached the map.
+        # A TF-only node keeps that thread free to receive. No global arguments:
+        # the launch's `-r __node:=terrain_map_node` would rename it to this
+        # node's name, and its params file would land on it too.
+        self._tf_node = rclpy.create_node(
+            f"{self.get_name()}_tf", namespace=self.get_namespace(),
+            use_global_arguments=False, start_parameter_services=False,
+            parameter_overrides=[self.get_parameter("use_sim_time")])
+        self.tf_listener = TransformListener(self.tf, self._tf_node, spin_thread=True)
         self._risk_info: CameraInfo | None = None
         self._footprint_done = False
         self._scans = self._sem_updates = self._points = 0

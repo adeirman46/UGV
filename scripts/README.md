@@ -13,10 +13,10 @@ setup/
 └── assets/     things to fetch/build  vendor_livox vendor_fastlio vendor_elevation_mapping
                                        fetch_semantic_models convert_cad
 run/
-├── module/     ONE subsystem, alone   fcu lidar camera rear_camera vlm sam3 model
+├── module/     ONE subsystem, alone   fcu lidar camera vlm sam3 model vehicle_bus
 ├── system/     several, together      fastlio2 localization terrain semantic_terrain
-│                                      navigation autonomy
-├── operate/    driving it             gcs drive mission teleop tablet_teleop gcs_bridge
+│                                      navigation autonomy camera_autonomous
+├── operate/    driving it             gcs gcs_phone drive mission teleop tablet_teleop gcs_bridge
 ├── inspect/    looking at it          rviz map
 └── sim/        without a vehicle      forest
 ```
@@ -54,7 +54,7 @@ DGX.
 | [`pc.sh`](setup/machine/pc.sh) | A laptop or workstation from nothing. **Start here.** |
 | [`jetson.sh`](setup/machine/jetson.sh) | Jetson Xavier NX, on the vehicle. |
 | [`dgx.sh`](setup/machine/dgx.sh) | DGX Spark: docker, GPU runtime, the NGC-based image; `--models` for the weights. |
-| [`gateway_switcher.sh`](setup/machine/gateway_switcher.sh) | Starlink ↔ 4G failover as a service (was on the Raspberry Pi). |
+| [`gateway_switcher.sh`](setup/machine/gateway_switcher.sh) | Starlink ↔ 4G (VLAN 10 / 20 on one port) with failover, as a service; the console's 4G / STARLINK buttons go to it. `--dry-run` first, `--run` in a terminal, `--status`. |
 | [`docker.sh`](setup/machine/docker.sh) | Docker Engine and the compose plugin. |
 | [`nvidia.sh`](setup/machine/nvidia.sh) | Let containers see the GPU. |
 | [`udev.sh`](setup/machine/udev.sh) | Serial names that survive a reboot, and multicast on loopback for ROS 2 discovery. |
@@ -74,12 +74,12 @@ DGX.
 
 | | |
 |---|---|
-| [`fcu.sh`](run/module/fcu.sh) | The CUAV V6X: IMU + GNSS on ROS 2, QGroundControl relayed. `--probe` needs no ROS. |
+| [`fcu.sh`](run/module/fcu.sh) | The CUAV V6X: IMU + GNSS on ROS 2, QGroundControl relayed. Sets the PX4 parameters a GPS needs by itself (no QGC; it reboots the V6X once if it changed one), and says in words what the GPS lacks. `--probe` needs no ROS. |
+| [`vehicle_bus.sh`](run/module/vehicle_bus.sh) | The UGV's own dashboard over RS485 (the USB485 adapter, decoded as `RE.py live` does): speed, gear, battery, mileage, lock on `/ugv/vehicle/status`. `--replay LOG` needs no UGV; `--log` keeps the raw bus. One program per adapter. |
 | [`vlm.sh`](run/module/vlm.sh) | The VLM server (vLLM + Cosmos-Reason2-8B, FP8), started and asked about a camera frame. |
 | [`sam3.sh`](run/module/sam3.sh) | The VLM + SAM 3.1 live on the camera, in one OpenCV window. `--frame` (no display), `--sample`, or a photo. |
-| [`lidar.sh`](run/module/lidar.sh) | The MID-360, after checking the network — which is where it fails. `--mount-check`: its height and tilt on the rear hoop. |
+| [`lidar.sh`](run/module/lidar.sh) | The MID-360, after checking the network — which is where it fails. The cloud in rviz is drawn in `base_link`, upright (the sensor hangs upside down). `--setup-net`: 192.168.1.5 on its port, permanently (on the DGX: a second address in `pindad-bridge` on `enP7s7`). `--mount-check`: its height and tilt on the rear hoop. |
 | [`camera.sh`](run/module/camera.sh) | The cameras on ROS 2 + a window (raw, SAM 3.1 risk). `--list` first; `--calibrate` for the lens. |
-| [`rear_camera.sh`](run/module/rear_camera.sh) | The SIYI A2 mini rear camera: RTSP in a window, W/S tilt through the Teensy's PWM (pin 3, the camera's brown wire) (`--control sdk`: SIYI's SDK over Ethernet). `--check` first. |
 | [`model.sh`](run/module/model.sh) | The URDF in rviz. `--mesh` for the CAD, `--pick` to click a mount position and get its `<origin>` line. |
 
 ## run/system — several together
@@ -89,6 +89,7 @@ DGX.
 | [`fastlio2.sh`](run/system/fastlio2.sh) | A — LiDAR-inertial odometry. `--save-map` records the cloud; `--sim` runs on the simulator. |
 | [`localization.sh`](run/system/localization.sh) | A — odometry, plus where that odometry is on Earth (GPS fusion). |
 | [`terrain.sh`](run/system/terrain.sh) | D — the semantic elevation map on elevation_mapping_cupy. `--check`: end to end, no hardware. `--test`: the GPU tests. `--sim`: on the simulator. |
+| [`camera_autonomous.sh`](run/system/camera_autonomous.sh) | B–C — `vlm.sh --serve` (the VLM server, started if needed), then `sam3.sh`: SAM 3.1 live on the camera, prompted by the VLM. `--frame` without a window. |
 | [`semantic_terrain.sh`](run/system/semantic_terrain.sh) | A–D — FAST-LIO2 + V6X + camera + VLM/SAM 3.1 + the terrain costmap + the GCS bridge. |
 | [`navigation.sh`](run/system/navigation.sh) | E — Nav2: Smac Hybrid-A* + MPPI on the terrain costmap. |
 | [`autonomy.sh`](run/system/autonomy.sh) | A–E, all of it. Bring the stages up one at a time first. |
@@ -101,7 +102,8 @@ DGX.
 | [`mission.sh`](run/operate/mission.sh) | GPS missions (OSM roads, off-road) + rosbridge for the console. `--fetch-osm` for offline roads. |
 | [`teleop.sh`](run/operate/teleop.sh) | `/cmd_vel` from the keyboard, or `--joy` for a gamepad. |
 | [`gcs.sh`](run/operate/gcs.sh) | The operator console (ugv/tools/gcs) **and** the vehicle side it needs (autonomy.sh, or `--teleop`), one command. Closing the console stops both. |
-| [`tablet_teleop.sh`](run/operate/tablet_teleop.sh) | Cameras, model, bridge and console — for a phone or tablet. |
+| [`gcs_phone.sh`](run/operate/gcs_phone.sh) | The console (ugv/tools/gcs) on a phone, over Tailscale: serves its page on the DGX's Tailscale address (:8090). The vehicle side must run already. |
+| [`tablet_teleop.sh`](run/operate/tablet_teleop.sh) | Cameras, model, bridge and the older tablet page — for a phone or tablet. |
 | [`gcs_bridge.sh`](run/operate/gcs_bridge.sh) | The Android GCS -> Teensy (UDP), as the Raspberry Pi did it — but it stops on silence. |
 
 > Closing the teleop window **stops the vehicle**: whatever consumes `/cmd_vel`

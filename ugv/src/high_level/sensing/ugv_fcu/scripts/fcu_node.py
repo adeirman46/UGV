@@ -17,8 +17,15 @@ The vehicle's IMU and GNSS, for robot_localization and everything downstream:
                        seconds, so no speed is better than a made-up one.
     /diagnostics       diagnostic_msgs/DiagnosticArray
 
-It only READS the V6X: the V6X is the GPS + IMU sensor, not in the drive path.
-The tracks are driven by the Teensy (ugv_drive), never through the FCU.
+It READS the V6X — the GPS + IMU sensor, not in the drive path; the tracks are
+driven by the Teensy (ugv_drive), never through the FCU — and on each connection
+sets the few PX4 parameters a GPS needs (ugv_fcu/px4_setup.py: SYS_HAS_GPS,
+EKF2_GPS_CTRL, GPS_SAT_INFO), rebooting the V6X once if one of them needs it.
+No QGroundControl. px4_setup: false leaves the parameters alone.
+
+The GPS is watched as well, and what is wrong is said in words: no receiver at all,
+a receiver that hears no satellites (antenna, interference), or one that hears them
+but has no fix yet.
 
 Frames: the attitude is the FCU's estimate of the VEHICLE, already rotated by
 the board-orientation parameter (SENS_BOARD_ROT on PX4, AHRS_ORIENTATION on
@@ -35,6 +42,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
@@ -45,6 +53,9 @@ from sensor_msgs.msg import Imu, NavSatFix, NavSatStatus
 
 from ugv_fcu import conversions as cv
 from ugv_fcu.link import FcuLink
+from ugv_fcu.px4_setup import Px4Setup
+
+GPS_PATIENCE_S = 120.0       # a clear sky gives a cold start a fix in well under this
 
 
 class FcuNode(Node):
@@ -69,6 +80,7 @@ class FcuNode(Node):
         self.accel_sigma = p("accel_stddev_m_s2", 0.1).value
         self.uere = p("gnss_uere_m", 3.0).value
         self.attitude_timeout = p("attitude_timeout_s", 0.5).value
+        self.px4_setup = bool(p("px4_setup", True).value)
 
         # RELIABLE, so both reliable and best-effort subscribers can connect. A
         # best-effort PUBLISHER is invisible to a reliable subscriber — no
@@ -95,9 +107,11 @@ class FcuNode(Node):
                 "GPS_RAW_INT": self.gps_hz,
                 "GLOBAL_POSITION_INT": self.gps_hz,
                 "SYS_STATUS": 2.0,
+                "GPS_STATUS": 1.0,        # per-satellite signal; only with GPS_SAT_INFO = 1 (px4_setup)
             },
             log=lambda s: self.get_logger().info(s),
         )
+        self.setup = Px4Setup(self.link, log=lambda s: self.get_logger().info(s), enabled=self.px4_setup)
 
         self._orientation = None          # FLU-in-ENU quaternion
         self._orientation_t = None
@@ -107,6 +121,10 @@ class FcuNode(Node):
         self._have_highres = False
         self._yaw_rate = float("nan")     # rad/s, FLU z, from the last IMU sample
         self._speed = float("nan")        # m/s forward, for the diagnostics
+        self._sats_heard = None           # GPS_STATUS: satellites with any signal; None = not reported
+        self._best_snr = None
+        self._sats_t = 0.0
+        self._gps_state, self._gps_since, self._gps_warned = "", 0.0, False
         self._lock = threading.Lock()
 
         self._running = True
@@ -122,9 +140,14 @@ class FcuNode(Node):
         while self._running and rclpy.ok():
             for msg in self.link.poll(0.02):
                 try:
+                    self.setup.feed(msg)
                     self._dispatch(msg)
                 except Exception as exc:  # one malformed message must not kill the reader
                     self.get_logger().warn(f"{msg.get_type()}: {exc}", throttle_duration_sec=5.0)
+            try:
+                self.setup.tick()
+            except Exception as exc:
+                self.get_logger().warn(f"PX4 setup: {exc}", throttle_duration_sec=10.0)
 
     def _dispatch(self, msg) -> None:
         t = msg.get_type()
@@ -157,6 +180,10 @@ class FcuNode(Node):
                 uere_m=self.uere)
             self._gnss = fix
             self._publish_fix(fix)
+        elif t == "GPS_STATUS":
+            snr = [s for s in list(msg.satellite_snr)[:max(0, min(20, msg.satellites_visible))] if s > 0]
+            self._sats_heard, self._best_snr = len(snr), (max(snr) if snr else 0)
+            self._sats_t = time.monotonic()
         elif t == "GLOBAL_POSITION_INT":
             self._publish_fused(msg)
             self._publish_velocity(msg)
@@ -267,19 +294,60 @@ class FcuNode(Node):
             "speed_m_s": f"{self._speed:.2f}" if self._speed == self._speed else "no fix",
             "relayed_to_gcs": str(link.relayed_to_gcs),
             "relayed_from_gcs": str(link.relayed_from_gcs),
+            "px4_setup": self.setup.summary if self.px4_setup else "off",
+            "sats_heard": str(self._heard()) if self._heard() is not None else "not reported",
+            "best_snr_dbhz": str(self._best_snr) if self._heard() is not None else "n/a",
         }
         st.values = [KeyValue(key=k, value=v) for k, v in kv.items()]
 
         gst = DiagnosticStatus(name="ugv_fcu: gnss", hardware_id=self.url)
-        if g is None or g.status < NavSatStatus.STATUS_FIX:
-            gst.level, gst.message = DiagnosticStatus.WARN, "no fix"
-        else:
-            gst.level, gst.message = DiagnosticStatus.OK, f"{cv.fix_type_name(g.fix_type)}, {g.satellites} sats"
+        state, text = self._gps_watch(gps_rate)
+        gst.level = DiagnosticStatus.OK if state == "fix" else DiagnosticStatus.WARN
+        gst.message = text
 
         arr = DiagnosticArray()
         arr.header.stamp = self.get_clock().now().to_msg()
         arr.status = [st, gst]
         self.pub_diag.publish(arr)
+
+    def _heard(self):
+        return self._sats_heard if time.monotonic() - self._sats_t < 5.0 else None
+
+    def _gps_watch(self, gps_rate: float):
+        """What the GPS is doing, in words; said in the log when it changes, and once more, with what to
+        check, when it has had no fix for GPS_PATIENCE_S."""
+        g, heard, now = self._gnss, self._heard(), time.monotonic()
+        if not self.link.connected:
+            state, text = "", "no V6X"
+        elif gps_rate < 0.5:
+            state, text = "none", "no GPS messages from the V6X: is the GPS module plugged in (CAN1 or GPS1)?"
+        elif g is not None and g.status >= NavSatStatus.STATUS_FIX:
+            state, text = "fix", f"{cv.fix_type_name(g.fix_type)}, {g.satellites} satellites"
+        elif heard == 0:
+            state, text = "deaf", "no fix: the receiver hears NO satellites"
+        elif heard is not None:
+            state, text = "search", f"no fix yet: hears {heard} satellites (best {self._best_snr} dB-Hz)"
+        else:
+            state, text = "nofix", "no fix: the receiver talks, 0 satellites used"
+        if state != self._gps_state:
+            if state:
+                if state == "fix":          # two call sites: rclpy refuses one that changes severity
+                    self.get_logger().info(f"GPS: {text}")
+                else:
+                    self.get_logger().warn(f"GPS: {text}")
+            self._gps_state, self._gps_since, self._gps_warned = state, now, False
+        if state in ("deaf", "nofix", "search") and not self._gps_warned and now - self._gps_since > GPS_PATIENCE_S:
+            self._gps_warned = True
+            weak = state == "search" and (self._best_snr or 0) < 30
+            if state == "search" and not weak:
+                hint = "the signals are good: give it another minute, or check the sky view to one side"
+            else:
+                hint = ("a clear sky gives a fix within a minute, so the receiver is not getting the signal. "
+                        "Most often: interference near the GPS — USB 3 cables and devices (the camera's), the "
+                        "DGX, the 4G modem / Starlink router; move the GPS away from them and up, on the "
+                        "roof, nothing metal above it. To prove it: everything else off, only the V6X on.")
+            self.get_logger().warn(f"GPS: {text} for {GPS_PATIENCE_S / 60:.0f} min. {hint}")
+        return state, text
 
     def destroy_node(self) -> None:
         self._running = False

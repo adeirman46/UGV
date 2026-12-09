@@ -20,6 +20,12 @@
   <depend>diagnostic_updater</depend>
   <depend>diagnostic_msgs</depend>
 
+  <!-- The standalone rviz view draws in base_link: the URDF's livox_joint is
+       what turns the upside-down MID-360's cloud the right way up. -->
+  <exec_depend>ugv_description</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+
   <!-- livox_ros_driver2 is deliberately NOT declared here.
        It is vendored into the workspace (see README) rather than resolved by
        rosdep, and declaring it would make `rosdep install` fail on every machine

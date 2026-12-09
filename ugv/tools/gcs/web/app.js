@@ -2,10 +2,12 @@
  * The look and the controls are the Pindad UGV - UAV cockpit's (Reverse-Engineer-Drone-SJRC-F22S2); the data is the
  * UGV's, straight from its DGX over rosbridge (ws://<vehicle>:9090):
  *   in   /ugv/drive/state (who drives, the Teensy)   /ugv/mission/status   /ugv/mission/geometry   camera images
+ *        /ugv/vehicle/status (the UGV's own dashboard over RS485: speed, gear, battery, mileage, lock)
+ *        /ugv/cam/zoom/ptz/state (the zoom camera's lens, while it is shown)
  *   out  /ugv/drive/mode   /ugv/drive/sticks (the remote on the screen, 10 Hz in teleoperation, zeros included)
- *        /ugv/estop   /ugv/mission/command
- * In Qt (ugv_gcs.py) a WebChannel object "gcs" adds what a page cannot do: the 4G / Starlink switch (UDP) and a USB
- * gamepad or the RC transmitter itself. In a plain browser: index.html?host=100.65.48.79&port=9090.
+ *        /ugv/estop   /ugv/mission/command   /ugv/cam/zoom/ptz/command (zoom and focus, while held)
+ * In Qt (ugv_gcs.py) a WebChannel object "gcs" adds what a page cannot do: the 4G / Starlink switch and its state
+ * (UDP 5005, gateway_switcher.py) and a USB gamepad or the RC transmitter itself. In a plain browser: index.html?host=100.65.48.79&port=9090.
  * No data = "-". */
 'use strict';
 (function () {
@@ -18,11 +20,16 @@
     get(k, d) { try { const v = localStorage.getItem('ugv.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('ugv.' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
   };
+  // The APK (ugv/tools/android/build_gcs_apk.py): this page in a Capacitor WebView, served as http://localhost/.
+  const IN_APK = !!window.Capacitor || (location.hostname === 'localhost' && /Android/i.test(navigator.userAgent));
   const PINDAD = [-6.93503, 107.65045];   // PT Pindad, Bandung: where the map opens before there is a fix
   const cfg = {
-    host: q.get('host') || store.get('host', ''), port: +(q.get('port') || store.get('port', 9090)),
+    // ?host=, the last one used, or (served by gcs_phone.sh to a phone's browser) the machine the page came from
+    host: q.get('host') || store.get('host', '') || (IN_APK ? '100.65.48.79'          // the APK: the DGX on Tailscale
+      : /^https?:$/.test(location.protocol) ? location.hostname : ''),
+    port: +(q.get('port') || store.get('port', 9090)),
     cam: store.get('cam', 'front'), topic: store.get('topic', '/ugv/cam/front/image_raw/compressed'),
-    riskTopic: '/ugv/semantics/overlay/compressed', videoPath: q.get('videopath') || 'cctv',
+    riskTopic: '/ugv/semantics/overlay/compressed',
     layer: store.get('layer', 'sat'), sticks: store.get('sticks', true), scale: store.get('scale', 0.6),
     mode: store.get('mode', 'teleop'), spacing: store.get('spacing', 10), fromVeh: store.get('fromVeh', true),
     panel: store.get('panel', 'open')
@@ -92,8 +99,9 @@
     subscribe(topic, type, cb, throttle) { const s = { type, cb, throttle: throttle || 0 }; this.subs.set(topic, s); this._sub(topic, s); }
     _sub(topic, s) { this.send({ op: 'subscribe', id: 'gcs:' + topic, topic, type: s.type, throttle_rate: s.throttle, queue_length: 1 }); }
     unsubscribe(topic) { if (this.subs.delete(topic)) this.send({ op: 'unsubscribe', id: 'gcs:' + topic, topic }); }
+    advertise(topic, type) { if (!this.adv.has(topic) && this.send({ op: 'advertise', topic, type })) this.adv.add(topic); }
     publish(topic, type, msg) {
-      if (!this.adv.has(topic) && this.send({ op: 'advertise', topic, type })) this.adv.add(topic);
+      this.advertise(topic, type);
       return this.send({ op: 'publish', topic, msg });
     }
     call(service, args, cb) {
@@ -110,12 +118,18 @@
   let D = null, Dt = -1e9;          // /ugv/drive/state
   let M = null, Mt = -1e9;          // /ugv/mission/status
   let G = null;                     // /ugv/mission/geometry
+  let V = null, Vt = -1e9;          // /ugv/vehicle/status: the UGV's dashboard (RS485)
+  let NET = null, NETt = -1e9;      // the gateway switcher's last answer
   let requested = { mode: '', t: -1e9 };
   let estop = false, estopTimer = null;
   const seenEvents = new Set();
-  let lastMissionMsg = '';
+  let lastMissionMsg = '', lastBusSaid = '';
   const driveFresh = () => rb.open && D && now() - Dt < 2000;
   const missionFresh = () => rb.open && M && now() - Mt < 3000;
+  const busFresh = () => rb.open && V && now() - Vt < 3000;
+  const busOk = () => busFresh() && ['ok', 'replay', 'starting'].includes(V.bus);
+  const netFresh = () => NET && now() - NETt < 9000;
+  const uplink = () => netFresh() && NET.provider ? NET.provider : store.get('net', '');
   const T = () => (driveFresh() && D.teensy) || {};
 
   function onLink(up) {
@@ -139,6 +153,12 @@
       if (M.message && M.message !== lastMissionMsg) { lastMissionMsg = M.message; if (!/m to go$/.test(M.message)) toast(M.message, /cannot|failed|stuck|refused/i.test(M.message) ? 'bad' : ''); }
     });
     rb.subscribe('/ugv/mission/geometry', STR, m => { try { G = JSON.parse(m.data); drawGeometry(); } catch (e) { /* bad message */ } });
+    rb.subscribe('/ugv/vehicle/status', STR, m => {
+      try { V = JSON.parse(m.data); Vt = now(); } catch (e) { return; }
+      const said = V.error || (V.lock === 'LOCK' ? 'LOCK' : '');
+      if (said && said !== lastBusSaid) toast(`The UGV's dashboard shows ${said}`, 'bad');
+      lastBusSaid = said;
+    }, 200);
     setCamera(cfg.cam);
   }
   function connect(host) {
@@ -216,7 +236,7 @@
     if (!estop) toast('E-STOP', 'bad');
     estop = true;
     setClass($('#btn-estop'), 'on', true);
-    $('#btn-estop').textContent = 'E-STOP ON';
+    $('#btn-estop').textContent = $('#rotate-estop').textContent = 'E-STOP ON';
     rb.publish('/ugv/estop', 'std_msgs/msg/Bool', { data: true });
     clearInterval(estopTimer);
     estopTimer = setInterval(() => rb.publish('/ugv/estop', 'std_msgs/msg/Bool', { data: true }), 500);
@@ -231,11 +251,12 @@
         estop = false;
         clearInterval(estopTimer);
         setClass($('#btn-estop'), 'on', false);
-        $('#btn-estop').textContent = 'E-STOP';
+        $('#btn-estop').textContent = $('#rotate-estop').textContent = 'E-STOP';
         rb.publish('/ugv/estop', 'std_msgs/msg/Bool', { data: false });
         toast('E-STOP released: the remote has control.', 'ok');
       } });
   };
+  $('#rotate-estop').onclick = estopOn;   // a phone held upright: the console is covered, its E-STOP is not
 
   // ---------------- modes ----------------
   function setMode(m, send) {
@@ -279,10 +300,9 @@
       if (cfg.mode === 'teleop' && remoteDrives() && requestDrive('MANUAL'))
         toast(`Teleoperation over ${name}: the remote hands over once it is on, at N, sticks at rest.`);
     };
-    if (store.get('net', '') === v) { take(); return; }
-    if (!qtb) { toast('The 4G / Starlink switch needs the desktop app (ugv_gcs.py).', 'bad'); return; }
+    if (uplink() === v) { take(); return; }
     if (!cfg.host) { toast('Connect to the vehicle first.', 'bad'); return; }
-    qtb.gateway(cfg.host, v, r => {
+    gatewaySwitch(v, r => {
       if (r) { toast(r, 'bad'); return; }
       store.set('net', v);
       toast(`Switching the vehicle's internet to ${name}…`);
@@ -292,19 +312,59 @@
   }
   const LINK_NAME = { '4g': '4G', starlink: 'STARLINK', rf: '2.4 GHz' };
   function askLink(v) {
-    const up = store.get('net', ''), lit = remoteDrives() ? 'rf' : up;
+    const up = uplink(), lit = remoteDrives() ? 'rf' : up;
     if (v === lit) { toast(`Already on ${LINK_NAME[v]}.`); return; }
     if (v === up && cfg.mode === 'auto') { toast(`Already on ${LINK_NAME[v]}. Start or resume the mission to hand the drive back from the remote.`); return; }
     let text;
     if (v === 'rf') text = "The remote drives, over its own 2.4 GHz radio (as sbus_to_uart). This console stops driving; its sticks show the remote's, live.";
     else {
       text = v !== up ? `The vehicle's internet moves to ${LINK_NAME[v]}: the video and this link drop for a few seconds.` : `The vehicle stays on ${LINK_NAME[v]}.`;
+      if (v === '4g' && v !== up) text += ' Chosen by hand, 4G stays until you change it: no automatic return to Starlink.';
+      if (netFresh() && NET.health && NET.health[v] === false) text += ` Its last check found no internet through ${LINK_NAME[v]}.`;
       if (cfg.mode === 'teleop' && remoteDrives()) text += ' Then this console takes the drive back from the remote (once it is on, gear N, sticks at rest).';
     }
     confirmAction({ title: `Switch to ${LINK_NAME[v]}?`, icon: v === 'rf' ? 'i-rf' : v === '4g' ? 'i-cell' : 'i-sat', kind: 'warn',
       label: 'Slide to switch', text, action: () => setLink(v) });
   }
   $$('#net button').forEach(b => { b.onclick = () => askLink(b.dataset.v); });
+  // The switcher's answers (ugv_gcs.py: its replies to a switch, and to the status asked every 3 s). It also fails
+  // over on its own: that is told here, as it happens.
+  window.gcsNet = js => {
+    let r;
+    try { r = JSON.parse(js); } catch (e) { return; }
+    if (r.ok === false) toast(`Network switch: ${r.error || 'refused'}`, 'bad');
+    if (!r.provider) return;
+    const was = netFresh() ? NET.provider : '';
+    NET = r; NETt = now();
+    store.set('net', r.provider);
+    if (was && was !== r.provider && /^auto/.test(r.event || ''))
+      toast(`The vehicle's internet moved to ${LINK_NAME[r.provider]} by itself (${/down/.test(r.event) ? LINK_NAME[was] + ' down' : LINK_NAME[r.provider] + ' back'}).`,
+        /down/.test(r.event) ? 'bad' : 'ok');
+  };
+  // The gateway switcher: UDP 5005 through the desktop app (ugv_gcs.py); without it (the APK, a phone's browser)
+  // HTTP 5006, the same JSON (gateway_switcher.py serve_http).
+  const SW_HTTP = 5006;
+  function swFetch(path, method) {
+    const h = cfg.host.includes(':') && !cfg.host.startsWith('[') ? `[${cfg.host}]` : cfg.host;
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 2500);
+    return fetch(`http://${h}:${SW_HTTP}${path}`, { method: method || 'GET', cache: 'no-store', signal: ctl.signal })
+      .then(r => r.text()).finally(() => clearTimeout(t));
+  }
+  function gatewaySwitch(v, cb) {
+    if (qtb) { qtb.gateway(cfg.host, v, cb); return; }
+    swFetch(`/switch?provider=${encodeURIComponent(v)}`, 'POST').then(txt => {
+      window.gcsNet(txt);
+      let r = {};
+      try { r = JSON.parse(txt); } catch (e) { /* not JSON */ }
+      cb(r.ok === false ? (r.error || 'refused') : '');
+    }).catch(() => cb(`No answer from the gateway switcher (http://${cfg.host}:${SW_HTTP})`));
+  }
+  setInterval(() => {
+    if (!cfg.host) return;
+    if (qtb) qtb.gatewayStatus(cfg.host, () => {});
+    else swFetch('/status').then(txt => window.gcsNet(txt)).catch(() => { /* none: render says so */ });
+  }, 3000);
 
   // who drives: the pill and its sheet
   function who() {
@@ -461,24 +521,27 @@
   })();
 
   // ---------------- camera ----------------
+  // FRONT is the CCTV camera on the rear hoop, looking forward over the vehicle, REAR the rear one, and ZOOM the
+  // zoom camera: IP cameras (config/ipcams.yaml: cctv, rear, zoom). IMX900 is the USB camera the terrain semantics
+  // see. CAMS are the camera buttons and the C key's order; risk (SAM 3.1 on the IMX900) is chosen in the settings only.
+  const IPCAM = { front: 'cctv', rear: 'rear', zoom: 'zoom' };
+  const CAMS = ['front', 'rear', 'zoom', 'imx900'];
+  const CAM_NAME = { front: 'Front camera (CCTV)', rear: 'Rear camera', zoom: 'Zoom camera', risk: 'Terrain risk (SAM 3.1)', imx900: 'IMX900 camera' };
   let lastFrame = -1e9, camTopic = '';
   function setCamera(src) {
+    ptzRelease();                  // a lens moving on the camera being left stops, before the camera changes
     cfg.cam = src;
     store.set('cam', src);
+    ptzWatch();
     $$('#camtools button.lbl').forEach(b => setClass(b, 'active', b.dataset.v === src));
     $$('#set-cam button').forEach(b => setClass(b, 'on', b.dataset.v === src));
     if (camTopic) { rb.unsubscribe(camTopic); camTopic = ''; }
-    const img = $('#video'), fr = $('#cctv');
-    if (src === 'cctv') {
-      img.removeAttribute('src');
-      fr.hidden = false;
-      const hb = cfg.host.includes(':') ? `[${cfg.host}]` : cfg.host;
-      if (cfg.host) fr.src = `http://${hb}:8889/${cfg.videoPath}/`;
-      return;
-    }
-    fr.hidden = true;
-    fr.removeAttribute('src');
-    camTopic = src === 'risk' ? cfg.riskTopic : cfg.topic;
+    const img = $('#video');
+    img.removeAttribute('src');
+    lastFrame = -1e9;
+    // The IP cameras come JPEG over rosbridge like the rest: ipcam_node.py on the DGX decodes their H.264, which
+    // this window cannot play, and opens a camera only while something here subscribes to it.
+    camTopic = src === 'risk' ? cfg.riskTopic : src === 'imx900' ? cfg.topic : `/ugv/cam/${IPCAM[src]}/image_raw/compressed`;
     rb.subscribe(camTopic, 'sensor_msgs/msg/CompressedImage', m => {
       if (typeof m.data === 'string') { img.src = 'data:image/jpeg;base64,' + m.data; lastFrame = now(); }
     }, 100);
@@ -487,13 +550,110 @@
   // The camera buttons change the source only, wherever the camera is shown (big, or in the small window);
   // the small window is what swaps big and small.
   $$('#camtools button.lbl').forEach(b => { b.onclick = () => setCamera(b.dataset.v); });
-  const CAMS = ['front', 'risk', 'cctv'], CAM_NAME = { front: 'Front camera', risk: 'Terrain risk (SAM 3.1)', cctv: 'CCTV' };
   function switchCamera() {
     const next = CAMS[(CAMS.indexOf(cfg.cam) + 1) % CAMS.length];
     setCamera(next);
     toast(CAM_NAME[next]);
   }
   $('#btn-camswitch').onclick = switchCamera;
+
+  // ---------------- the zoom camera's lens (ipcam_node.py on the vehicle, ptz: true in config/ipcams.yaml) ----------------
+  // Held = moving: a held button or key goes out every 200 ms, its release once; the vehicle stops the lens 1 s after
+  // the last one (a link that drops), the camera by itself 2 s after. Measured on the vehicle's zoom camera
+  // (2026-12-09): one zoom speed, whatever is asked; no position reported (its picture shows the factor, "AF 13X");
+  // focus NEAR / FAR switch it to manual focus (MF), and the next zoom gives back its autofocus (AF).
+  const PTZ = { zoom: 'zoom' };            // the console's camera -> its ipcam name, for the cameras with a lens
+  const FOCUS_SPEED = 0.5;
+  const PTZKEY = { Equal: { zoom: 1 }, NumpadAdd: { zoom: 1 }, Minus: { zoom: -1 }, NumpadSubtract: { zoom: -1 },
+    BracketLeft: { focus: -FOCUS_SPEED }, BracketRight: { focus: FOCUS_SPEED } };
+  let ptzHeld = null, ptzTimer = null, ptzWheel = null, ptzTopic = '', ptzS = null, ptzSt = -1e9, ptzSince = -1e9;
+  const ptzName = () => PTZ[cfg.cam] || '';
+  const ptzFresh = () => rb.open && !!ptzS && now() - ptzSt < 2000;
+  const ptzBad = () => ptzFresh() && ptzS.state !== 'idle' && !ptzS.ok;     // idle: not logged in yet, nothing wrong
+  const ptzWhy = () => `Zoom camera: ${ptzS.state}${ptzS.error ? ` (${String(ptzS.error).slice(0, 170)})` : ''}`;
+  function ptzWatch() {                     // the lens's state, while its camera is shown
+    const t = PTZ[cfg.cam] ? `/ugv/cam/${PTZ[cfg.cam]}/ptz/state` : '';
+    if (t === ptzTopic) return;
+    if (ptzTopic) rb.unsubscribe(ptzTopic);
+    ptzTopic = t; ptzS = null; ptzSince = now();
+    if (t) rb.subscribe(t, STR, m => { try { ptzS = JSON.parse(m.data); ptzSt = now(); } catch (e) { /* bad message */ } });
+    setClass(app, 'ptzcam', !!t);
+  }
+  function ptzSend(cmd) {
+    const n = ptzName();
+    return !!n && rb.publish(`/ugv/cam/${n}/ptz/command`, STR, { data: JSON.stringify(cmd) });
+  }
+  function ptzReady() {
+    if (!rb.open) { toast('Not connected to the vehicle.', 'bad'); return false; }
+    if (ptzBad()) toast(ptzWhy(), 'bad');
+    else if (!ptzFresh() && now() - ptzSince > 4000) toast('No zoom control on the vehicle: restart ipcams.sh there.', 'bad');
+    return true;
+  }
+  function ptzHold(cmd) {
+    if (!ptzName() || !ptzReady()) return;
+    ptzHeld = cmd;
+    ptzSend(cmd);
+    clearInterval(ptzTimer);
+    ptzTimer = setInterval(() => { if (ptzHeld) ptzSend(ptzHeld); }, 200);
+    ptzShow();
+  }
+  function ptzRelease() {
+    clearTimeout(ptzWheel); ptzWheel = null;
+    if (!ptzHeld) return;
+    const k = 'zoom' in ptzHeld ? 'zoom' : 'focus';
+    ptzHeld = null;
+    clearInterval(ptzTimer); ptzTimer = null;
+    ptzSend({ [k]: 0 });
+    ptzShow();
+  }
+  function ptzWide() {
+    if (!ptzName() || !ptzReady()) return;
+    ptzRelease();
+    ptzSend({ wide: true });
+  }
+  /** The pad: what is held lit, the camera's "all the way out" while it runs, a gauge only for a camera that reports a position. */
+  function ptzShow() {
+    // Advertised before the first press (and again after a reconnect): what a new publisher sends before the
+    // vehicle's node has matched it is lost, and the first press would do nothing for a moment.
+    if (ptzName() && rb.open) rb.advertise(`/ugv/cam/${ptzName()}/ptz/command`, STR);
+    const s = ptzFresh() ? ptzS : null, h = ptzHeld || {};
+    setClass($('#zoompad'), 'off', !rb.open || ptzBad());
+    $$('#zoompad [data-zoom]').forEach(b => setClass(b, 'on', h.zoom === +b.dataset.zoom));
+    $$('#zoompad [data-focus]').forEach(b => setClass(b, 'on', Math.sign(h.focus || 0) === +b.dataset.focus));
+    setClass($('#zp-wide'), 'on', !!(s && s.wide));
+    const g = $('#zp-gauge'), z = s && isNum(s.zoom) ? s.zoom : null;
+    g.hidden = z === null;
+    if (z !== null) $('i', g).style.height = Math.round(Math.max(0, Math.min(1, z)) * 100) + '%';
+  }
+  $$('#zoompad [data-zoom], #zoompad [data-focus]').forEach(b => {
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch (x) { /* no capture: the release still comes as pointerup */ }
+      ptzHold(b.dataset.zoom ? { zoom: +b.dataset.zoom } : { focus: +b.dataset.focus * FOCUS_SPEED });
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, ptzRelease);
+  });
+  $('#zp-wide').onclick = ptzWide;
+  window.addEventListener('keydown', e => {
+    if (!ptzName() || (e.target && e.target.tagName === 'INPUT')) return;
+    const wide = e.code === 'Digit0' || e.code === 'Numpad0';
+    if (!PTZKEY[e.code] && !wide) return;
+    e.preventDefault();
+    if (e.repeat) return;                   // held: the timer repeats it, not the keyboard
+    if (wide) ptzWide(); else ptzHold(PTZKEY[e.code]);
+  });
+  window.addEventListener('keyup', e => { if (PTZKEY[e.code]) ptzRelease(); });
+  window.addEventListener('blur', ptzRelease);
+  // The mouse wheel over the big picture: up zooms in, down out, for as long as it turns.
+  $('#videowrap').addEventListener('wheel', e => {
+    if (!ptzName() || main !== 'video' || !e.deltaY) return;
+    e.preventDefault();
+    const z = e.deltaY < 0 ? 1 : -1;
+    if (!ptzHeld || ptzHeld.zoom !== z) ptzHold({ zoom: z });
+    clearTimeout(ptzWheel);
+    ptzWheel = setTimeout(ptzRelease, 250);
+  }, { passive: false });
+
   $('#set-topic').value = cfg.topic;
   $('#set-topic').addEventListener('change', e => { cfg.topic = e.target.value.trim() || cfg.topic; store.set('topic', cfg.topic); setCamera(cfg.cam); });
 
@@ -691,6 +851,22 @@
     setText($('#ms-cap'), driveFresh() && t.connected ? `remote ${t.lim}% · DGX ${t.hlim}% · steering ${t.hsteer}%` : NO);
     setText($('#ms-auto'), driveFresh() ? (D.auto_ready ? 'ready' : (D.auto_problems || []).join('; ') || NO) : NO);
     setText($('#ms-mission'), missionFresh() ? `${M.state.toLowerCase()} · ${M.message}` : NO);
+    let bus = NO;
+    if (busFresh() && !busOk()) bus = `${V.bus}${V.port ? ' · ' + V.port : ''}`;
+    else if (busOk()) {
+      const part = [V.gear ? 'gear ' + V.gear : '', isNum(V.speed_kmh) ? Math.round(V.speed_kmh) + ' km/h' : '',
+        isNum(V.battery_pct) ? 'battery ' + Math.round(V.battery_pct) + '%' : '', isNum(V.mileage_km) ? V.mileage_km + ' km' : '',
+        V.error || V.lock || ''].filter(Boolean);
+      bus = (part.join(' · ') || 'no values yet') + (V.bus === 'replay' ? ' (replayed log)' : '');
+    }
+    setText($('#ms-bus'), bus);
+    let net = NO;
+    if (netFresh()) {
+      const hp = Object.entries(NET.health || {}).filter(([k]) => k !== NET.provider)
+        .map(([k, h]) => `${LINK_NAME[k] || k} ${h === true ? 'up' : h === false ? 'down' : '?'}`);
+      net = `${LINK_NAME[NET.provider] || NET.provider}${NET.manual ? ', chosen by hand' : ', automatic'}${hp.length ? ' · ' + hp.join(' · ') : ''}${NET.dry_run ? ' (dry run)' : ''}`;
+    } else if (cfg.host) net = `no answer from the gateway switcher (${qtb ? 'UDP 5005' : 'HTTP ' + SW_HTTP})`;
+    setText($('#ms-net'), net);
 
     // mode switch: the layout chosen here; "pending" while the vehicle has not taken it yet
     $$('#mode button').forEach(b => {
@@ -705,9 +881,23 @@
     const acc = v.fix && isNum(v.hacc) ? v.hacc : null;
     setText($('#v-gps'), acc == null ? NO : acc.toFixed(1));
     $('#st-gps').className = 'stat ' + (!missionFresh() ? '' : !v.fix ? 'bad' : acc != null && acc < 3 ? 'ok' : 'warn');
-    let spd = isNum(v.speed) ? v.speed : null;
-    if (spd == null && driveFresh() && D.odom && isNum(D.odom.v)) spd = D.odom.v;
-    setText($('#v-speed'), spd == null ? NO : Math.abs(spd * 3.6).toFixed(1));
+    // speed: the UGV's own speedometer (RS485, whole km/h) first, then GNSS, then the odometry
+    const vb = busOk() ? V : {};
+    let spd = null, spdText = NO, spdFrom = '';
+    if (isNum(vb.speed_kmh)) { spd = vb.speed_kmh / 3.6; spdText = String(Math.round(vb.speed_kmh)); spdFrom = "the UGV's dashboard (RS485)"; }
+    else {
+      if (isNum(v.speed)) { spd = v.speed; spdFrom = 'GNSS'; }
+      else if (driveFresh() && D.odom && isNum(D.odom.v)) { spd = D.odom.v; spdFrom = 'odometry'; }
+      if (spd != null) spdText = Math.abs(spd * 3.6).toFixed(1);
+    }
+    setText($('#v-speed'), spdText);
+    $('#st-speed').title = spdFrom ? `Speed, from ${spdFrom}` : 'Speed';
+    const vg = $('#v-vgear'), gr = vb.gear || '';
+    setText(vg, gr);
+    if (vg.dataset.g !== gr) vg.dataset.g = gr;
+    const bat = isNum(vb.battery_pct) ? vb.battery_pct : null;
+    setText($('#v-batt'), bat == null ? NO : String(Math.round(bat)));
+    $('#st-batt').className = 'stat ' + (bat == null ? '' : bat <= 20 ? 'bad' : bat <= 35 ? 'warn' : 'ok');
     setText($('#v-link'), rb.open && isNum(rb.rtt) ? String(Math.round(rb.rtt)) : NO);
     $('#st-link').className = 'stat ' + (!rb.open ? 'bad' : isNum(rb.rtt) ? (rb.rtt < 300 ? 'ok' : 'warn') : '');
     setText($('#v-time'), new Date().toTimeString().slice(0, 5));
@@ -761,7 +951,7 @@
     setText($('#sr-top'), g === 'N' ? 'PIVOT' : g === 'R' ? 'BACK' : 'FWD');
 
     // the link: lit = what the vehicle is driven over now; the dot = its internet link
-    const up = store.get('net', ''), rd = remoteDrives();
+    const up = uplink(), rd = remoteDrives();
     $$('#net button').forEach(b => {
       setClass(b, 'on', b.dataset.v === 'rf' ? rd : !rd && b.dataset.v === up);
       setClass(b, 'uplink', b.dataset.v === up);
@@ -811,6 +1001,15 @@
     if (live && !t.remote && t.rx) warns.push(['', 'The drive Teensy does not report the remote\'s sticks (older firmware)']);
     if (missionFresh() && !v.fix) warns.push(['', 'No GNSS fix']);
     if (cfg.mode === 'auto' && driveFresh() && D.auto_ready === false) warns.push(['', 'AUTO not calibrated']);
+    if (busOk() && V.error) warns.push(['bad', `UGV dashboard: ${V.error}`]);
+    else if (busOk() && V.lock === 'LOCK') warns.push(['bad', 'UGV dashboard: LOCK']);
+    if (busOk() && isNum(V.battery_pct) && V.battery_pct <= 20) warns.push(['bad', `Battery ${Math.round(V.battery_pct)}%`]);
+    if (busFresh() && !busOk()) warns.push(['', `No UGV dashboard data: RS485 ${V.bus}`]);
+    if (netFresh() && NET.health && NET.health[NET.provider] === false) warns.push(['', `No internet through ${LINK_NAME[NET.provider] || NET.provider}`]);
+    if (ptzName() && rb.open) {
+      if (ptzBad()) warns.push(['bad', ptzWhy()]);
+      else if (!ptzFresh() && now() - ptzSince > 4000) warns.push(['', 'No zoom control: restart ipcams.sh on the vehicle']);
+    }
     const wk = warns.map(x => x.join(':')).join('|');
     if (wk !== render.wk) {
       render.wk = wk;
@@ -833,12 +1032,14 @@
       updatePlanLine();
       if (G && G.route && G.route.length && st === 'READY' && !fitted) { fitted = true; fitRoute(); }
     }
+    if (ptzName()) ptzShow();
     // the camera: "No video" when frames stop
-    const videoLive = cfg.cam === 'cctv' ? !!$('#cctv').src : now() - lastFrame < 2000;
+    const videoLive = now() - lastFrame < 2000;
     $('#novideo').style.display = videoLive ? 'none' : '';
-    const camName = { front: 'FRONT CAMERA', risk: 'TERRAIN RISK', cctv: 'CCTV' }[cfg.cam] || 'CAMERA';
+    const camName = (CAM_NAME[cfg.cam] || 'Camera').toUpperCase();
     setText($('#nv-text'), rb.open ? `${camName} · NO SIGNAL` : 'NO VIDEO');
-    setText($('#nv-sub'), !rb.open ? (cfg.host ? `no link to ${cfg.host}` : 'not connected') : cfg.cam === 'cctv' ? `MediaMTX :8889/${cfg.videoPath}` : camTopic);
+    setText($('#nv-sub'), !rb.open ? (cfg.host ? `no link to ${cfg.host}` : 'not connected')
+      : IPCAM[cfg.cam] ? `${camTopic} · ipcams.launch.py on the vehicle (opening it takes a few seconds)` : camTopic);
   }
 
   // ---------------- start ----------------
@@ -848,12 +1049,12 @@
       if (c.host) cfg.host = c.host;
       if (c.port) cfg.port = c.port;
       if (c.camera_topic) { cfg.topic = c.camera_topic; $('#set-topic').value = cfg.topic; }
-      if (c.video_path) cfg.videoPath = c.video_path;
       if (c.mode === 'teleop' || c.mode === 'auto') cfg.mode = c.mode;
     }
     initMap();
     setClass(app, 'plan-hidden', cfg.panel === 'hidden');
     setMode(cfg.mode, false);
+    if (!CAMS.includes(cfg.cam) && cfg.cam !== 'risk') cfg.cam = 'front';   // the old 'driver' and 'cctv': this CCTV
     setCamera(cfg.cam);
     drawPlan();
     $('#set-host').value = cfg.host; $('#cn-host').value = cfg.host;
@@ -876,6 +1077,7 @@
     new QWebChannel(window.qt.webChannelTransport, ch => {
       qtb = ch.objects.gcs;
       qtb.pad.connect(js => window.gcsPad(js));
+      if (qtb.net) qtb.net.connect(js => window.gcsNet(js));
       qtb.config(js => { let c = {}; try { c = JSON.parse(js); } catch (e) { /* defaults */ } start(c); });
     });
   } else start(null);

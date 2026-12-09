@@ -3,6 +3,7 @@
 #
 #   ./scripts/run/module/vlm.sh                    start it if needed, wait, ask it about the camera
 #   ./scripts/run/module/vlm.sh --model nvidia/Cosmos-Reason2-2B     a smaller, faster model
+#   ./scripts/run/module/vlm.sh --serve            start it if needed and wait; ask nothing
 #   ./scripts/run/module/vlm.sh --check            ask a server that is already up
 #   ./scripts/run/module/vlm.sh --device 2         ...about another camera (a number or a /dev path)
 #   ./scripts/run/module/vlm.sh --sample           ...about the bundled photo instead
@@ -19,6 +20,7 @@
 # The check sends one camera frame (kept as outputs/vlm/camera.jpg) and prints
 # the terrain table the VLM answers: labels, risk, preferred. To watch the VLM
 # drive SAM 3.1 on the camera, live:  ./scripts/run/module/sam3.sh
+# Both in one command:  ./scripts/run/system/camera_autonomous.sh
 #
 # Any Qwen3-VL-family model works behind the same name (ugv-vlm), e.g.
 #   --model Qwen/Qwen3-VL-8B-Instruct     the plan's fallback, not gated
@@ -29,7 +31,7 @@ source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
 command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
+  -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
 esac
 in_container && die "run this on the host: it manages the vlm container itself"
 
@@ -42,6 +44,7 @@ for a in "$@"; do
     --device) prev="--device" ;;
     --sample) SAMPLE=1 ;;
     --check)  MODE=check ;;
+    --serve)  MODE=serve ;;
     --logs)   MODE=logs ;;
     --stop)   MODE=stop ;;
     *)        die "unknown option: ${a}" ;;
@@ -65,7 +68,7 @@ case "${MODE}" in
   stop) docker compose stop vlm && ok "stopped" ; exit 0 ;;
 esac
 
-if [ "${MODE}" = "start" ]; then
+if [ "${MODE}" = "start" ] || [ "${MODE}" = "serve" ]; then
   snapshot="${HF_CACHE}/hub/models--${MODEL//\//--}/snapshots"
   if [ ! -d "${snapshot}" ] || ! ls "${snapshot}"/*/config.json >/dev/null 2>&1; then
     die "${MODEL} is not downloaded. The server is offline by design:
@@ -93,6 +96,9 @@ if [ "${MODE}" = "start" ]; then
   curl -sf "${URL}/models" >/dev/null 2>&1 || die "no answer after 15 minutes: ./scripts/run/module/vlm.sh --logs"
   ok "serving ${MODEL} as ugv-vlm on ${URL}"
 fi
+# --serve: up and answering is all that was asked. camera_autonomous.sh uses
+# it before SAM 3.1 takes the camera, which the check below would hold.
+[ "${MODE}" = "serve" ] && exit 0
 
 # What to ask about: the camera, found here on the host where udev is.
 CHECK=()

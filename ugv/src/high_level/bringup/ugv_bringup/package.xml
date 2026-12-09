@@ -18,6 +18,7 @@
   <exec_depend>ugv_navigation</exec_depend>
   <exec_depend>ugv_mission</exec_depend>
   <exec_depend>ugv_drive</exec_depend>
+  <exec_depend>ugv_vehicle_bus</exec_depend>
   <exec_depend>rosbridge_server</exec_depend>
   <exec_depend>ugv_fcu</exec_depend>
   <exec_depend>ugv_semantics</exec_depend>
@@ -25,6 +26,8 @@
   <exec_depend>ugv_gcs_bridge</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>grid_map_rviz_plugin</exec_depend>
 
   <export><build_type>ament_cmake</build_type></export>
 </package>

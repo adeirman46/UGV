@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>ugv_vehicle_bus</name>
+  <version>0.1.0</version>
+  <description>
+    The UGV's own dashboard, read from its RS485 display bus through a USB485 adapter and decoded by
+    RE.py (scripts/high_level_control/RE_Speed_and_Battery): speed, gear, battery %, mileage and the
+    lock / error text, as JSON on /ugv/vehicle/status for the operator console.
+  </description>
+  <maintainer email="adeirman2705@gmail.com">Irman</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <!-- RE.py is stdlib only: nothing else to install -->
+
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export><build_type>ament_cmake</build_type></export>
+</package>

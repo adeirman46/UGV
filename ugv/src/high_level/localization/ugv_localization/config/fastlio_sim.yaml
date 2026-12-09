@@ -98,7 +98,7 @@
             map_en: false
 
             scan_publish_en: true
-            dense_publish_en: false
+            dense_publish_en: true       # rviz only; see fastlio_mid360.yaml
             # TRUE, as on the vehicle: the terrain map (elevation_mapping_cupy)
             # reads this scan. It was false while the voxel layer read
             # /livox/lidar directly — with it off, the map gets nothing.

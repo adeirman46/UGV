@@ -1,19 +1,25 @@
 # rviz2 for the MID-360 on its own.
 #
-# Fixed Frame is livox_frame, and this file is for the sensor ALONE.
+# Fixed Frame is base_link, and lidar.launch.py publishes the URDF whenever it
+# opens this file.
 #
-# Standalone there is no TF tree — no map, no odom, no camera_init. Setting the
-# Fixed Frame to the cloud's own frame_id means no transform is needed at all.
-# Point it at a frame nothing publishes and rviz drops every cloud it receives
-# and shows an empty grid with "Global Status: Warn", which reads as a dead
-# sensor. FAST-LIO2's map lives in camera_init and has its own config:
-# fastlio2.rviz.
+# The sensor hangs UPSIDE DOWN under the rear hoop. In its own frame
+# (livox_frame) z points at the ground, so a cloud drawn there is on its head:
+# the floor overhead, the walls hanging from it. The URDF's livox_joint (roll
+# 180 degrees) turns it the right way up in base_link and lifts it to the hoop —
+# the same transform FAST-LIO2, the terrain map and Nav2 use, so what you see
+# here is what they get.
 #
-# Fixed Frame is livox_frame, NOT map. Running the LiDAR alone there is no
-# localisation and therefore no map->odom->base_link chain; with Fixed Frame set
-# to a frame nothing publishes, rviz drops every cloud it receives and shows an
-# empty grid. That looks exactly like a LiDAR that is not streaming, and sends
-# you to the network, where nothing is wrong.
+# The grid is drawn in base_footprint, the ground under the hull. With the
+# vehicle on level ground the floor in the cloud should lie ON it; floating
+# above or sunk below means the URDF's lidar_z is off. Measure it:
+#     ./scripts/run/module/lidar.sh --mount-check
+#
+# This view needs TF. With nothing publishing base_link -> livox_frame, rviz
+# drops every cloud ("no transform") and shows an empty grid, which reads as a
+# dead sensor. Open it through lidar.launch.py, or set Fixed Frame back to
+# livox_frame for the raw, upside-down cloud. FAST-LIO2's map lives in
+# camera_init and has its own config: fastlio2.rviz.
 Panels:
   - Class: rviz_common/Displays
     Name: Displays
@@ -33,7 +39,16 @@ Visualization Manager:
       Plane Cell Count: 40
       Color: 80; 80; 80
       Alpha: 0.3
-      Reference Frame: <Fixed Frame>
+      Reference Frame: base_footprint
+    # The vehicle, from the same URDF: where the sensor sits on the hoop.
+    # Translucent so the points behind the hull still show.
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Topic:
+        Value: /robot_description
+        Durability Policy: Transient Local
+      Alpha: 0.5
     - Class: rviz_default_plugins/PointCloud2
       Name: PointCloud2
       Enabled: true
@@ -73,15 +88,17 @@ Visualization Manager:
       Use rainbow: true
       Invert Rainbow: false
       Autocompute Intensity Bounds: true
+    # The sensor's own axes, on the sensor: blue (z) points DOWN when the
+    # flip is right.
     - Class: rviz_default_plugins/Axes
       Name: livox_frame
       Enabled: true
       Length: 0.5
       Radius: 0.03
-      Reference Frame: <Fixed Frame>
+      Reference Frame: livox_frame
   Global Options:
     Background Color: 30; 32; 38
-    Fixed Frame: livox_frame
+    Fixed Frame: base_link
     Frame Rate: 30
   Tools:
     - Class: rviz_default_plugins/Interact

@@ -10,7 +10,8 @@
 #   ./scripts/run/module/sam3.sh photo.jpg --labels "dirt trail=0.1" "mud puddle=0.8"
 #
 # camera -> VLM -> SAM 3.1 -> risk. Cosmos-Reason2 (start it once with
-# ./scripts/run/module/vlm.sh) looks at the camera when the scene changes and
+# ./scripts/run/module/vlm.sh, or run both with
+# ./scripts/run/system/camera_autonomous.sh) looks at the camera when the scene changes and
 # names the terrain in view, with a risk for each. SAM 3.1 segments exactly
 # those labels on every frame. With no server, SAM uses the fixed labels in
 # config/semantics.yaml, and switches to the VLM's by itself once it is up.
@@ -30,7 +31,7 @@ source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
 command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
+  -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \?//' ; exit 0 ;;
 esac
 
 # ── What to look at ─────────────────────────────────────────────────────────

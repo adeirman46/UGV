@@ -50,7 +50,8 @@ install(TARGETS camera_health_node DESTINATION lib/${PROJECT_NAME})
 # Installed with install(PROGRAMS) rather than ament_python because this package
 # is ament_cmake for the C++ health node — the two coexist fine, and splitting
 # the package in two to satisfy a build system would be the tail wagging the dog.
-install(PROGRAMS scripts/capture_node.py scripts/v4l2_devices.py
+# ipcam_node.py: the IP cameras (RTSP) the same way, as JPEG for the operator console.
+install(PROGRAMS scripts/capture_node.py scripts/v4l2_devices.py scripts/ipcam_node.py
         DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})

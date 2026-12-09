@@ -8,6 +8,18 @@
 If livox_ros_driver2 is not installed this refuses to start and says how to get
 it, rather than launching a health node that will report "no point cloud at all"
 and send you looking at the sensor.
+
+The MID-360 hangs UPSIDE DOWN under the rear hoop, so its own frame has z
+pointing at the ground: drawn in livox_frame, the world is on its head. With
+rviz on, this launch therefore also publishes the URDF (robot_state_publisher),
+and rviz draws in base_link — the 180-degree roll comes from livox_joint, the
+same joint FAST-LIO2, the terrain map and Nav2 use. The flip is NOT put in the
+driver's extrinsic: that would rotate the points and not the IMU, and turn the
+sensor twice for everything that already reads the URDF.
+
+description:=true|false overrides it; the default follows rviz, because the
+system launches (autonomy, semantic_terrain) run rviz:=false and publish the
+URDF themselves — two robot_state_publishers would be two owners of one tree.
 """
 
 import os
@@ -16,7 +28,7 @@ from ament_index_python.packages import get_package_share_directory, PackageNotF
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.actions import Node
 
@@ -92,6 +104,22 @@ def _setup(context, *args, **kwargs):
         remappings=[('points', '/livox/lidar'), ('imu', '/livox/imu')],
     ))
 
+    want_rviz = LaunchConfiguration('rviz').perform(context) == 'true'
+    description = LaunchConfiguration('description').perform(context)
+    if description == 'true' or (description == 'auto' and want_rviz):
+        # The same xacro call as ugv_description/display.launch.py. value_type
+        # str is required: without it the expanded XML is parsed as YAML.
+        xacro_file = os.path.join(get_package_share_directory('ugv_description'),
+                                  'urdf', 'ugv.urdf.xacro')
+        nodes.append(Node(
+            package='robot_state_publisher',
+            executable='robot_state_publisher',
+            name='robot_state_publisher',
+            output='screen',
+            parameters=[{'robot_description': ParameterValue(
+                Command(['xacro ', xacro_file]), value_type=str)}],
+        ))
+
     nodes.append(Node(
         package='rviz2',
         executable='rviz2',
@@ -119,5 +147,11 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz', default_value='true',
                               description='Open rviz2. Set false on a vehicle — '
                                           'the Jetson image is headless.'),
+        DeclareLaunchArgument(
+            'description', default_value='auto',
+            description='Publish the URDF (robot_state_publisher), which turns '
+                        'the upside-down cloud the right way up in base_link. '
+                        'auto = only when rviz is on; the system launches '
+                        'publish it themselves.'),
         OpaqueFunction(function=_setup),
     ])

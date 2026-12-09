@@ -14,6 +14,8 @@
 #   E  Nav2 Smac + MPPI       a path a skid-steer can drive; v and omega
 #      ugv_mission            GPS missions: OSM roads, or off-road, -> Nav2 sub-goals
 #      ugv_drive              /cmd_vel or the console's joystick -> the drive Teensy (USB)
+#      ugv_vehicle_bus        the UGV's RS485 dashboard (RE.py): speed, gear, battery -> the console
+#      ipcams                 the driver / rear IP cameras, as JPEG for the console
 #      rosbridge :9090        for the operator console (ugv/tools/gcs)
 #      ugv_fcu                the CUAV V6X (+ NEO 3 Pro): GPS and IMU heading, started if not running
 #
@@ -22,6 +24,10 @@
 #
 # Each stage turns off alone: --no-lidar --no-camera --no-localization --no-semantics
 # --no-vlm --no-terrain --no-navigation --no-drive --no-mission --no-rosbridge
+# --no-vehicle-bus --no-ipcams
+# --bus-port X picks the RS485 adapter (default: the only /dev/ttyUSB*)
+# --device X picks the front camera (an index or a path; default: the first one,
+# by its /dev/v4l/by-id name, which survives a replug)
 #
 # The VLM server first, on the host: ./scripts/run/module/vlm.sh
 #
@@ -47,12 +53,13 @@ _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
 command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
 
-CHECK=0
+CHECK=0; CAMERA=1; BUS=1; BUS_PORT=""; DEV=""
 ARGS=(lidar:=true camera:=true localization:=true semantics:=true navigation:=true)
 while [ $# -gt 0 ]; do
   case "${1}" in
     --no-lidar)        ARGS+=(lidar:=false) ;;
-    --no-camera)       ARGS+=(camera:=false semantics:=false) ;;
+    --no-camera)       ARGS+=(camera:=false semantics:=false); CAMERA=0 ;;
+    --device)          [ $# -ge 2 ] || die "--device needs a value"; DEV="${2}"; shift ;;
     --no-localization) ARGS+=(localization:=false) ;;
     --no-semantics)    ARGS+=(semantics:=false) ;;
     --no-vlm)          ARGS+=(use_vlm:=false) ;;
@@ -61,14 +68,28 @@ while [ $# -gt 0 ]; do
     --no-drive)        ARGS+=(drive:=false) ;;
     --no-mission)      ARGS+=(mission:=false) ;;
     --no-rosbridge)    ARGS+=(rosbridge:=false) ;;
+    --no-vehicle-bus)  ARGS+=(vehicle_bus:=false); BUS=0 ;;
+    --no-ipcams)       ARGS+=(ipcams:=false) ;;
+    --bus-port)        [ $# -ge 2 ] || die "--bus-port needs a value"; BUS_PORT="${2}"; ARGS+=(vehicle_bus_port:="${2}"); shift ;;
     --check)           CHECK=1 ;;
-    -h|--help)         sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help)         sed -n '2,/^# ── Load/{/^# ── Load/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *)                 die "unknown option: ${1}" ;;
   esac
   shift
 done
 
 source_ros
+
+# The front camera by its /dev/v4l/by-id name, not a bare index: a UVC camera
+# that drops off USB comes back as another /dev/videoN, and only the by-id
+# link follows it (the capture node reopens it by that name).
+if [ "${CAMERA}" = "1" ]; then
+  if CAM="$(camera_device "${DEV}")"; then
+    ARGS+=(camera_device:="${CAM}")
+  elif [ -n "${DEV}" ]; then
+    die "no camera at ${DEV} (ls /dev/video* /dev/v4l/by-id)"
+  fi
+fi
 
 # ── What is actually here? ──────────────────────────────────────────────────
 #
@@ -96,11 +117,27 @@ check_pkg nav2_mppi_controller "Nav2 — in the 'full' image: ./scripts/ugv.sh i
 check_pkg robot_localization   "apt install ros-\${ROS_DISTRO}-robot-localization"
 check_pkg ugv_mission      "./scripts/ugv.sh build"
 check_pkg ugv_drive        "./scripts/ugv.sh build"
+check_pkg ugv_vehicle_bus  "./scripts/ugv.sh build"
 check_pkg rosbridge_server "rebuild the image: ./scripts/ugv.sh image"
 if ls /dev/serial/by-id/*UGV-DRIVE* >/dev/null 2>&1; then
   ok "drive Teensy: $(ls /dev/serial/by-id/*UGV-DRIVE* | head -1)"
 else
   warn "no drive Teensy (UGV-DRIVE) on USB — flash scripts/low_level_control/RE_UGV_UART/combined (moved into its src/)"
+fi
+if [ "${BUS}" = "1" ] && [ -n "${BUS_PORT}" ]; then
+  [ -e "${BUS_PORT}" ] && ok "RS485 adapter: ${BUS_PORT}" \
+    || warn "no ${BUS_PORT} — the dashboard reader will keep trying it"
+elif [ "${BUS}" = "1" ]; then
+  # RE.py's rule: the only /dev/ttyUSB* is the USB485 adapter. Two of them and the
+  # node waits for one to be named (--bus-port).
+  usb=(/dev/ttyUSB*)
+  if [ ! -e "${usb[0]}" ]; then
+    warn "no RS485 adapter (/dev/ttyUSB*) — no speed / gear / battery on the console until it is plugged in"
+  elif [ "${#usb[@]}" -gt 1 ]; then
+    warn "several /dev/ttyUSB* (${usb[*]}) — name the RS485 one: --bus-port X"
+  else
+    ok "RS485 adapter: ${usb[0]} (one program per adapter: not with stream.sh / speed_to_teensy.py)"
+  fi
 fi
 
 echo

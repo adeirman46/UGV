@@ -41,7 +41,11 @@ Visualization Manager:
       Style: Points
       Size (Pixels): 2
       Alpha: 1
-      Decay Time: 60
+      # 20 s, not 60. /cloud_registered is the DENSE scan now (~7 100 points,
+      # dense_publish_en in fastlio_mid360.yaml); 60 s of those is ~4 million
+      # points for rviz to redraw every frame. 20 s of dense scans is still
+      # more points than 60 s of the old 0.2 m voxel copy.
+      Decay Time: 20
       Position Transformer: XYZ
       Color Transformer: Intensity
       Channel Name: intensity

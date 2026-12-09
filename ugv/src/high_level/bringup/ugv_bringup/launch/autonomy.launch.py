@@ -15,6 +15,8 @@ VLM -> SAM 3.1 -> semantic elevation map -> Nav2 Smac + MPPI:
      E  Nav2 Smac + MPPI       a path a skid-steer can drive; v and omega
         ugv_mission            the operator's GPS points -> OSM / off-road route -> Nav2 sub-goals
         ugv_drive              /cmd_vel (AUTO) or the console joystick (MANUAL) -> the drive Teensy
+        ugv_vehicle_bus        the UGV's RS485 dashboard (RE.py) -> /ugv/vehicle/status
+        ipcams                 driver / rear IP cameras -> /ugv/cam/<name>/image_raw/compressed
         rosbridge              ws://<dgx>:9090 for the operator console (ugv/tools/gcs)
 
 The VLM SERVER is not in here: it is the `vlm` compose service
@@ -66,6 +68,13 @@ def generate_launch_description():
                               description="ugv_mission: GPS missions, OSM roads, off-road"),
         DeclareLaunchArgument("rosbridge", default_value="true",
                               description="WebSocket 9090 for the operator console"),
+        DeclareLaunchArgument("vehicle_bus", default_value="true",
+                              description="the UGV's own dashboard over RS485 (RE.py): "
+                                          "speed, gear, battery for the console"),
+        DeclareLaunchArgument("vehicle_bus_port", default_value="",
+                              description="its USB485 adapter (empty: the only /dev/ttyUSB*)"),
+        DeclareLaunchArgument("ipcams", default_value="true",
+                              description="the driver / rear IP cameras, as JPEG for the console"),
         DeclareLaunchArgument("calibration_file", default_value="",
                               description="ugv_drive's measured calibration (empty: the package's)"),
         DeclareLaunchArgument("camera_device", default_value="0"),
@@ -128,6 +137,17 @@ def generate_launch_description():
         _include("ugv_drive", "drive.launch.py",
                  IfCondition(LaunchConfiguration("drive")),
                  {"calibration_file": LaunchConfiguration("calibration_file")}),
+
+        # What the UGV's own dashboard shows (speed, gear, battery), read off
+        # its RS485 display bus. Read-only: it never sends a byte to the bus.
+        _include("ugv_vehicle_bus", "vehicle_bus.launch.py",
+                 IfCondition(LaunchConfiguration("vehicle_bus")),
+                 {"port": LaunchConfiguration("vehicle_bus_port")}),
+
+        # The IP cameras, decoded here and sent on as JPEG: the console cannot
+        # play their H.264. Each one opens only while someone is watching it.
+        _include("ugv_camera", "ipcams.launch.py",
+                 IfCondition(LaunchConfiguration("ipcams"))),
 
         _include("rosbridge_server", "rosbridge_websocket_launch.xml",
                  IfCondition(LaunchConfiguration("rosbridge"))),
