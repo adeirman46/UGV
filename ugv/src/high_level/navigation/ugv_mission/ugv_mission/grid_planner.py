@@ -93,11 +93,15 @@ class TerrainMemory:
 
 
 def astar(mem: TerrainMemory, start: XY, goal: XY, margin_m: float = 60.0, unknown_cost: float = 15.0,
-          inflate_m: float = 1.0, max_expansions: int = 400000) -> Tuple[Optional[List[XY]], str]:
+          inflate_m: float = 1.0, max_expansions: int = 400000,
+          start_free_m: float = 2.0) -> Tuple[Optional[List[XY]], str]:
     """Cheapest path start -> goal over the memory, unknown = passable at a small extra cost.
 
     Cell cost per metre: 1 + cost/25 (a cost-50 cell counts triple); lethal cells, grown by inflate_m (half the
     vehicle), are walls. If the goal itself is walled in, the path ends at the reachable cell nearest to it.
+    Never a wall within start_free_m of the start (costly instead): the vehicle is standing there, so it can
+    drive off it. A "stuck" mark 3 m ahead, grown by the inflation, used to wall the vehicle in where it stood:
+    "no way out of the start" for good (2026-12-10).
     Returns (path in the memory's frame, a word on how it went)."""
     res = mem.res
     # Plan coarser on long legs: A* in Python over millions of cells is minutes; the local planner refines.
@@ -116,8 +120,16 @@ def astar(mem: TerrainMemory, start: XY, goal: XY, margin_m: float = 60.0, unkno
     infl = int(math.ceil(inflate_m / res))
 
     cost_cache: Dict[Key, float] = {}
+    s0 = pk(*start)
+    free2 = max(start_free_m / pres, 1.5) ** 2          # in planning cells; at least the 8 around the start
 
     def cell_cost(k: Key) -> float:
+        v = raw_cost(k)
+        if v == math.inf and (k[0] - s0[0]) ** 2 + (k[1] - s0[1]) ** 2 <= free2:
+            return 1.0 + 99 / 25.0                       # the costliest ground that is not a wall
+        return v
+
+    def raw_cost(k: Key) -> float:
         """Per-metre cost of a planning cell: the worst memory cell in it (grown by the inflation)."""
         if k in cost_cache:
             return cost_cache[k]

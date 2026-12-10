@@ -90,3 +90,9 @@ terrain_map_node:
     max_view_angle_deg: 95.0                # a fisheye's edge: beyond, no painting
     semantic_min_seen: 0.5
     semantic_unknown_threshold: 0.7         # no-return cells take semantic cost only above this
+    # The VLM's risk as cost, graded (cost.py semantic_cost): weight * risk ** exponent, lethal from
+    # semantic_lethal_risk. 0.2 (a small puddle) -> 0.07, 0.8 (mud) -> 0.54, >= 0.95 -> lethal: a puddle
+    # never costs more than driving near something solid (2026-12-10: the planner chose a parked vehicle).
+    semantic_weight: 0.75
+    semantic_exponent: 1.5
+    semantic_lethal_risk: 0.95

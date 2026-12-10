@@ -80,6 +80,10 @@ def generate_launch_description():
         DeclareLaunchArgument("camera_device", default_value="0"),
         DeclareLaunchArgument("use_meshes", default_value="false",
                               description="draw the tessellated CAD in rviz"),
+        DeclareLaunchArgument("rviz", default_value="false",
+                              description="open rviz2 on everything (autonomy.sh does, with a display)"),
+        DeclareLaunchArgument("rviz_config", default_value=os.path.join(
+            get_package_share_directory("ugv_bringup"), "config", "autonomy.rviz")),
     ]
 
     return LaunchDescription(args + [
@@ -103,9 +107,12 @@ def generate_launch_description():
                 value_type=str)}],
         ),
 
+        # xfer_format 1 (Livox CustomMsg): FAST-LIO2 (lidar_type 1) reads ONLY that. With the driver's default
+        # PointCloud2 it subscribes, says nothing and never publishes /Odometry: no odom frame, and the EKF,
+        # navsat_transform, the terrain map and rviz all fail on it (2026-12-10).
         _include("ugv_lidar", "lidar.launch.py",
                  IfCondition(LaunchConfiguration("lidar")),
-                 {"rviz": "false"}),
+                 {"rviz": "false", "xfer_format": "1"}),
 
         # names: front, the topic the semantic nodes read.
         _include("ugv_camera", "cameras.launch.py",
@@ -151,4 +158,10 @@ def generate_launch_description():
 
         _include("rosbridge_server", "rosbridge_websocket_launch.xml",
                  IfCondition(LaunchConfiguration("rosbridge"))),
+
+        # Everything in one window: the scan, the terrain coloured by the camera's risk, the SAM overlay and the
+        # camera, Nav2's plan and sub-goal, GPS and the fused odometry, the frames (config/autonomy.rviz).
+        Node(package="rviz2", executable="rviz2", name="rviz2", output="log",
+             arguments=["-d", LaunchConfiguration("rviz_config")],
+             condition=IfCondition(LaunchConfiguration("rviz"))),
     ])

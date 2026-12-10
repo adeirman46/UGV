@@ -150,6 +150,7 @@ WHY_TEXT = {
     "rc_mode_switch": "the remote's mode switch is not at AUTO",
     "rc_kill": "the remote's kill switch is on",
     "host_silent": "the DGX went quiet for 0.5 s",
+    "estop": "stopped: e-stop (X)",
 }
 
 

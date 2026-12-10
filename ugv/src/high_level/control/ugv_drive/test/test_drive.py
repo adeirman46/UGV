@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from ugv_drive.mixer import (STOP, Calibration, GearSequencer, Intent, TwistMapper, interp,  # noqa: E402
-                             inverse, stick_from_output)
+                             inverse, speed_steer, stick_from_output)
 from ugv_drive.protocol import NativeCmd, parse_status, why_text  # noqa: E402
 
 CAL = Calibration.from_dict({
@@ -20,6 +20,32 @@ CAL = Calibration.from_dict({
     "pivot": [[0, 0], [5, 0.1], [10, 0.4], [30, 1.2]],
     "curvature": [[0, 0], [25, 0.1], [50, 0.25], [100, 0.5]],
 })
+
+
+# ── auto_teensy.cpp: speed and steering ─────────────────────────────────────
+
+def test_speed_steer_for_auto_teensy():
+    assert speed_steer(0.0, 0.0, 5, 2.0) == (0.0, 0)
+    kmh, steer = speed_steer(1.0, 0.0, 5, 2.0)
+    assert abs(kmh - 3.6) < 1e-9 and steer == 0
+    kmh, steer = speed_steer(1.0, 0.25, 5, 2.0)            # left, radius 4 m: half the travel, to the left
+    assert steer == -50
+    assert speed_steer(1.0, -0.5, 5, 2.0)[1] == 100       # right at the minimum radius: full travel
+    assert speed_steer(1.0, -5.0, 5, 2.0)[1] == 100       # tighter than possible: clamped
+    assert speed_steer(10.0, 0.0, 5, 2.0)[0] == 5         # capped
+    kmh, steer = speed_steer(-0.5, 0.125, 5, 2.0)          # backing while turning left (CCW): wheel to the right
+    assert kmh < 0 and steer == 50
+    assert speed_steer(-0.5, 0.125, 5, 2.0, reverse_steer_sign=-1)[1] == -50
+    assert speed_steer(0.0, 0.5, 5, 2.0, creep_kmh=1.0) == (1.0, -100)   # turn on the spot: creep on full lock
+    assert speed_steer(0.0, -0.5, 5, 2.0, steer_sign=-1)[1] == -100
+    assert speed_steer(float("nan"), 0.1, 5, 2.0) == (0.0, 0)
+
+
+def test_auto_teensy_status_parses():
+    st = parse_status("ST st=ARMED host=1 why=- ready=- rx=1 gear=D thr=12 spd=0 steer=21000 rot=20000 lim=50 "
+                      "rlim=0 hlim=50 hsteer=80 hrlim=0 rgear=- fw=auto mode=PID want=D tgt=3.0 kmh=2.0 cmd=40 paused=0")
+    assert st and st.host and st.armed and st.gear == "D" and st.thr == 12 and st.remote is None
+    assert st.extra["fw"] == "auto" and st.extra["kmh"] == "2.0" and st.extra["tgt"] == "3.0"
 
 
 # ── protocol ────────────────────────────────────────────────────────────────

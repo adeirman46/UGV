@@ -254,3 +254,31 @@ class GearSequencer:
 
 def wrap_pi(a: float) -> float:
     return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+# ── auto_teensy.cpp (drive.yaml firmware: auto): the Teensy holds a speed itself ──
+# RE_UGV_UART/combined/auto_teensy.cpp takes "C <km/h> <steer %>" and holds the speed with its PID on the measured
+# speed (pid_teensy.cpp's), so /cmd_vel needs no throttle calibration: only how tight the UGV turns at full
+# steering. No pivot on that path (wasd_ugv.cpp / pid_teensy.cpp never use it): turning on the spot becomes
+# creeping round on full lock, and Nav2 is set up as a car (MPPI Ackermann, the same minimum radius).
+
+def speed_steer(v: float, w: float, max_kmh: float, min_turn_radius_m: float, creep_kmh: float = 1.0,
+                steer_sign: float = 1.0, reverse_steer_sign: float = 1.0, v_dead: float = 0.05,
+                w_dead: float = 0.05) -> Tuple[float, int]:
+    """Nav2's (v m/s, w rad/s, + = left) -> (km/h, signed: + forward; steering % of travel, + = right).
+
+    Steering from the curvature: kappa = w / v (1/m), full travel = 1 / min_turn_radius_m, so
+    steer % = -100 * kappa * min_turn_radius_m. The car's model, in both directions: backing with w > 0 needs
+    the wheel the other way, which kappa's sign already gives. If the UGV's controller mirrors the steering in
+    reverse, reverse_steer_sign -1; if left and right are swapped altogether, steer_sign -1."""
+    if not (math.isfinite(v) and math.isfinite(w)):
+        return 0.0, 0
+    if abs(v) < v_dead:
+        if abs(w) < w_dead:
+            return 0.0, 0
+        return float(creep_kmh), int(round(-math.copysign(100.0, w) * steer_sign))
+    kmh = max(-max_kmh, min(max_kmh, v * 3.6))
+    steer = -100.0 * (w / v) * min_turn_radius_m * steer_sign
+    if v < 0:
+        steer *= reverse_steer_sign
+    return kmh, int(round(max(-100.0, min(100.0, steer))))

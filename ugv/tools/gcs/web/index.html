@@ -56,6 +56,7 @@
   <symbol id="i-sat" viewBox="0 0 24 24"><path d="m12 7.6 4.4 4.4-4.4 4.4L7.6 12z"/><path d="M9.8 9.8 6.4 6.4M5 9.6l4.6-4.6M14.2 14.2l3.4 3.4M14.4 19l4.6-4.6"/><path d="M16.5 3.6a3.9 3.9 0 0 1 3.9 3.9M16.3 6.3a1.3 1.3 0 0 1 1.4 1.4"/></symbol>
   <symbol id="i-rf" viewBox="0 0 24 24"><path d="M12 10.5V21"/><circle cx="12" cy="8.6" r="1.7"/><path d="M8.6 12a4.9 4.9 0 0 1 0-6.8M15.4 5.2a4.9 4.9 0 0 1 0 6.8M5.8 14.8a8.9 8.9 0 0 1 0-12.4M18.2 2.4a8.9 8.9 0 0 1 0 12.4"/></symbol>
   <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-kml" viewBox="0 0 24 24"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/><path d="M12 17.5v-6.5M9.3 13.6 12 11l2.7 2.6"/></symbol>
   <symbol id="i-zin" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 5.2 5.2M7.5 10.5h6M10.5 7.5v6"/></symbol>
   <symbol id="i-zout" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.3 15.3 5.2 5.2M7.5 10.5h6"/></symbol>
   <symbol id="i-near" viewBox="0 0 24 24"><path d="M12 21v-8.5"/><path d="M7 5.5c0 4 2.2 7 5 7s5-3 5-7l-2.6 2.2L12 3.5 9.6 7.7z"/><path d="M12 18c-2.4 0-4.3-1.2-5-3M12 18c2.4 0 4.3-1.2 5-3"/></symbol>
@@ -67,6 +68,7 @@
   <!-- the big picture: the vehicle's camera, or the map -->
   <div id="videowrap">
     <img id="video" alt="">
+    <video id="vrtc" muted autoplay playsinline disablepictureinpicture></video>
     <div id="novideo"><div class="nv"><div class="nv-ic"><svg class="i"><use href="#i-novideo"/></svg></div><b id="nv-text">NO VIDEO</b><small id="nv-sub"></small></div></div>
   </div>
   <div id="mapwrap"><div id="map"></div></div>
@@ -80,8 +82,8 @@
       <button data-v="rf" title="2.4 GHz: the remote drives, over its own radio (S.Bus, as sbus_to_uart); the sticks here show it live"><svg class="i sm"><use href="#i-rf"/></svg><span class="t">2.4 GHz</span></button>
     </div>
     <div class="seg glass bigseg modeseg" id="mode" title="Who drives: this console, or the vehicle itself">
-      <button data-v="teleop"><svg class="i sm"><use href="#i-sticks"/></svg>TELEOPERATION</button>
-      <button data-v="auto"><svg class="i sm"><use href="#i-route"/></svg>AUTONOMOUS</button>
+      <button data-v="teleop"><svg class="i sm"><use href="#i-sticks"/></svg><span class="long">TELEOPERATION</span><span class="short">TELEOP</span></button>
+      <button data-v="auto"><svg class="i sm"><use href="#i-route"/></svg><span class="long">AUTONOMOUS</span><span class="short">AUTO</span></button>
     </div>
     <div class="spacer"></div>
     <div class="stats glass">
@@ -168,14 +170,14 @@
   <div class="legend glass"><span><i style="border-color:#4da3ff"></i>road</span><span><i style="border-color:#ffb547;border-top-style:dashed"></i>off-road</span>
     <span><i style="border-color:#c084fc;border-top-style:dashed"></i>planned path</span><span><i style="border-color:#2ee6a6"></i>trail</span></div>
 
-  <!-- the remote, the channels sbus_to_uart reads from the radio: left gimbal = rotate (CH4, left / right only);
-       right gimbal = throttle, up only (CH2; in N the rotation speed, CH3) and steering (CH1); gear switch SC (CH7) -->
-  <div class="stick rot" id="stick-l"><div class="shead"><b>ROTATE</b><small>CH4</small></div><div class="base"></div>
-    <span class="ax l">⟲</span><span class="ax r">⟳</span><div class="knob"></div></div>
-  <div class="gearsw" id="gear" data-g="N" title="Gear switch SC (CH7). Keys 1 D · 2 N · 3 R"><div class="shead"><b>GEAR</b><small>SC</small></div>
+  <!-- the sticks. D and R: left = throttle (up only), right = steering. N (pivot): swapped, left = which way it turns
+       (the rotate channel), right = how fast (rotation speed, up only). The gear switch: D N R (top right on a phone) -->
+  <div class="stick thr" id="stick-l"><div class="shead"><b id="sl-name">THROTTLE</b><small id="sl-ch">CH2</small></div><div class="base"></div>
+    <div class="unused"></div><span class="ax t" id="sl-t">FWD</span><span class="ax l" id="sl-l"></span><span class="ax r" id="sl-r"></span><div class="knob"></div></div>
+  <div class="gearsw" id="gear" data-g="N" title="Gear: D forward, N pivot, R reverse. Keys 1 D · 2 N · 3 R"><div class="shead"><b>GEAR</b><small>SC</small></div>
     <div class="gtrack"><i class="lever"></i><button data-g="D">D</button><button data-g="N">N</button><button data-g="R">R</button></div></div>
-  <div class="stick thr" id="stick-r"><div class="shead"><b id="sr-name">THROTTLE · STEER</b><small id="sr-ch">CH2 CH1</small></div><div class="base"></div>
-    <div class="unused"></div><span class="ax t" id="sr-top">FWD</span><span class="ax l">L</span><span class="ax r">R</span><div class="knob"></div></div>
+  <div class="stick rot" id="stick-r"><div class="shead"><b id="sr-name">STEER</b><small id="sr-ch">CH1</small></div><div class="base"></div>
+    <div class="unused"></div><span class="ax t" id="sr-t"></span><span class="ax l" id="sr-l">L</span><span class="ax r" id="sr-r">R</span><div class="knob"></div></div>
 
   <div id="bottom">
     <div class="tgroup glass">
@@ -198,6 +200,8 @@
       <button class="glass danger" id="pt-clear" title="Clear all points"><svg class="i sm"><use href="#i-trash"/></svg></button>
       <button class="glass" id="pt-fit" title="Show the whole route"><svg class="i sm"><use href="#i-fit"/></svg></button>
       <button class="glass" id="pt-layer" title="Satellite / streets"><svg class="i sm"><use href="#i-layers"/></svg></button>
+      <button class="glass" id="pt-kml" title="Load the points from a KML file (Google Earth, My Maps, a route the vehicle saved)"><svg class="i sm"><use href="#i-kml"/></svg></button>
+      <input type="file" id="kml-file" accept=".kml,application/vnd.google-earth.kml+xml,application/xml,text/xml" hidden>
     </div>
     <div class="steppers">
       <div class="stepper" id="p-spacing"><label>WAYPOINT EVERY</label><div><button data-d="-1">−</button><b class="num">10</b><u>m</u><button data-d="1">+</button></div></div>
@@ -227,9 +231,10 @@
       <div class="item"><div>Link<small class="kv" id="set-url">-</small></div></div>
     </div>
     <div class="sect"><h4>TELEOPERATION</h4>
-      <div class="item"><div>Show the remote<small>As the RC, the channels sbus_to_uart reads: left stick rotate (CH4); right stick throttle, up only (CH2; in N the rotation speed, CH3) and steering (CH1); the gear switch D N R (SC). Keys: W throttle, A D steer, Q E rotate, 1 2 3 = D N R.</small></div><button class="toggle" data-key="sticks"></button></div>
+      <div class="item"><div>Show the sticks<small>D and R: left stick throttle (up only), right stick steering. N (pivot): left stick which way it turns, right stick how fast. Keys: W throttle, A D steer, Q E pivot, 1 2 3 = D N R.</small></div><button class="toggle" data-key="sticks"></button></div>
+      <div class="item"><div>Video as H.264<small>The IP cameras straight from the vehicle (WebRTC, video_relay.sh there): smoother, less data, and not in the way of the controls. Where it cannot play (this desktop window), on a slow link, or if it fails: JPEG.</small></div><button class="toggle" data-key="rtc"></button></div>
       <div class="item"><div>Throttle scale<small>Full throttle (or rotation speed) on the screen = this much stick. The vehicle's own speed cap comes on top.</small></div>
-        <div class="seg" id="set-scale"><button data-v="0.3">30%</button><button data-v="0.6">60%</button><button data-v="1">100%</button></div></div>
+        <div class="seg" id="set-scale"><button data-v="0.2">20%</button><button data-v="0.3">30%</button><button data-v="0.6">60%</button><button data-v="1">100%</button></div></div>
     </div>
     <div class="sect"><h4>CAMERA</h4>
       <div class="item col"><div>Source<small>Front, Rear, Zoom: the vehicle's IP cameras (Front is the CCTV on the rear hoop), decoded on the DGX, each one only while it is shown. Zoom's lens: hold the buttons on the right, or + − (zoom), 0 (all the way out), [ ] (focus near / far), or the mouse wheel over the picture. IMX900: the autonomy camera. Risk: SAM 3.1's terrain risk on it (only here, not with the camera buttons).</small></div>

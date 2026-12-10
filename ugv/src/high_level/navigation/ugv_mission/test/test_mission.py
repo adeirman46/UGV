@@ -107,6 +107,86 @@ def test_no_road_at_all_is_one_offroad_leg():
     assert any(w.kind == "via" for w in plan.waypoints)
 
 
+def test_offroad_plan_keeps_the_operators_spacing():
+    """No road data: the waypoints every spacing_m the console asked (5 m gave one every ~23 m before)."""
+    a = HOME
+    b = offset(HOME, 0.0, 566.0)
+    plan = osm.offroad_plan([a, b], spacing_m=5.0)
+    gaps = [haversine(p.ll(), q.ll()) for p, q in zip(plan.waypoints, plan.waypoints[1:])]
+    assert len(plan.waypoints) >= 566 / 5
+    assert max(gaps) <= 5.0 + 0.01
+
+
+def test_route_kml_round_trip():
+    a, via, b = HOME, offset(HOME, 120.0, 0.0), offset(HOME, 120.0, 200.0)
+    plan = osm.offroad_plan([a, via, b], spacing_m=25.0)
+    text = osm.route_kml(plan, "test <mission>")
+    assert text.startswith("<?xml") and "<kml" in text and "&lt;mission&gt;" in text
+    back = osm.parse_kml(text)
+    assert len(back) == len(plan.waypoints)
+    for (lat, lon), w in zip(back, plan.waypoints):
+        assert abs(lat - w.lat) < 1e-6 and abs(lon - w.lon) < 1e-6
+    assert text.count("<LineString>") == len(plan.segments)
+
+
+def test_parse_kml_from_google_earth():
+    kml = """<?xml version="1.0" encoding="UTF-8"?>
+    <kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>route</name>
+      <Placemark><name>A</name><Point><coordinates>107.6503,-6.9350,0</coordinates></Point></Placemark>
+      <Folder><Placemark><name>B</name><Point><coordinates> 107.6510,-6.9355 </coordinates></Point></Placemark></Folder>
+      <Placemark><name>path</name><LineString><coordinates>107.1,-6.1 107.2,-6.2</coordinates></LineString></Placemark>
+      <Placemark><name>C</name><Point><coordinates>107.6520,-6.9360,12.5</coordinates></Point></Placemark>
+    </Document></kml>"""
+    assert osm.parse_kml(kml) == [(-6.9350, 107.6503), (-6.9355, 107.6510), (-6.9360, 107.6520)]
+    line_only = '<kml><Placemark><LineString><coordinates>107.1,-6.1,0 107.2,-6.2,0</coordinates></LineString></Placemark></kml>'
+    assert osm.parse_kml(line_only) == [(-6.1, 107.1), (-6.2, 107.2)]
+    for bad in ("<kml></kml>", "not xml", '<kml><Point><coordinates>500,1</coordinates></Point></kml>'):
+        try:
+            osm.parse_kml(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+
+
+def test_fetch_area_tries_the_next_server(monkeypatch=None):
+    """overpass-api.de answered 502 Bad Gateway (2026-12-09): the next server is asked, and its answer cached."""
+    import io as _io
+    import urllib.error
+    asked = []
+
+    class Resp(_io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        asked.append(req.full_url)
+        if len(asked) == 1:
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, None)
+        if len(asked) == 2:
+            return Resp(b'{"remark": "runtime error: Query timed out", "elements": []}')
+        return Resp(b'{"elements": [{"type": "node", "id": 1, "lat": -6.9, "lon": 107.6}]}')
+
+    real = osm.urllib.request.urlopen
+    osm.urllib.request.urlopen = fake_urlopen
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            doc = osm.fetch_area((-6.94, 107.64, -6.93, 107.66), d)
+            assert doc["elements"][0]["id"] == 1 and len(asked) == 3
+            assert osm.load_area((-6.94, 107.64, -6.93, 107.66), d) == doc
+            asked.clear()
+            osm.urllib.request.urlopen = lambda req, timeout=None: (_ for _ in ()).throw(urllib.error.URLError("down"))
+            try:
+                osm.fetch_area((-6.94, 107.64, -6.93, 107.66), d)
+                raise AssertionError("no server answered, and no error")
+            except RuntimeError as exc:
+                assert "overpass-api.de" in str(exc) and "kumi" in str(exc)
+    finally:
+        osm.urllib.request.urlopen = real
+
+
 def test_cache_covers_smaller_boxes():
     doc, _ = _osm_doc()
     with tempfile.TemporaryDirectory() as d:
@@ -146,6 +226,56 @@ def test_segments_are_automatic_road_where_osm_has_it_offroad_where_not():
     assert "offroad" in kinds and "road" in kinds
     ends = [pts_[-1] for k, pts_ in plan.segments if k == "offroad"]
     assert any(haversine(e, far) < 0.5 for e in ends), "the off-road part must END at the operator's point"
+
+
+def _long_straight_road(oneway=False):
+    """The test ground, 2026-12-10: one straight road with its two nodes 95 m apart."""
+    w, e = offset(HOME, -35.0, 0.0), offset(HOME, 60.0, 0.0)
+    tags = {"highway": "service", "name": "Jl. Lurus"}
+    if oneway:
+        tags["oneway"] = "yes"
+    doc = {"elements": [{"type": "node", "id": 1, "lat": w[0], "lon": w[1]},
+                        {"type": "node", "id": 2, "lat": e[0], "lon": e[1]},
+                        {"type": "way", "id": 10, "nodes": [1, 2], "tags": tags}]}
+    return osm.RoadGraph.from_overpass(doc), w, e
+
+
+def test_a_vehicle_in_the_middle_of_a_long_road_joins_it_where_it_stands():
+    """It stood 3 m off a road whose nearest NODE was 35 m behind it: the route went 35 m back "to join the
+    road", then forward, and Nav2 planned a U-turn loop (2026-12-10). On the road where it is, then ahead."""
+    g, w, e = _long_straight_road()
+    start, goal = offset(HOME, 0.0, -3.0), offset(HOME, 50.0, -1.0)
+    plan = g.plan([start, goal], spacing_m=5.0)
+    assert [k for k, _ in plan.segments] == ["road"], plan.segments
+    enu = Enu(HOME)
+    xs = [enu.to_xy(p)[0] for p in plan.route]
+    assert min(xs) > -0.5, "the route goes back down the road"
+    assert max(xs) < 50.5, "the route overshoots the goal to the road's far node and comes back"
+    assert 49.0 < plan.length_m < 55.0
+    assert all(leg["kind"] == "road" for leg in plan.legs)
+    assert not any(w_.kind == "offroad" for w_ in plan.waypoints)
+    gaps = [haversine(a.ll(), b.ll()) for a, b in zip(plan.waypoints, plan.waypoints[1:])]
+    assert max(gaps) <= 5.01
+    assert g.nodes.keys() == {1, 2} and g.degree(1) == 1, "planning must not change the graph"
+
+
+def test_joining_mid_road_from_far_off_is_offroad_to_the_closest_point_on_it():
+    g, w, e = _long_straight_road()
+    start, goal = offset(HOME, 10.0, -40.0), offset(HOME, 55.0, 0.0)      # 40 m off, beside the middle
+    plan = g.plan([start, goal], spacing_m=10.0)
+    assert [k for k, _ in plan.segments] == ["offroad", "road"]
+    join = plan.segments[0][1][-1]
+    assert haversine(join, offset(HOME, 10.0, 0.0)) < 0.5                  # straight across, not to a node
+    assert abs(plan.legs[0]["length_m"] - 40.0) < 0.5
+    assert abs(plan.length_m - 85.0) < 1.0
+
+
+def test_a_one_way_road_split_mid_way_stays_one_way():
+    g, w, e = _long_straight_road(oneway=True)                             # west -> east only
+    ok = g.plan([offset(HOME, 0.0, -2.0), offset(HOME, 40.0, -2.0)], spacing_m=10.0)
+    assert [k for k, _ in ok.segments] == ["road"] and ok.length_m < 45.0
+    wrong_way = g.plan([offset(HOME, 40.0, -2.0), offset(HOME, 0.0, -2.0)], spacing_m=10.0)
+    assert [k for k, _ in wrong_way.segments] == ["offroad"], "drove a one-way road backwards"
 
 
 def test_no_road_data_is_all_offroad_and_never_skips_a_point():
@@ -193,6 +323,20 @@ def test_blocked_marks_survive_observation():
     assert mem.is_lethal(mem.key(10.2, 0.2))
     path, how = astar(mem, (0, 0), (20, 0), inflate_m=0.5)
     assert how == "ok" and not mem.path_blocked(densify(path, 0.25))
+
+
+def test_stuck_marks_next_to_the_vehicle_never_wall_it_in():
+    """_on_stuck marks the sub-goal (4 m) and 3 m ahead (2 m): with the inflation that reached the cells
+    round the vehicle, and every replan said "no way out of the start" (2026-12-10). It can always leave."""
+    mem = TerrainMemory(res=1.0)
+    mem.mark_blocked(3.0, 0.0, 2.0)            # 3 m ahead
+    mem.mark_blocked(4.0, 4.0, 4.0)            # a sub-goal to the left-front
+    mem.mark_blocked(-1.0, -3.5, 1.5)          # and one behind on the right
+    for goal in ((-30.0, 0.0), (30.0, 0.0), (0.0, 30.0)):
+        path, how = astar(mem, (0.0, 0.0), goal)
+        assert path is not None and how == "ok", (goal, how)
+        far = [p for p in densify(path, 0.25) if math.hypot(*p) > 2.5]
+        assert not mem.path_blocked(far), (goal, "beyond the vehicle the path must still avoid the marks")
 
 
 def test_walled_in_goal_returns_the_nearest_reachable():

@@ -55,15 +55,20 @@ controller_server:
       batch_size: 2000          # trajectories simulated per update
       vx_std: 0.2
       wz_std: 0.4
-      vx_max: 3.0               # m/s
-      vx_min: -1.0              # reversing is allowed but discouraged
-      wz_max: 1.9               # rad/s
+      # The drive (2026-12-10): auto_teensy.cpp, speed + steering like a car, no pivot. ugv_drive's max_kmh (5 km/h)
+      # and the firmware's steering cap are the limits. The PLANNING radius (3.4 m, here and Smac's) is
+      # drive.yaml min_turn_radius_m (2.0 m, full lock) / the steering cap (auto_teensy_safe: 60 %) = 3.3 m:
+      # planned at 2.0 m, the turns asked for more steering than the firmware gives, and the UGV went round
+      # in a 2 m loop it could not drive, swinging (2026-12-10). Change all four together.
+      vx_max: 1.4               # m/s = 5 km/h, drive.yaml max_kmh
+      vx_min: -0.5              # reversing is allowed but discouraged
+      wz_max: 0.41              # rad/s = vx_max / min_turning_r
       iteration_count: 1
       prune_distance: 8.0
       transform_tolerance: 0.2
       temperature: 0.3
       gamma: 0.015
-      motion_model: DiffDrive   # skid-steer: two sprockets, one per side
+      motion_model: Ackermann   # the UGV's controller takes speed + steering (a car), no turning on the spot
       visualize: false          # costs a topic per cycle at 50 Hz
 
       TrajectoryVisualizer:
@@ -71,7 +76,7 @@ controller_server:
         time_step: 3
 
       AckermannConstraints:
-        min_turning_r: 0.0      # unused for DiffDrive; the planner enforces it
+        min_turning_r: 3.4      # drive.yaml min_turn_radius_m (MEASURE it: a circle at full lock) / 0.6 steering cap
 
       critics: [ConstraintCritic, CostCritic, GoalCritic, GoalAngleCritic,
                 PathAlignCritic, PathFollowCritic, PathAngleCritic,
@@ -146,7 +151,7 @@ planner_server:
     expected_planner_frequency: 1.0
     planner_plugins: [GridBased]
     GridBased:
-      plugin: nav2_smac_planner/SmacPlannerHybrid
+      plugin: nav2_smac_planner::SmacPlannerHybrid   # Jazzy names: "::" (with "/" the planner failed to load, 2026-12-10)
       tolerance: 0.5
       downsample_costmap: false
       allow_unknown: true       # unexplored ground is drivable until proven not
@@ -159,7 +164,7 @@ planner_server:
       # THE TURNING RADIUS. A skid-steer can turn on the spot, but doing so at
       # speed tears the tracks and the ground; a finite radius makes the planner
       # produce paths the vehicle can drive without stopping to pivot.
-      minimum_turning_radius: 1.2
+      minimum_turning_radius: 3.4   # = MPPI min_turning_r: drive.yaml min_turn_radius_m / 0.6 (the safe firmware's steering cap)
       reverse_penalty: 2.1
       change_penalty: 0.0
       non_straight_penalty: 1.2
@@ -256,7 +261,7 @@ global_costmap:
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
         cost_scaling_factor: 3.0
-        inflation_radius: 1.2
+        inflation_radius: 1.7      # >= the footprint's circumscribed radius (1.59 m): Smac's fast collision check
 
 behavior_server:
   ros__parameters:
@@ -267,13 +272,13 @@ behavior_server:
     cycle_frequency: 10.0
     behavior_plugins: [spin, backup, drive_on_heading, wait]
     spin:
-      plugin: nav2_behaviors/Spin
+      plugin: nav2_behaviors::Spin
     backup:
-      plugin: nav2_behaviors/BackUp
+      plugin: nav2_behaviors::BackUp
     drive_on_heading:
-      plugin: nav2_behaviors/DriveOnHeading
+      plugin: nav2_behaviors::DriveOnHeading
     wait:
-      plugin: nav2_behaviors/Wait
+      plugin: nav2_behaviors::Wait
     max_rotational_vel: 1.0
     min_rotational_vel: 0.4
     rotational_acc_lim: 3.2
@@ -284,9 +289,9 @@ velocity_smoother:
     smoothing_frequency: 50.0
     scale_velocities: false
     feedback: OPEN_LOOP
-    max_velocity: [3.0, 0.0, 1.9]
-    min_velocity: [-1.0, 0.0, -1.9]
-    max_accel: [2.0, 0.0, 3.2]
+    max_velocity: [1.4, 0.0, 0.41]    # MPPI's vx_max / wz_max
+    min_velocity: [-0.5, 0.0, -0.41]
+    max_accel: [1.0, 0.0, 1.5]        # the Teensy ramps its throttle anyway (20 %/s up)
     max_decel: [-3.0, 0.0, -3.2]
     odom_topic: /odometry/filtered
     odom_duration: 0.1

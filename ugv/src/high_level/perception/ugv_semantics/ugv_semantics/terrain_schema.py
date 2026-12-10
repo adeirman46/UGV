@@ -54,18 +54,27 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
+# 2026-12-10, from the vehicle: "puddles 0.8" on a concrete yard, and the planner went round a small puddle toward a
+# parked vehicle. Water is graded by how big and deep it looks, and anything solid is 1.0, not 0.0.
 RISK_SCALE = """\
 "risk" is a number from 0.0 to 1.0 with this meaning:
-  0.0  ideal to drive on (paved or gravel road, firm dirt trail)
-  0.3  drivable with care (short grass, firm field, shallow loose gravel)
-  0.6  avoid if there is another way (tall grass that may hide rocks, soft ground, thick bushes)
-  0.8  dangerous (mud, standing water, a ditch, a steep drop, large rocks)
-  1.0  never: a collision or the loss of the vehicle (tree trunk, deep water, cliff edge, person, animal, vehicle, wall)"""
+  0.0  ideal to drive on (paved, concrete or gravel road, firm dirt trail)
+  0.2  fine, the tracks go through it (a wet road, a small shallow puddle or wet patch on a hard road or trail,
+       short grass, a firm field)
+  0.4  better avoided when that is easy (a wide shallow puddle, loose sand or gravel, a soft field)
+  0.6  avoid if there is another way (tall grass that may hide rocks, soft muddy ground, thick bushes)
+  0.8  dangerous (deep mud, a pond or flooded stretch whose bottom you cannot see, a ditch, a steep drop, large rocks)
+  1.0  never: a collision or the loss of the vehicle (deep or flowing water, cliff edge, and anything solid it would
+       hit: tree trunk, wall, building, fence, railing, pole, parked vehicle, person, animal)
+Judge water by its size and depth, not by being water: a puddle on a hard road is 0.2, and swerving around it
+toward something solid is far worse than driving through it."""
 
 DEFAULT_VEHICLE = (
     "a tracked unmanned ground vehicle, 2.45 m long, 1.59 m wide and 1.12 m tall, "
     "on rubber tracks. It can climb steps lower than about 0.2 m and slopes up to "
-    "about 25 degrees, and it must never enter water or deep mud"
+    "about 25 degrees. Its tracks drive through wet ground and shallow puddles on a "
+    "firm surface without trouble, but it must not enter deep water, flooded ground "
+    "or deep mud"
 )
 
 
@@ -80,12 +89,14 @@ def system_prompt(vehicle: str = DEFAULT_VEHICLE) -> str:
 
 You see one image from the camera on the front of the vehicle. List the distinct
 ground surfaces and obstacles in it that matter for driving, most important first,
-at most {MAX_REGIONS}.
+at most {MAX_REGIONS}. Only what is on the ground where the vehicle could drive or
+hit: not the sky, not tree crowns or leaves overhead, not things far beyond the path.
 
 For each one give:
 "label": a short, concrete noun phrase (1 to 3 words) for something VISIBLE in the
-image, as you would name it to find it: "dirt trail", "gravel road", "tall grass",
-"mud puddle", "standing water", "fallen log", "tree trunk", "rock", "ditch", "person".
+image, as you would name it to find it: "dirt trail", "concrete road", "tall grass",
+"small puddle", "flooded road", "deep mud", "fallen log", "tree trunk", "parked vehicle",
+"rock", "ditch", "person". Name small and large water differently, so each gets its own risk.
 Never a sentence, never an instruction, never an adjective about risk.
 {RISK_SCALE}
 "preferred": true only for the surface the vehicle should stay on when it has a choice.

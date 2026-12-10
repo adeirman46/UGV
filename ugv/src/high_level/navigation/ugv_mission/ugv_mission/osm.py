@@ -28,14 +28,26 @@ import heapq
 import json
 import math
 import os
+import re
+import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from xml.sax.saxutils import escape
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from ugv_mission.geo import Enu, LatLon, bearing_deg, densify_ll, haversine
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# The public Overpass servers, tried in this order: a busy one answers 429 / 502 / 503 / 504 (overpass-api.de
+# gave 502 Bad Gateway on 2026-12-09, and the whole route went off-road), or 200 with a "remark" about a timeout.
+OVERPASS_URLS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+)
+OVERPASS_URL = OVERPASS_URLS[0]
 CACHE_DIR = os.path.expanduser("~/.cache/ugv/osm")
 
 # Cost per metre by road type, for a tracked vehicle: tracks and small roads are
@@ -117,12 +129,34 @@ def load_area(bbox, cache_dir: str = CACHE_DIR) -> Optional[dict]:
     return None
 
 
-def fetch_area(bbox, cache_dir: str = CACHE_DIR, url: str = OVERPASS_URL, timeout_s: float = 120.0) -> dict:
-    """Download every highway in bbox from Overpass, cache it, return it. Needs internet."""
+def fetch_area(bbox, cache_dir: str = CACHE_DIR, url: Optional[str] = None, timeout_s: float = 45.0) -> dict:
+    """Download every highway in bbox from Overpass, cache it, return it. Needs internet. Each server in
+    OVERPASS_URLS in turn (or only `url`) until one answers; RuntimeError naming what each said if none does."""
     data = urllib.parse.urlencode({"data": overpass_query(bbox)}).encode()
-    req = urllib.request.Request(url, data=data, headers={"User-Agent": "ugv-mission/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        doc = json.loads(resp.read().decode("utf-8"))
+    errors, doc = [], None
+    for u in ([url] if url else OVERPASS_URLS):
+        host = urllib.parse.urlsplit(u).hostname
+        try:
+            req = urllib.request.Request(u, data=data, headers={"User-Agent": "ugv-mission/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                body = resp.read().decode("utf-8", "replace")
+            try:
+                doc = json.loads(body)
+            except ValueError:
+                # A broken server answers 200 with an HTML page: "Error: runtime error: open64: ... osm3s_osm_base"
+                # (overpass.kumi.systems and overpass.private.coffee on 2026-12-09).
+                said = re.search(r"Error\s*:\s*([^<]+)", body)
+                raise ValueError(f"error page: {said.group(1).strip()[:90]}" if said else
+                                 f"not JSON ({len(body)} bytes)") from None
+            remark = str(doc.get("remark", "")) if isinstance(doc, dict) else "not JSON"
+            if not isinstance(doc, dict) or "elements" not in doc or "error" in remark.lower():
+                raise ValueError(f"no data ({remark[:80] or 'no elements'})")
+            break
+        except (urllib.error.URLError, OSError, ValueError) as exc:    # HTTPError is a URLError
+            errors.append(f"{host}: {getattr(exc, 'reason', None) or exc}")
+            doc = None
+    if doc is None:
+        raise RuntimeError("; ".join(errors))
     os.makedirs(cache_dir, exist_ok=True)
     key = _cache_key(bbox)
     with open(os.path.join(cache_dir, key + ".json"), "w") as f:
@@ -194,6 +228,71 @@ class RoadGraph:
                 best, best_d = n, d
         return best, best_d
 
+    def nearest_on_road(self, p: LatLon) -> Tuple[Optional[Tuple[int, int]], float, float, Optional[LatLon]]:
+        """The closest point ON a road, anywhere along a segment, not only at a node. A straight road has its
+        nodes far apart (90 m on the test ground): snapping to the nearest node sent a vehicle standing in the
+        middle of the road 35 m back down it to "join the road", then forward again (2026-12-10).
+        Returns ((a, b) the segment, metres from p, t 0..1 along a -> b, the point)."""
+        enu = Enu(p)
+        xy: Dict[int, Tuple[float, float]] = {}
+        best: Tuple[Optional[Tuple[int, int]], float, float, Tuple[float, float]] = (None, math.inf, 0.0, (0.0, 0.0))
+        for a, out in self.adj.items():
+            for b, _d, _c, _hw in out:          # a two-way segment is looked at from both ends: same answer
+                for n in (a, b):
+                    if n not in xy:
+                        xy[n] = enu.to_xy(self.nodes[n])
+                (ax, ay), (bx, by) = xy[a], xy[b]
+                dx, dy = bx - ax, by - ay
+                L2 = dx * dx + dy * dy
+                t = 0.0 if L2 < 1e-9 else min(1.0, max(0.0, -(ax * dx + ay * dy) / L2))
+                qx, qy = ax + t * dx, ay + t * dy
+                dist = math.hypot(qx, qy)
+                if dist < best[1]:
+                    best = ((a, b), dist, t, (qx, qy))
+        if best[0] is None:
+            return None, math.inf, 0.0, None
+        return best[0], best[1], best[2], enu.to_ll(best[3])
+
+    def _copy(self) -> "RoadGraph":
+        g = RoadGraph()
+        g.nodes = dict(self.nodes)
+        g.adj = {k: list(v) for k, v in self.adj.items()}
+        g.names = dict(self.names)
+        g.nbrs = {k: set(v) for k, v in self.nbrs.items()}
+        return g
+
+    def _attach(self, p: LatLon, vid: int) -> Tuple[Optional[int], float]:
+        """Put p onto the road network where it is closest to it: at a node if that point is within 1 m of one,
+        else at a new node `vid` that splits the segment there (keeping its one-way-ness, cost and name).
+        Returns (the node, metres from p). Changes the graph: call it on a _copy()."""
+        edge, dist, _t, foot = self.nearest_on_road(p)
+        if edge is None:
+            return None, math.inf
+        a, b = edge
+        for n in (a, b):
+            if haversine(foot, self.nodes[n]) < 1.0:
+                return n, haversine(p, self.nodes[n])
+        self.nodes[vid] = foot
+        self.adj[vid] = []
+        for u, w in ((a, b), (b, a)):
+            out = [e for e in self.adj.get(u, []) if e[0] == w]
+            if not out:
+                continue                                    # one-way: no u -> w
+            _, d, c, hw = out[0]
+            per_m = c / d if d > 0 else 1.0
+            du, dw = haversine(self.nodes[u], foot), haversine(foot, self.nodes[w])
+            self.adj[u] = [e for e in self.adj[u] if e[0] != w] + [(vid, du, du * per_m, hw)]
+            self.adj[vid].append((w, dw, dw * per_m, hw))
+        name = self.names.get((a, b), "")
+        if name:
+            for k in ((a, vid), (vid, a), (vid, b), (b, vid)):
+                self.names[k] = name
+        for u, w in ((a, b), (b, a)):
+            self.nbrs.setdefault(u, set()).discard(w)
+            self.nbrs[u].add(vid)
+        self.nbrs[vid] = {a, b}
+        return vid, dist
+
     def astar(self, a: int, b: int) -> Optional[List[int]]:
         goal = self.nodes[b]
         best_k = min(HIGHWAY_COST.values())
@@ -222,8 +321,8 @@ class RoadGraph:
     def plan(self, stops: Sequence[LatLon], spacing_m: float = 10.0, snap_max_m: float = 60.0,
              turn_deg: float = 30.0, join_m: float = 15.0) -> Plan:
         """Through every stop in order. A stop within join_m of a road just drives onto it; further away it gets
-        an off-road segment to the nearest road node; a pair of stops with no sensible road between them is one
-        off-road segment."""
+        an off-road segment to the nearest point on a road (anywhere along it, not only at a node); a pair of
+        stops with no sensible road between them is one off-road segment."""
         plan = Plan()
         pts: List[Tuple[LatLon, str, str]] = []          # (point, kind, note) along the route, in order
         for i, (s0, s1) in enumerate(zip(stops, stops[1:])):
@@ -242,10 +341,11 @@ class RoadGraph:
         if not self.nodes:
             plan.legs.append({"kind": "offroad", "length_m": round(haversine(a, b), 1), "why": "no roads in the area"})
             return []
-        na, da = self.nearest(a)
-        nb, db = self.nearest(b)
-        path = self.astar(na, nb) if na is not None and nb is not None else None
-        road_len = sum(haversine(self.nodes[x], self.nodes[y]) for x, y in zip(path, path[1:])) if path else 0.0
+        g = self._copy()                    # the stops' points on the road go into a copy: two temporary nodes
+        na, da = g._attach(a, -1)
+        nb, db = g._attach(b, -2)
+        path = g.astar(na, nb) if na is not None and nb is not None else None
+        road_len = sum(haversine(g.nodes[x], g.nodes[y]) for x, y in zip(path, path[1:])) if path else 0.0
         direct = haversine(a, b)
         # No connection, or the road is absurd next to going straight (and both ends are far from it).
         if path is None or len(path) < 2 or (da > snap_max_m and db > snap_max_m and road_len + da + db > 3.0 * direct):
@@ -254,7 +354,7 @@ class RoadGraph:
                               else "the road goes the long way"})
             plan.segments.append(("offroad", [a, b]))
             return []
-        road_pts = [self.nodes[n] for n in path]
+        road_pts = [g.nodes[n] for n in path]
         if da > join_m:
             plan.segments.append(("offroad", [a, road_pts[0]]))
         else:
@@ -265,28 +365,30 @@ class RoadGraph:
         else:
             plan.segments.append(("road", road_pts + [b]))
         out = []
-        if da > 1.0:
+        # Within join_m it just drives onto the road (part of the road segment above); further, off-road to it.
+        if da > join_m:
             plan.legs.append({"kind": "offroad", "length_m": round(da, 1), "why": "start is off the road"})
             if da > snap_max_m:
                 plan.notes.append(f"start is {da:.0f} m from the nearest road: off-road to it")
-        plan.legs.append({"kind": "road", "length_m": round(road_len, 1)})
+        plan.legs.append({"kind": "road", "length_m": round(road_len + (da if da <= join_m else 0.0)
+                                                            + (db if db <= join_m else 0.0), 1)})
         for i, n in enumerate(path):
             kind, note = "road", ""
             if 0 < i < len(path) - 1:
-                if self.degree(n) >= 3:
+                if g.degree(n) >= 3:
                     kind = "junction"
                 else:
-                    h1 = bearing_deg(self.nodes[path[i - 1]], self.nodes[n])
-                    h2 = bearing_deg(self.nodes[n], self.nodes[path[i + 1]])
+                    h1 = bearing_deg(g.nodes[path[i - 1]], g.nodes[n])
+                    h2 = bearing_deg(g.nodes[n], g.nodes[path[i + 1]])
                     if abs((h2 - h1 + 180) % 360 - 180) >= turn_deg:
                         kind = "turn"
-            if i == 0 and da > 1.0:
+            if i == 0 and da > join_m:
                 kind, note = "offroad", "joins the road"
-            if i == len(path) - 1 and db > 1.0:
+            if i == len(path) - 1 and db > join_m:
                 kind, note = "offroad", "leaves the road"
-            name = self.names.get((n, path[i + 1])) if i + 1 < len(path) else ""
-            out.append((self.nodes[n], kind, note or (name or "")))
-        if db > 1.0:
+            name = g.names.get((n, path[i + 1])) if i + 1 < len(path) else ""
+            out.append((g.nodes[n], kind, note or (name or "")))
+        if db > join_m:
             plan.legs.append({"kind": "offroad", "length_m": round(db, 1), "why": "goal is off the road"})
         return out
 
@@ -342,3 +444,82 @@ def offroad_plan(stops: Sequence[LatLon], spacing_m: float = 25.0) -> Plan:
     pts = [(stops[0], "start", "")] + [(s, "via", "") for s in stops[1:-1]] + [(stops[-1], "goal", "")]
     plan.waypoints = RoadGraph._waypoints(pts, spacing_m, 0.0)
     return plan
+
+
+# ── KML ─────────────────────────────────────────────────────────────────────
+# The route as KML for whatever else drives from waypoints (and to look at in Google Earth), and the points of a
+# KML file (Google Earth, Google My Maps, a GCS) as a mission's stops. KML coordinates are lon,lat[,alt].
+
+_KML_COLORS = {"road": "ffffa34d", "offroad": "ff47b5ff"}      # aabbggrr: the console's blue and amber
+
+
+def route_kml(plan: Plan, title: str = "UGV mission") -> str:
+    """The plan as a KML document: Waypoints (in driving order, named WP1.., described by their kind: start,
+    via, goal, junction, turn, spacing, offroad) and the Route (one line per road / off-road stretch). The only
+    Points are the waypoints, so reading it back (parse_kml) gives them in order."""
+    def coords(pts) -> str:
+        return " ".join(f"{lon:.7f},{lat:.7f},0" for lat, lon in pts)
+
+    road = sum(leg.get("length_m", 0.0) for leg in plan.legs if leg.get("kind") == "road")
+    off = sum(leg.get("length_m", 0.0) for leg in plan.legs if leg.get("kind") == "offroad")
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', '<kml xmlns="http://www.opengis.net/kml/2.2">', "<Document>",
+           f"<name>{escape(title)}</name>",
+           f"<description>{plan.length_m / 1000:.2f} km ({road / 1000:.2f} on roads, {off / 1000:.2f} off-road), "
+           f"{len(plan.waypoints)} waypoints</description>",
+           '<Style id="wp"><IconStyle><scale>0.7</scale><Icon><href>'
+           "http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>",
+           ]
+    for kind, color in _KML_COLORS.items():
+        out.append(f'<Style id="{kind}"><LineStyle><color>{color}</color><width>4</width></LineStyle></Style>')
+    out.append("<Folder><name>Waypoints</name>")
+    for i, w in enumerate(plan.waypoints, 1):
+        out.append(f"<Placemark><name>WP{i}</name><description>{escape(w.kind)}{(': ' + escape(w.note)) if w.note else ''}"
+                   f'</description><styleUrl>#wp</styleUrl><Point><coordinates>{coords([w.ll()])}</coordinates>'
+                   "</Point></Placemark>")
+    out.append("</Folder>")
+    out.append("<Folder><name>Route</name>")
+    for i, (kind, pts) in enumerate(plan.segments or [("road", plan.route)], 1):
+        if len(pts) >= 2:
+            out.append(f"<Placemark><name>{i}: {kind}</name><styleUrl>#{kind if kind in _KML_COLORS else 'road'}"
+                       f"</styleUrl><LineString><tessellate>1</tessellate><coordinates>{coords(pts)}</coordinates>"
+                       "</LineString></Placemark>")
+    out += ["</Folder>", "</Document>", "</kml>", ""]
+    return "\n".join(out)
+
+
+def parse_kml(text: str) -> List[LatLon]:
+    """A KML document's points as (lat, lon), in document order: every Placemark Point; if it has none, the
+    first LineString's vertices (a path drawn as one line). Any namespace. ValueError if there are none."""
+    try:
+        root = ET.fromstring(text.encode("utf-8") if isinstance(text, str) else text)
+    except ET.ParseError as exc:
+        raise ValueError(f"not KML: {exc}") from None
+
+    def local(el) -> str:
+        return el.tag.rsplit("}", 1)[-1]
+
+    def parse(coord_text: str) -> List[LatLon]:
+        pts = []
+        for tup in (coord_text or "").split():
+            f = tup.split(",")
+            if len(f) >= 2:
+                lon, lat = float(f[0]), float(f[1])
+                if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                    raise ValueError(f"not a coordinate: {tup}")
+                pts.append((lat, lon))
+        return pts
+
+    points, line = [], []
+    for el in root.iter():
+        if local(el) == "Point":
+            for c in el.iter():
+                if local(c) == "coordinates":
+                    points += parse(c.text)[:1]
+        elif local(el) == "LineString" and not line:
+            for c in el.iter():
+                if local(c) == "coordinates":
+                    line = parse(c.text)
+    pts = points or line
+    if not pts:
+        raise ValueError("no points in the KML (Placemark Points, or a LineString)")
+    return pts

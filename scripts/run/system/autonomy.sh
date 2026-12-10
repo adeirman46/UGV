@@ -5,6 +5,9 @@
 #   ./scripts/run/system/autonomy.sh --no-vlm         SAM 3.1 with the fixed labels
 #   ./scripts/run/system/autonomy.sh --no-semantics   LiDAR geometry only
 #   ./scripts/run/system/autonomy.sh --check          what is missing, and stop
+#   ./scripts/run/system/autonomy.sh --no-gui         no rviz window (it opens one with a display: the LiDAR scan,
+#                                                     the terrain coloured by the camera's risk, the SAM overlay and
+#                                                     the camera, Nav2's plan, GPS, the frames: config/autonomy.rviz)
 #
 #   A  FAST-LIO2              LiDAR + its own IMU   ->  odom -> base_link
 #   A  robot_localization     + GPS from the V6X    ->  map -> odom
@@ -53,30 +56,51 @@ _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
 command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
 
-CHECK=0; CAMERA=1; BUS=1; BUS_PORT=""; DEV=""
+CHECK=0; CAMERA=1; BUS=1; BUS_PORT=""; DEV=""; GUI=1; VLM=1; LOC=1; SEM=1; IPCAMS=1
 ARGS=(lidar:=true camera:=true localization:=true semantics:=true navigation:=true)
 while [ $# -gt 0 ]; do
   case "${1}" in
     --no-lidar)        ARGS+=(lidar:=false) ;;
-    --no-camera)       ARGS+=(camera:=false semantics:=false); CAMERA=0 ;;
+    --no-camera)       ARGS+=(camera:=false semantics:=false); CAMERA=0; VLM=0; SEM=0 ;;
     --device)          [ $# -ge 2 ] || die "--device needs a value"; DEV="${2}"; shift ;;
-    --no-localization) ARGS+=(localization:=false) ;;
-    --no-semantics)    ARGS+=(semantics:=false) ;;
-    --no-vlm)          ARGS+=(use_vlm:=false) ;;
+    --no-localization) ARGS+=(localization:=false); LOC=0 ;;
+    --no-semantics)    ARGS+=(semantics:=false); VLM=0; SEM=0 ;;
+    --no-vlm)          ARGS+=(use_vlm:=false); VLM=0 ;;
     --no-terrain)      ARGS+=(terrain:=false) ;;
     --no-navigation)   ARGS+=(navigation:=false) ;;
     --no-drive)        ARGS+=(drive:=false) ;;
     --no-mission)      ARGS+=(mission:=false) ;;
     --no-rosbridge)    ARGS+=(rosbridge:=false) ;;
     --no-vehicle-bus)  ARGS+=(vehicle_bus:=false); BUS=0 ;;
-    --no-ipcams)       ARGS+=(ipcams:=false) ;;
+    --no-ipcams)       ARGS+=(ipcams:=false); IPCAMS=0 ;;
     --bus-port)        [ $# -ge 2 ] || die "--bus-port needs a value"; BUS_PORT="${2}"; ARGS+=(vehicle_bus_port:="${2}"); shift ;;
     --check)           CHECK=1 ;;
+    --no-gui)          GUI=0 ;;
     -h|--help)         sed -n '2,/^# ── Load/{/^# ── Load/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *)                 die "unknown option: ${1}" ;;
   esac
   shift
 done
+
+# The VLM server (vLLM, a container of its own: ./scripts/run/module/vlm.sh), started here on the host, in the
+# background, unless --no-vlm. vlm_node gives SAM 3.1 the fixed labels until it answers; the first start takes
+# minutes (CUDA graphs), later ones less. ./scripts/run/module/vlm.sh --stop frees its ~36 GB.
+if [ "${VLM}" = "1" ] && [ "${CHECK}" = "0" ] && ! in_container && command -v docker >/dev/null 2>&1; then
+  if curl -sf http://127.0.0.1:8000/v1/models >/dev/null 2>&1; then
+    ok "VLM server: up"
+  else
+    mkdir -p "${HOME}/.cache/ugv"
+    step "VLM server: starting it in the background (log: ~/.cache/ugv/vlm_serve.log); SAM 3.1 uses the fixed labels until then"
+    setsid nohup "${UGV_REPO}/scripts/run/module/vlm.sh" --serve > "${HOME}/.cache/ugv/vlm_serve.log" 2>&1 < /dev/null &
+  fi
+fi
+
+# The IP cameras as H.264 for the phone (the APK): MediaMTX relays them untouched over WebRTC
+# (./scripts/run/module/video_relay.sh), on the host, in the background, unless --no-ipcams. It stays up after this
+# script (it opens a camera only while a phone watches it); --stop there stops it. The desktop console keeps the JPEG.
+if [ "${IPCAMS}" = "1" ] && [ "${CHECK}" = "0" ] && ! in_container; then
+  "${UGV_REPO}/scripts/run/module/video_relay.sh" --background || warn "video relay (H.264 for the phone): not started"
+fi
 
 source_ros
 
@@ -121,6 +145,9 @@ check_pkg ugv_vehicle_bus  "./scripts/ugv.sh build"
 check_pkg rosbridge_server "rebuild the image: ./scripts/ugv.sh image"
 if ls /dev/serial/by-id/*UGV-DRIVE* >/dev/null 2>&1; then
   ok "drive Teensy: $(ls /dev/serial/by-id/*UGV-DRIVE* | head -1)"
+elif ls /dev/serial/by-id/*Teensyduino_USB_Serial* >/dev/null 2>&1; then
+  warn "a Teensy is on USB but not named UGV-DRIVE ($(ls /dev/serial/by-id/*Teensyduino_USB_Serial* | head -1)):"
+  warn "  flash combined/auto_teensy.cpp WITH combined/usb_names.c (both in RE_UGV_UART/src/), pio run -t upload"
 else
   warn "no drive Teensy (UGV-DRIVE) on USB — flash scripts/low_level_control/RE_UGV_UART/combined (moved into its src/)"
 fi
@@ -162,7 +189,15 @@ fi
 # here unless something already publishes /ugv/imu/data.
 UGV_FCU_PID=""
 ensure_fcu || warn "no V6X: no GPS / heading — localization and missions cannot run"
-trap 'kill ${UGV_FCU_PID:-} 2>/dev/null || true' EXIT INT TERM
+# FAST-LIO2 names its frames camera_init -> body (hardcoded); everything else wants odom -> base_link. The two
+# static transforms between them come from the URDF (the MID-360 upside down on the rear hoop), as fastlio2.sh
+# does. Without them: "odom ... does not exist", "base_link <- body: not part of the same tree" (2026-12-10).
+if [ "${LOC}" = "1" ]; then
+  if start_lio_bridge; then ok "TF bridge: odom -> camera_init, body -> base_link (from the URDF)"
+  else warn "no TF bridge: no odom -> base_link — the EKF, GPS, terrain map and Nav2 will not work"; fi
+fi
+UGV_SEMVIEW_PID=""
+trap 'kill ${UGV_FCU_PID:-} ${UGV_SEMVIEW_PID:-} 2>/dev/null || true; stop_lio_bridge' EXIT INT TERM
 
 curl -sf http://127.0.0.1:8000/v1/models >/dev/null 2>&1 \
   || warn "no VLM server — SAM 3.1 will use the fixed labels (./scripts/run/module/vlm.sh starts it)"
@@ -175,7 +210,19 @@ step "stop:  ros2 topic pub --once /ugv/estop std_msgs/Bool \"{data: true}\""
 step "watch: ./scripts/run/inspect/rviz.sh   on the laptop"
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"      # SAM 3.1 from the cache, never a download
 CAL="${UGV_HIGH_LEVEL}/control/ugv_drive/config/calibration.yaml"
-grep -q '^calibrated: true' "${CAL}" 2>/dev/null \
-  || warn "the drive is not calibrated: AUTO is refused, MANUAL works (./scripts/run/operate/drive.sh --calibrate)"
+# firmware: auto (auto_teensy.cpp) needs no stick calibration: the Teensy's PID holds the speed
+if grep -qE '^ *firmware: *remote' "${UGV_HIGH_LEVEL}/control/ugv_drive/config/drive.yaml" 2>/dev/null; then
+  grep -q '^calibrated: true' "${CAL}" 2>/dev/null \
+    || warn "the drive is not calibrated: AUTO is refused, MANUAL works (./scripts/run/operate/drive.sh --calibrate)"
+fi
+if [ "${GUI}" = "1" ] && [ -n "${DISPLAY:-}" ]; then
+  ARGS+=(rviz:=true rviz_config:="${UGV_HIGH_LEVEL}/bringup/ugv_bringup/config/autonomy.rviz")
+  step "rviz: everything (config/autonomy.rviz); --no-gui next time for none"
+  if [ "${SEM}" = "1" ]; then   # SAM 3.1 big, with the VLM's scene, notes, answer and prompt beside it
+    python3 "${UGV_PROJECT}/tools/semantics/semantics_view.py" >/dev/null 2>&1 &
+    UGV_SEMVIEW_PID=$!
+    step "semantics window: SAM 3.1's overlay, and the VLM's scene / notes / answer / prompt"
+  fi
+fi
 step "console: ./scripts/run/operate/gcs.sh (here) or --host <this machine> (elsewhere) -> ws://<this machine>:9090"
 ros2 launch ugv_bringup autonomy.launch.py "${ARGS[@]}" calibration_file:="${CAL}"

@@ -3,6 +3,20 @@
 
     ros2 launch ugv_drive drive.launch.py
 
+firmware: auto (drive.yaml, the default since 2026-12-10): the Teensy runs RE_UGV_UART/combined/auto_teensy.cpp,
+pid_teensy.cpp's speed PID with the DGX in place of the keyboard, and NO remote. This node sends, 25 times a second:
+    AUTO     Nav2's /cmd_vel -> "C <km/h> <steer %>" (mixer.speed_steer: speed from v, steering from the
+             curvature w / v and min_turn_radius_m); the Teensy holds the speed with its PID
+    MANUAL   the console's sticks -> "G <D|N|R>" (its gear switch) + "T <throttle %> <steer %>" (open loop)
+    HOLD     "C 0 0" (RC, there being no remote, is HOLD too)
+    e-stop   "X" every 0.2 s (the Teensy: throttle 0 at once, gear N, commands ignored meanwhile)
+and the measured speed for the PID, "M <km/h>", as each one comes: the V6X's GNSS speed (/ugv/fcu/velocity,
+10 Hz) while it has a fix, else the UGV's own dashboard (/ugv/vehicle/status speed_kmh, RS485, ~1 Hz). No
+calibration needed; AUTO needs a measured speed. The Teensy stops by itself 0.5 s after the last command.
+
+firmware: remote (the older path, below): the Teensy runs alt_codes/combined_teensy/autonomous_safe.cpp, the
+remote is the safety pilot, and /cmd_vel goes through a measured stick calibration.
+
 The Teensy runs scripts/low_level_control/RE_UGV_UART/combined/ (moved into
 RE_UGV_UART's src/ for autonomy). The remote (RC) is the safety pilot: the Teensy lets the DGX drive only while the remote is on and
 hands-off, and gives the drive back the moment a stick or the gear switch moves.
@@ -70,7 +84,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String
 
 from ugv_drive.link import TeensyLink
-from ugv_drive.mixer import STOP, Calibration, GearSequencer, TwistMapper
+from ugv_drive.mixer import STOP, Calibration, GearSequencer, TwistMapper, speed_steer
 from ugv_drive.protocol import NativeCmd, why_text
 
 MODES = ("RC", "MANUAL", "AUTO", "HOLD")
@@ -98,11 +112,23 @@ class DriveNode(Node):
         self.speed_source = p("speed_source", "fcu").value
         speed_topic = p("speed_topic", "/ugv/fcu/velocity").value
         odom_topic = p("odom_topic", "/odometry/filtered").value
+        # firmware: auto (auto_teensy.cpp, no remote) | remote (autonomous_safe.cpp, the remote as safety pilot)
+        self.firmware = p("firmware", "auto").value
+        self.max_kmh = float(p("max_kmh", 5.0).value)                  # AUTO: the fastest asked for
+        self.min_turn_r = float(p("min_turn_radius_m", 2.0).value)     # the UGV's radius at full steering
+        self.creep_kmh = float(p("creep_kmh", 1.0).value)              # Nav2 turning on the spot: creep this fast
+        self.steer_sign = float(p("steer_sign", 1.0).value)
+        self.reverse_steer_sign = float(p("reverse_steer_sign", 1.0).value)
+        bus_topic = p("vehicle_status_topic", "/ugv/vehicle/status").value
+        self.bus_timeout = float(p("bus_timeout_s", 3.0).value)
 
         self._lock = threading.Lock()
         self.mode = "RC"
         self.estop = False
         self.engage_until = 0.0
+        self.mode = "HOLD" if self.firmware == "auto" else "RC"
+        self.bus_speed = (0.0, -1e9)       # the UGV's dashboard speed, km/h, time
+        self._m_sent_t = -1e9              # the measurement last forwarded to the Teensy
         self.sticks = (NativeCmd(), -1e9)  # the console's remote, time
         self.twist = (0.0, 0.0, -1e9)      # v, w, time
         self.odom = (0.0, 0.0, -1e9)       # v, w, time
@@ -130,14 +156,19 @@ class DriveNode(Node):
             self.create_subscription(Odometry, odom_topic, self._on_odom, 20)
         else:
             self.create_subscription(TwistWithCovarianceStamped, speed_topic, self._on_fcu_velocity, 20)
+        self.create_subscription(String, bus_topic, self._on_vehicle_status, 10)
         self.pub_state = self.create_publisher(String, "/ugv/drive/state", 10)
         self.pub_diag = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
         self.create_timer(1.0 / self.rate_hz, self._tick)
         self.create_timer(0.1, self._publish_state)
         self.create_timer(1.0, self._diagnostics)
-        self.get_logger().info(
-            f"drive: Teensy {self.port}, {self.rate_hz:.0f} Hz; AUTO "
-            f"{'ready' if not self.cal_problems else 'OFF: ' + '; '.join(self.cal_problems)}")
+        if self.firmware == "auto":
+            self.get_logger().info(f"drive: Teensy {self.port} (auto_teensy.cpp, no remote), {self.rate_hz:.0f} Hz; "
+                                   f"AUTO at most {self.max_kmh:g} km/h, turning radius {self.min_turn_r:g} m")
+        else:
+            self.get_logger().info(
+                f"drive: Teensy {self.port}, {self.rate_hz:.0f} Hz; AUTO "
+                f"{'ready' if not self.cal_problems else 'OFF: ' + '; '.join(self.cal_problems)}")
 
     # ── helpers ─────────────────────────────────────────────────────────────
 
@@ -170,7 +201,38 @@ class DriveNode(Node):
 
     # ── inputs ──────────────────────────────────────────────────────────────
 
+    def _measured(self, now: float):
+        """The speed for the Teensy's PID, km/h, when it was measured, and where from; (None, 0, "") if none."""
+        v, _w, t = self.odom
+        if now - t < self.odom_timeout and math.isfinite(v):
+            return abs(v) * 3.6, t, "V6X GNSS"
+        kmh, t = self.bus_speed
+        if now - t < self.bus_timeout:
+            return kmh, t, "dashboard"
+        return None, 0.0, ""
+
+    def _auto_problems(self, now: float):
+        if self.firmware != "auto":
+            return self.cal_problems
+        if self._measured(now)[0] is None:
+            return ["no measured speed for the Teensy's PID: the UGV's dashboard (vehicle_bus.sh) or the V6X with a "
+                    "GNSS fix"]
+        return []
+
+    def _on_vehicle_status(self, msg: String) -> None:
+        try:
+            d = json.loads(msg.data)
+            kmh = float(d.get("speed_kmh"))
+        except (ValueError, TypeError, AttributeError):
+            return
+        if d.get("bus") in ("ok", "replay") and math.isfinite(kmh) and kmh >= 0:
+            with self._lock:
+                self.bus_speed = (kmh, time.monotonic())
+
     def _on_connect(self) -> None:
+        if self.firmware == "auto":
+            self.link.send("C 0 0")
+            return
         self.link.send("H 0")        # whatever a previous session left, start with the remote driving
         if self.speed_limit > 0:
             self.link.send(f"L {self.speed_limit}")
@@ -181,7 +243,7 @@ class DriveNode(Node):
         # ERR D (streamed) and ERR H (retried while engaging) are summed up by the mode logic instead.
         if line.startswith("ERR") and not line.startswith(("ERR D", "ERR H")):
             self._event(f"Teensy: {line}", warn=True)
-        elif line.startswith("UGV-AUTONOMOUS"):
+        elif line.startswith(("UGV-AUTONOMOUS", "UGV-AUTO")):
             self._event(f"Teensy: {line[:80]}")
 
     def _on_mode(self, msg: String) -> None:
@@ -193,6 +255,19 @@ class DriveNode(Node):
                 return
             if want != "RC" and self.estop:
                 self._event(f"{want} refused: e-stop is on", warn=True)
+                return
+            if self.firmware == "auto":           # no remote, no handing over: the DGX always drives
+                if want == "RC":
+                    want = "HOLD"
+                    self._event("no remote with auto_teensy.cpp: holding instead")
+                if want == "AUTO":
+                    problems = self._auto_problems(now)
+                    if problems:
+                        self._event("AUTO refused: " + "; ".join(problems), warn=True)
+                        return
+                if want != self.mode:
+                    self.mode = want
+                    self._event(f"mode {want}")
                 return
             if want == "AUTO":
                 self.cal, self.cal_problems = self._load_calibration()
@@ -233,11 +308,12 @@ class DriveNode(Node):
                 return
             self.estop = bool(msg.data)
             if self.estop:
-                self.mode, self.engage_until = "RC", 0.0
+                self.mode, self.engage_until = ("HOLD" if self.firmware == "auto" else "RC"), 0.0
                 self._last["S"] = 0.0
                 self._event("E-STOP", warn=True)
             else:
-                self._event("e-stop released: the remote drives; choose a mode to hand it to the DGX")
+                self._event("e-stop released: holding; choose a mode" if self.firmware == "auto" else
+                            "e-stop released: the remote drives; choose a mode to hand it to the DGX")
 
     def _on_odom(self, msg: Odometry) -> None:
         self.odom = (msg.twist.twist.linear.x, msg.twist.twist.angular.z, time.monotonic())
@@ -253,6 +329,9 @@ class DriveNode(Node):
         now = time.monotonic()
         with self._lock:
             st = self._status()
+            if self.firmware == "auto":
+                self._tick_auto(now, st)
+                return
             if self.estop:
                 self.source = "e-stop"
                 if self._every("S", 0.5, now):
@@ -325,6 +404,58 @@ class DriveNode(Node):
             cmd = self.seq.update(intent, now, output_zero=not st.moving_output, v_meas=v_meas, w_meas=w_meas)
             self._send(cmd)
 
+    def _tick_auto(self, now: float, st) -> None:
+        """auto_teensy.cpp: what to do, every tick; the measured speed as each one comes. Under self._lock."""
+        if self.estop:
+            self.source = "e-stop"
+            if self._every("X", 0.2, now):
+                self.link.send("X")
+            self.sent = NativeCmd()
+            return
+        kmh, t_meas, src = self._measured(now)
+        if kmh is not None and t_meas > self._m_sent_t:
+            self.link.send(f"M {kmh:.2f}")
+            self._m_sent_t = t_meas
+        quiet = "" if st is not None else " (no Teensy status)"
+        if self.mode == "MANUAL":
+            cmd, t = self.sticks
+            if now - t < self.manual_timeout:
+                thr = int(min(cmd.thr, self.manual_max))
+                signed = thr if cmd.gear == "D" else -thr if cmd.gear == "R" else 0
+                if cmd.gear in ("D", "N", "R"):        # the gear switch: shifts at a standstill, throttle or not
+                    self.link.send(f"G {cmd.gear}")
+                if cmd.gear == "N" and (cmd.speed or cmd.rotate):
+                    # pivot: N only; the firmware caps the rotation speed (ROT_SPEED_MAX_PCT) and never adds throttle
+                    spd = int(min(cmd.speed, self.manual_max))
+                    self.link.send(f"P {spd} {cmd.rotate}")
+                    self.sent = NativeCmd("N", 0, 0, spd, cmd.rotate)
+                    self.source = "console pivot" + quiet
+                    return
+                self.link.send(f"T {signed} {cmd.steer}")
+                self.sent = NativeCmd(cmd.gear, thr, cmd.steer)
+                self.source = "console" + quiet
+            else:
+                self.link.send("T 0 0")
+                self.sent = NativeCmd(cmd.gear)
+                self.source = "console silent -> stop" + quiet
+            return
+        if self.mode == "AUTO":
+            v, w, t = self.twist
+            if now - t < self.cmd_vel_timeout:
+                kmh_cmd, steer = speed_steer(v, w, self.max_kmh, self.min_turn_r, self.creep_kmh,
+                                             self.steer_sign, self.reverse_steer_sign)
+                self.link.send(f"C {kmh_cmd:.2f} {steer}")
+                gear = "D" if kmh_cmd > 0 else "R" if kmh_cmd < 0 else self.sent.gear
+                self.sent = NativeCmd(gear, st.thr if st else 0, steer)
+                self.source = f"nav2 {kmh_cmd:.1f} km/h" + (f", speed from {src}" if src else ", NO SPEED") + quiet
+            else:
+                self.link.send("C 0 0")
+                self.source = "nav2 silent -> stop" + quiet
+            return
+        self.link.send("C 0 0")
+        self.sent = NativeCmd(self.sent.gear)
+        self.source = "hold" + quiet
+
     # ── outputs ─────────────────────────────────────────────────────────────
 
     def _publish_state(self) -> None:
@@ -332,19 +463,23 @@ class DriveNode(Node):
             st = self.link.status
             age = self.link.status_age()
             teensy = {"connected": self.link.connected, "port": self.link.port, "banner": self.link.banner,
+                      "hint": "" if self.link.connected else self.link.hint,
                       "status_age_s": round(age, 2) if age != float("inf") else None}
             if st is not None:
                 teensy.update(st=st.st, host=st.host, why=st.why, why_text=why_text(st.why), ready=st.ready,
                               ready_text=why_text(st.ready), rx=st.rx, gear=st.gear, thr=st.thr, spd=st.spd,
                               lim=st.lim, hlim=st.hlim, hsteer=st.hsteer, hrlim=st.hrlim, armed=st.armed,
-                              remote=st.remote)
+                              remote=st.remote, fw=st.extra.get("fw", "remote"),
+                              pid={k: st.extra.get(k) for k in ("mode", "tgt", "kmh", "want", "cmd", "paused")})
             v, w, t = self.odom
             state = {
                 "mode": self.mode, "estop": self.estop, "engaging": time.monotonic() < self.engage_until,
                 "source": self.source, "phase": self.seq.phase, "teensy": teensy,
                 "sent": {"gear": self.sent.gear, "thr": self.sent.thr, "steer": self.sent.steer,
                          "speed": self.sent.speed, "rotate": self.sent.rotate},
-                "auto_ready": not self.cal_problems, "auto_problems": self.cal_problems,
+                "firmware": self.firmware,
+                "auto_ready": not self._auto_problems(time.monotonic()),
+                "auto_problems": self._auto_problems(time.monotonic()),
                 "odom": {"v": round(v, 3), "w": round(w, 3)} if time.monotonic() - t < 1.0 else None,
                 "events": list(self.events),
             }
@@ -355,7 +490,8 @@ class DriveNode(Node):
             st = self._status()
             d = DiagnosticStatus(name="ugv_drive", hardware_id=self.link.port or "no Teensy")
             if not self.link.connected:
-                d.level, d.message = DiagnosticStatus.ERROR, "drive Teensy not found (" + self.port + ")"
+                d.level, d.message = DiagnosticStatus.ERROR, ("drive Teensy not found (" + self.port + ")"
+                                                              + (": " + self.link.hint if self.link.hint else ""))
             elif st is None:
                 d.level, d.message = DiagnosticStatus.ERROR, "no status from the Teensy"
             elif self.estop:
@@ -367,15 +503,15 @@ class DriveNode(Node):
                 ("mode", self.mode), ("source", self.source), ("estop", self.estop),
                 ("teensy", st.st if st else "-"), ("dgx_drives", st.host if st else "-"),
                 ("why", st.why if st else "-"), ("sent", self.sent.line()),
-                ("auto_ready", not self.cal_problems))]
+                ("auto_ready", not self._auto_problems(time.monotonic())), ("firmware", self.firmware))]
         arr = DiagnosticArray()
         arr.header.stamp = self.get_clock().now().to_msg()
         arr.status = [d]
         self.pub_diag.publish(arr)
 
     def destroy_node(self) -> None:
-        # Last words: give the drive back. The Teensy would do it by itself 0.5 s later.
-        self.link.send("H 0")
+        # Last words: stop / give the drive back. The Teensy would do it by itself 0.5 s later.
+        self.link.send("C 0 0" if self.firmware == "auto" else "H 0")
         time.sleep(0.05)
         self.link.stop()
         super().destroy_node()

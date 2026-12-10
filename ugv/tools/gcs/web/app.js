@@ -30,7 +30,7 @@
     port: +(q.get('port') || store.get('port', 9090)),
     cam: store.get('cam', 'front'), topic: store.get('topic', '/ugv/cam/front/image_raw/compressed'),
     riskTopic: '/ugv/semantics/overlay/compressed',
-    layer: store.get('layer', 'sat'), sticks: store.get('sticks', true), scale: store.get('scale', 0.6),
+    layer: store.get('layer', 'sat'), sticks: store.get('sticks', true), scale: store.get('scale', 0.6), rtc: store.get('rtc', true),
     mode: store.get('mode', 'teleop'), spacing: store.get('spacing', 10), fromVeh: store.get('fromVeh', true),
     panel: store.get('panel', 'open')
   };
@@ -137,6 +137,7 @@
       $('#connect').classList.remove('show');
       toast(`Connected to ${cfg.host}`, 'ok');
       if (estop) rb.publish('/ugv/estop', 'std_msgs/msg/Bool', { data: true });
+      if (!rtc && rtcWanted(cfg.cam)) setCamera(cfg.cam);   // the camera was chosen before the link: H.264 now
     } else toast('Link to the vehicle lost: reconnecting…', 'bad');
   }
   function subscribeAll() {
@@ -182,7 +183,16 @@
       }
     }, 4000);
   }
-  setInterval(() => { if (rb.open) { const t0 = now(); rb.call('/rosapi/get_time', {}, () => { rb.rtt = now() - t0; }); } }, 2000);
+  // The round trip, every second, over the same socket as everything else: what a camera frame queued ahead costs
+  // the controls. A question not answered yet counts as at least that slow (a link that stalls shows at once).
+  let rttSent = 0, rttWait = false;
+  setInterval(() => {
+    if (!rb.open) { rttWait = false; return; }
+    const t = now();
+    if (rttWait && t - rttSent < 6000) { rb.rtt = Math.max(isNum(rb.rtt) ? rb.rtt : 0, t - rttSent); return; }
+    rttWait = true; rttSent = t;
+    rb.call('/rosapi/get_time', {}, () => { if (rttSent === t) { rb.rtt = now() - t; rttWait = false; } });
+  }, 1000);
 
   // ---------------- commands ----------------
   function requestDrive(mode) {
@@ -267,7 +277,9 @@
     setMain(m === 'auto' ? 'map' : 'video');
     if (send) {
       if (requestDrive(m === 'auto' ? 'AUTO' : 'MANUAL'))
-        toast(m === 'auto' ? 'Autonomous: the vehicle drives itself. Plan a route on the map.' : 'Teleoperation: gear 1 2 3 (D N R), W throttle, A D steer, Q E rotate.');
+        toast(m === 'auto' ? 'Autonomous: the vehicle drives itself. Plan a route on the map.'
+          : matchMedia('(pointer: coarse)').matches ? 'Teleoperation: left stick throttle, right stick steering; gear N pivots (left = which way, right = how fast).'
+          : 'Teleoperation: gear 1 2 3 (D N R), W throttle, A D steer, Q E pivot (in N).');
     }
     drawPlan();
     render();
@@ -372,7 +384,8 @@
     if (!driveFresh()) return { text: 'Drive not running', cls: 'warn', title: 'No drive data', why: 'Start autonomy.sh or drive.sh on the vehicle.' };
     const t = D.teensy || {};
     if (D.estop) return { text: 'E-STOP', cls: 'bad', title: 'Emergency stop', why: 'Everything is stopped. Release the E-STOP, then choose a mode.' };
-    if (!t.connected) return { text: 'No drive Teensy', cls: 'bad', title: 'Drive Teensy not found', why: 'The drive Teensy (UGV-DRIVE) is not on the DGX\'s USB.' };
+    if (!t.connected) return { text: 'No drive Teensy', cls: 'bad', title: 'Drive Teensy not found',
+      why: t.hint ? `A Teensy is on USB with another name: ${t.hint}.` : 'The drive Teensy (UGV-DRIVE) is not on the DGX\'s USB.' };
     if (D.engaging) return { text: 'Handing over…', cls: 'warn', title: 'Asking the remote to hand over',
       why: t.ready && t.ready !== '-' ? `Waiting: ${t.ready_text || t.ready}.` : 'The remote must be on, gear switch at N, sticks at rest.' };
     if (t.host) {
@@ -415,11 +428,12 @@
   };
   $('#act-stop').onclick = () => { if (missionCmd('abort')) toast('Mission stopped: the vehicle holds.'); };
 
-  // ---------------- the remote on the screen: the channels sbus_to_uart reads from the radio ----------------
-  // Left gimbal: rotate, left / right only (CH4). Right gimbal: the throttle, up from the middle only, as on the remote
-  // (CH2 in D and R; in N the same stick is the rotation speed, CH3), and steering (CH1). The gear switch SC (CH7):
-  // D N R. They go to the vehicle as they are (/ugv/drive/sticks) and its Teensy treats them as the remote's: the
-  // same limits, ramps and gear cut. While the remote itself drives (2.4 GHz), they show the remote's sticks, live.
+  // ---------------- the sticks on the screen, in the remote's channels ----------------
+  // D and R: left stick = throttle, up from the middle only (CH2), right stick = steering, left / right (CH1).
+  // N (pivot): swapped: left stick = which way it turns (rotate, CH4), right stick = how fast (rotation speed, CH3,
+  // up only). The gear switch: D N R. They go to the vehicle as stick % (/ugv/drive/sticks): auto_teensy.cpp drives
+  // with them (T in D / R, P in N), with its own caps and ramps. While the remote itself drives (2.4 GHz), they show
+  // the remote's sticks, live.
   const stick = { l: [0, 0], r: [0, 0] };   // x, y in -1..1, y up
   const keys = new Set();
   let gear = 'N', pad = null, live = false;
@@ -431,11 +445,16 @@
     const tf = Math.abs(x) > 0.005 || Math.abs(y) > 0.005 ? `translate(${(clamp1(x) * r).toFixed(1)}px, ${(-clamp1(y) * r).toFixed(1)}px)` : '';
     if (k.style.transform !== tf) k.style.transform = tf;
   }
-  function makeStick(el, key, opt) {
+  const pivot = () => gear === 'N';
+  // which way each stick moves, by gear: a throttle (up only) or a direction (left / right only)
+  const AXES = { l: () => pivot() ? { xOnly: true } : { yOnly: true, upOnly: true },
+    r: () => pivot() ? { yOnly: true, upOnly: true } : { xOnly: true } };
+  function makeStick(el, key) {
     let id = null, cx = 0, cy = 0, r = 1;
     function move(e) {
-      let dx = e.clientX - cx, dy = opt.xOnly ? 0 : e.clientY - cy;
-      if (opt.upOnly && dy > 0) dy = 0;          // the throttle: below the middle is "stop", as on the remote
+      const opt = AXES[key]();
+      let dx = opt.yOnly ? 0 : e.clientX - cx, dy = opt.xOnly ? 0 : e.clientY - cy;
+      if (opt.upOnly && dy > 0) dy = 0;          // a throttle: below the middle is "stop", as on the remote
       const d = Math.hypot(dx, dy);
       if (d > r) { dx *= r / d; dy *= r / d; }
       stick[key] = [dx / r, -dy / r];
@@ -443,7 +462,7 @@
     }
     el.addEventListener('pointerdown', e => {
       if (id !== null || live) return;
-      if (!(driveFresh() && D.mode === 'MANUAL') && requested.mode !== 'MANUAL') toast('The vehicle is not in TELEOPERATION: choose it first.');
+      if (!(driveFresh() && D.mode === 'MANUAL') && requested.mode !== 'MANUAL') toast('The vehicle is not in TELEOPERATION: press TELEOP first (it is holding).');
       id = e.pointerId;
       el.setPointerCapture(id);
       const b = el.getBoundingClientRect(), k = $('.knob', el);
@@ -457,15 +476,16 @@
     el.addEventListener('pointercancel', end);
     el.addEventListener('lostpointercapture', end);
   }
-  makeStick($('#stick-l'), 'l', { xOnly: true });
-  makeStick($('#stick-r'), 'r', { upOnly: true });
+  makeStick($('#stick-l'), 'l');
+  makeStick($('#stick-r'), 'r');
   /** What the operator holds, -1..1, from the screen, else the keys, else a gamepad / the transmitter on USB. */
   function inputs() {
     const k = (a, b) => (keys.has(a) ? 1 : 0) - (keys.has(b) ? 1 : 0);
     const p = pad || { steer: 0, thr: 0, rotate: 0 };
     const pick = (...v) => v.find(x => Math.abs(x) > 0.02) || 0;
-    return { steer: pick(stick.r[0], k('d', 'a'), p.steer), up: Math.max(0, pick(stick.r[1], keys.has('w') ? 1 : 0, p.thr)),
-      rot: pick(stick.l[0], k('e', 'q'), p.rotate) };
+    const n = pivot(), thr = n ? stick.r : stick.l, dir = n ? stick.l : stick.r;
+    return { steer: pick(n ? 0 : dir[0], k('d', 'a'), p.steer), up: Math.max(0, pick(thr[1], keys.has('w') ? 1 : 0, p.thr)),
+      rot: pick(n ? dir[0] : 0, k('e', 'q'), p.rotate) };
   }
   /** The remote on the screen as the radio would carry it, in stick %: gear, throttle (D R), steering, rotation speed (N), rotate. */
   function sticksNow() {
@@ -474,9 +494,13 @@
   }
   function setGear(g) {
     if (!GEARS.includes(g) || live || g === gear) return;
+    if (!(driveFresh() && D.mode === 'MANUAL') && requested.mode !== 'MANUAL')
+      toast('The vehicle is not in TELEOPERATION: press TELEOP first (it is holding).');
     if (inputs().up > 0.02) toast('Gear changed with the throttle up: the vehicle stops until the throttle is back at stop, as with the remote.');
     gear = g;
     $('#gear').dataset.g = g;
+    stick.l = [0, 0]; stick.r = [0, 0];        // the sticks change what they do: a held one starts again from the middle
+    $$('.stick').forEach(el => knobAt(el, 0, 0));
   }
   $$('#gear button').forEach(b => { b.onclick = () => setGear(b.dataset.g); });
   function resetSticks() {
@@ -527,7 +551,127 @@
   const IPCAM = { front: 'cctv', rear: 'rear', zoom: 'zoom' };
   const CAMS = ['front', 'rear', 'zoom', 'imx900'];
   const CAM_NAME = { front: 'Front camera (CCTV)', rear: 'Rear camera', zoom: 'Zoom camera', risk: 'Terrain risk (SAM 3.1)', imx900: 'IMX900 camera' };
-  let lastFrame = -1e9, camTopic = '';
+  let lastFrame = -1e9, camTopic = '', camCb = null;
+  // The camera gives way to the controls: one frame per VIDEO_MS[tier] ms, the tier from the round trip (a JPEG
+  // frame is ~50 kB on the wire, the sticks 100 bytes; on the 4G's ~0.5 MB/s, 10 frames a second is all of it).
+  // Slower at once; faster one step at a time, after 8 s of a better link. While the sticks are held, one step
+  // slower again: the commands and the vehicle's state first, the picture after.
+  const VIDEO_MS = [100, 200, 500, 1000, 2000];
+  const VIDEO_RTT = [250, 500, 1000, 2000];         // round trip (ms) below which tier 0, 1, 2, 3; above: 4
+  let vTier = 0, vBetter = 0, vBase = 0, rtcOkSince = 0;
+  const vidMs = () => VIDEO_MS[vTier];
+  function adaptVideo() {
+    if (!rb.open) return;
+    const r = isNum(rb.rtt) ? rb.rtt : 0;
+    let want = VIDEO_RTT.findIndex(x => r < x);
+    if (want < 0) want = VIDEO_RTT.length;
+    vBase = want;
+    rtcWatch();
+    if (!camTopic) return;
+    const held = $$('.stick.active').length > 0 || keys.size > 0;
+    if (held && want > 0) want = Math.min(VIDEO_MS.length - 1, want + 1);
+    let tier = vTier;
+    if (want > vTier) { tier = want; vBetter = 0; }
+    else if (want < vTier) {
+      if (!vBetter) vBetter = now();
+      if (now() - vBetter > 8000) { tier = vTier - 1; vBetter = 0; }
+    } else vBetter = 0;
+    if (tier !== vTier) { vTier = tier; rb.subscribe(camTopic, 'sensor_msgs/msg/CompressedImage', camCb, vidMs()); }
+  }
+  setInterval(adaptVideo, 500);
+
+  // ---- H.264 over WebRTC: scripts/run/module/video_relay.sh (MediaMTX) on the vehicle, WHEP on port 8889 ----
+  // The IP cameras' own H.264, untouched, on a connection of its own (UDP), played by the phone's decoder: 20-30 fps
+  // in 1.1-1.6 Mbit/s (measured 2026-12-10, Chrome on the DGX over Tailscale), where the JPEG is 10 fps on the
+  // rosbridge socket. Only where H.264 plays (the APK, a phone's browser; not the desktop's Qt WebEngine), and only
+  // on a good link (round trip under 500 ms; 15 s of that before going back to it). Otherwise, or when it fails,
+  // the JPEG, adapting as above; WebRTC is tried again 30 s after a failure.
+  const RTC_PORT = 8889;
+  const H264 = (() => {
+    try { return RTCRtpReceiver.getCapabilities('video').codecs.some(c => /h264/i.test(c.mimeType)); } catch (e) { return false; }
+  })();
+  let rtc = null, rtcBackoff = 0, rtcWhy = '';
+  const vrtc = $('#vrtc');
+  const rtcWanted = src => H264 && cfg.rtc && !!IPCAM[src] && rb.open && vBase <= 1 && now() > rtcBackoff;
+  async function whepOpen(url, hold) {
+    const pc = new RTCPeerConnection();
+    hold.pc = pc;
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.ontrack = e => {
+      if (rtc !== hold) return;
+      vrtc.srcObject = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+      vrtc.play().catch(() => { /* muted: plays */ });
+    };
+    pc.onconnectionstatechange = () => {
+      if (rtc === hold && ['failed', 'closed'].includes(pc.connectionState)) rtcFail(`connection ${pc.connectionState}`);
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(res => {               // every candidate in the offer (no trickle): quick on a LAN / Tailscale
+      if (pc.iceGatheringState === 'complete') { res(); return; }
+      const t = setTimeout(res, 1500);
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+    });
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);   // the camera opens on demand: ~1 s
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/sdp' },
+        body: pc.localDescription.sdp, signal: ctl.signal });
+      if (r.status !== 201) throw new Error(`${r.status} ${(await r.text()).slice(0, 100)}`);
+      const loc = r.headers.get('Location');
+      hold.session = loc ? new URL(loc, url).href : '';
+      if (rtc !== hold) {                      // another camera was chosen meanwhile: this one is not wanted
+        if (hold.session) fetch(hold.session, { method: 'DELETE' }).catch(() => { /* gone already */ });
+        pc.close();
+        return;
+      }
+      await pc.setRemoteDescription({ type: 'answer', sdp: await r.text() });
+    } finally { clearTimeout(t); }
+  }
+  function rtcClose() {
+    if (!rtc) return;
+    const r = rtc;
+    rtc = null;
+    try { if (r.pc) r.pc.close(); } catch (e) { /* closed */ }
+    if (r.session) fetch(r.session, { method: 'DELETE' }).catch(() => { /* gone already */ });
+    vrtc.srcObject = null;
+    vrtc.classList.remove('on');
+  }
+  function rtcFail(why) {
+    if (!rtc) return;
+    rtcClose();
+    rtcBackoff = now() + 30000;
+    rtcWhy = why;
+    log(`Video: H.264 (WebRTC) ${why}: JPEG over rosbridge for now`);
+    setCamera(cfg.cam);
+  }
+  function rtcStart(src) {
+    const hold = { pc: null, session: '', src, t0: now() };
+    rtc = hold;
+    const h = cfg.host.includes(':') && !cfg.host.startsWith('[') ? `[${cfg.host}]` : cfg.host;
+    whepOpen(`http://${h}:${RTC_PORT}/${IPCAM[src]}/whep`, hold)
+      .catch(e => { if (rtc === hold) rtcFail(e && e.name === 'AbortError' ? 'no answer (video_relay.sh on the vehicle?)' : String(e && e.message || e)); });
+  }
+  function rtcWatch() {
+    if (rtc) {
+      if (now() - rtc.t0 > 8000 && now() - lastFrame > 4000) rtcFail('no picture');
+      else if (vBase >= 3) {                 // the link got bad: the JPEG, which slows down with it
+        rtcClose();
+        rtcBackoff = now() + 20000;
+        log('Video: slow link: JPEG over rosbridge');
+        setCamera(cfg.cam);
+      }
+      return;
+    }
+    if (vBase <= 1) { if (!rtcOkSince) rtcOkSince = now(); } else rtcOkSince = 0;
+    if (camTopic && rtcWanted(cfg.cam) && now() - rtcOkSince > 15000) setCamera(cfg.cam);   // back to H.264
+  }
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    const onFrame = () => { if (rtc) { lastFrame = now(); vrtc.classList.add('on'); } vrtc.requestVideoFrameCallback(onFrame); };
+    vrtc.requestVideoFrameCallback(onFrame);
+  } else {
+    let vt = -1;
+    setInterval(() => { if (rtc && vrtc.currentTime !== vt) { vt = vrtc.currentTime; lastFrame = now(); vrtc.classList.add('on'); } }, 200);
+  }
+
   function setCamera(src) {
     ptzRelease();                  // a lens moving on the camera being left stops, before the camera changes
     cfg.cam = src;
@@ -536,15 +680,18 @@
     $$('#camtools button.lbl').forEach(b => setClass(b, 'active', b.dataset.v === src));
     $$('#set-cam button').forEach(b => setClass(b, 'on', b.dataset.v === src));
     if (camTopic) { rb.unsubscribe(camTopic); camTopic = ''; }
+    rtcClose();
     const img = $('#video');
     img.removeAttribute('src');
     lastFrame = -1e9;
-    // The IP cameras come JPEG over rosbridge like the rest: ipcam_node.py on the DGX decodes their H.264, which
-    // this window cannot play, and opens a camera only while something here subscribes to it.
+    if (rtcWanted(src)) { rtcStart(src); return; }
+    // Otherwise JPEG over rosbridge like the rest: ipcam_node.py on the DGX decodes the IP cameras' H.264 (which
+    // the desktop's window cannot play) and opens a camera only while something here subscribes to it.
     camTopic = src === 'risk' ? cfg.riskTopic : src === 'imx900' ? cfg.topic : `/ugv/cam/${IPCAM[src]}/image_raw/compressed`;
-    rb.subscribe(camTopic, 'sensor_msgs/msg/CompressedImage', m => {
+    camCb = m => {
       if (typeof m.data === 'string') { img.src = 'data:image/jpeg;base64,' + m.data; lastFrame = now(); }
-    }, 100);
+    };
+    rb.subscribe(camTopic, 'sensor_msgs/msg/CompressedImage', camCb, vidMs());
   }
   $$('#set-cam button').forEach(b => { b.onclick = () => setCamera(b.dataset.v); });
   // The camera buttons change the source only, wherever the camera is shown (big, or in the small window);
@@ -713,6 +860,38 @@
   }
   $('#mt-fit').onclick = fitRoute; $('#pt-fit').onclick = fitRoute;
 
+  // KML in: a file's points (Google Earth / My Maps placemarks, a GCS's waypoints, or a route this vehicle saved
+  // in outputs/missions/) become the mission's points, in the file's order; if it has no points, the vertices of
+  // its first line. Plan route then plans through them. (KML out: the vehicle writes every planned route.)
+  function kmlPoints(text) {
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('not a KML file');
+    const parse = s => (s || '').trim().split(/\s+/).map(t => t.split(',').map(Number))
+      .filter(f => f.length >= 2 && isFinite(f[0]) && isFinite(f[1]) && Math.abs(f[1]) <= 90 && Math.abs(f[0]) <= 180)
+      .map(f => [+f[1].toFixed(7), +f[0].toFixed(7)]);
+    const pts = [], line = [];
+    for (const c of doc.getElementsByTagNameNS('*', 'coordinates')) {
+      const parent = c.parentNode ? c.parentNode.localName : '';
+      if (parent === 'Point') pts.push(...parse(c.textContent).slice(0, 1));
+      else if (parent === 'LineString' && !line.length) line.push(...parse(c.textContent));
+    }
+    return pts.length ? pts : line;
+  }
+  $('#pt-kml').onclick = () => $('#kml-file').click();
+  $('#kml-file').onchange = e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    f.text().then(text => {
+      const pts = kmlPoints(text);
+      if (!pts.length) { toast(`${f.name}: no points in it`, 'bad'); return; }
+      plan = pts; savePlan();
+      if (!['RUNNING', 'STARTING', 'PAUSED'].includes(missionState())) missionCmd('clear', null, true);
+      drawPlan(); fitRoute();
+      toast(`${pts.length} points from ${f.name}. Plan route plans through them.`, 'ok');
+    }).catch(err => toast(`${f.name}: ${err.message}`, 'bad'));
+  };
+
   /** The big view and the swap window: whichever is small is placed exactly over #pip. */
   function layout() {
     if (!map) return;
@@ -832,6 +1011,9 @@
   $('#cn-skip').onclick = () => $('#connect').classList.remove('show');
   const tgSticks = $('[data-key=sticks]');
   setClass(tgSticks, 'on', cfg.sticks); setClass(app, 'sticks-on', cfg.sticks);
+  const tgRtc = $('[data-key=rtc]');
+  setClass(tgRtc, 'on', cfg.rtc);
+  tgRtc.onclick = () => { cfg.rtc = !cfg.rtc; store.set('rtc', cfg.rtc); setClass(tgRtc, 'on', cfg.rtc); rtcBackoff = 0; setCamera(cfg.cam); };
   tgSticks.onclick = () => { cfg.sticks = !cfg.sticks; store.set('sticks', cfg.sticks); setClass(tgSticks, 'on', cfg.sticks); setClass(app, 'sticks-on', cfg.sticks); };
   $$('#set-scale button').forEach(b => {
     setClass(b, 'on', +b.dataset.v === cfg.scale);
@@ -847,8 +1029,13 @@
     setText($('#ms-text'), w.why);
     const t = T();
     setText($('#ms-teensy'), driveFresh() ? (t.connected ? `${(t.st || NO).toLowerCase()}${t.armed ? ', gear ' + (t.gear || NO) : ''}` : 'not found') : NO);
-    setText($('#ms-radio'), driveFresh() && t.connected ? (t.rx ? 'up' : 'LOST') : NO);
-    setText($('#ms-cap'), driveFresh() && t.connected ? `remote ${t.lim}% · DGX ${t.hlim}% · steering ${t.hsteer}%` : NO);
+    // auto_teensy.cpp (RE_UGV_UART/combined): no remote; the Teensy holds a speed with its PID
+    const noRemote = t.fw === 'auto', pid = t.pid || {};
+    setText($('#ms-radio'), driveFresh() && t.connected ? (noRemote ? 'none: the DGX drives (auto_teensy)' : t.rx ? 'up' : 'LOST') : NO);
+    setText($('#ms-cap'), driveFresh() && t.connected ? (noRemote
+      ? `PID ${pid.mode || NO}: target ${pid.tgt || NO} km/h, measured ${pid.kmh || NO} km/h, throttle ${t.thr}% (max ${t.hlim}%)`
+      : `remote ${t.lim}% · DGX ${t.hlim}% · steering ${t.hsteer}%`) : NO);
+    setClass($('#net [data-v=rf]'), 'gone', noRemote);
     setText($('#ms-auto'), driveFresh() ? (D.auto_ready ? 'ready' : (D.auto_problems || []).join('; ') || NO) : NO);
     setText($('#ms-mission'), missionFresh() ? `${M.state.toLowerCase()} · ${M.message}` : NO);
     let bus = NO;
@@ -936,19 +1123,25 @@
     $$('.stick, #gear').forEach(el => setClass(el, 'off', !manualOk && !live));
     const rc = live ? t.remote : null;
     if (live) {
-      knobAt($('#stick-l'), rc ? rc.rotate / 100 : 0, 0);
-      knobAt($('#stick-r'), rc ? rc.steer / 100 : 0, rc ? (rc.gear === 'N' ? rc.speed : rc.thr) / 100 : 0);
+      const n = !!rc && rc.gear === 'N';
+      knobAt($('#stick-l'), n ? rc.rotate / 100 : 0, rc && !n ? rc.thr / 100 : 0);
+      knobAt($('#stick-r'), rc && !n ? rc.steer / 100 : 0, n ? rc.speed / 100 : 0);
       $('#gear').dataset.g = rc ? rc.gear : '';
     } else {
-      const i = inputs();
-      if (!$('#stick-l').classList.contains('active')) knobAt($('#stick-l'), i.rot, 0);
-      if (!$('#stick-r').classList.contains('active')) knobAt($('#stick-r'), i.steer, i.up);
+      const i = inputs(), n = pivot();
+      if (!$('#stick-l').classList.contains('active')) knobAt($('#stick-l'), n ? i.rot : 0, n ? 0 : i.up);
+      if (!$('#stick-r').classList.contains('active')) knobAt($('#stick-r'), n ? 0 : i.steer, n ? i.up : 0);
       $('#gear').dataset.g = gear;
     }
-    const g = $('#gear').dataset.g;
-    setText($('#sr-name'), g === 'N' ? 'PIVOT · STEER' : 'THROTTLE · STEER');
-    setText($('#sr-ch'), g === 'N' ? 'CH3 CH1' : 'CH2 CH1');
-    setText($('#sr-top'), g === 'N' ? 'PIVOT' : g === 'R' ? 'BACK' : 'FWD');
+    const g = $('#gear').dataset.g, n = g === 'N';
+    setClass($('#stick-l'), 'thr', !n); setClass($('#stick-l'), 'rot', n);
+    setClass($('#stick-r'), 'thr', n); setClass($('#stick-r'), 'rot', !n);
+    setText($('#sl-name'), n ? 'PIVOT' : 'THROTTLE'); setText($('#sl-ch'), n ? 'CH4' : 'CH2');
+    setText($('#sl-t'), n ? '' : g === 'R' ? 'BACK' : 'FWD');
+    setText($('#sl-l'), n ? '⟲' : ''); setText($('#sl-r'), n ? '⟳' : '');
+    setText($('#sr-name'), n ? 'PIVOT SPEED' : 'STEER'); setText($('#sr-ch'), n ? 'CH3' : 'CH1');
+    setText($('#sr-t'), n ? 'FAST' : '');
+    setText($('#sr-l'), n ? '' : 'L'); setText($('#sr-r'), n ? '' : 'R');
 
     // the link: lit = what the vehicle is driven over now; the dot = its internet link
     const up = uplink(), rd = remoteDrives();
@@ -1000,12 +1193,15 @@
     if (driveFresh() && t.st === 'GEARCUT') warns.push(['', 'Gear changed with the throttle up: throttle back to stop']);
     if (live && !t.remote && t.rx) warns.push(['', 'The drive Teensy does not report the remote\'s sticks (older firmware)']);
     if (missionFresh() && !v.fix) warns.push(['', 'No GNSS fix']);
-    if (cfg.mode === 'auto' && driveFresh() && D.auto_ready === false) warns.push(['', 'AUTO not calibrated']);
+    if (cfg.mode === 'auto' && driveFresh() && D.auto_ready === false)
+      warns.push(['', T().fw === 'auto' ? 'AUTO: no speed reading (dashboard or GNSS)' : 'AUTO not calibrated']);
     if (busOk() && V.error) warns.push(['bad', `UGV dashboard: ${V.error}`]);
     else if (busOk() && V.lock === 'LOCK') warns.push(['bad', 'UGV dashboard: LOCK']);
     if (busOk() && isNum(V.battery_pct) && V.battery_pct <= 20) warns.push(['bad', `Battery ${Math.round(V.battery_pct)}%`]);
     if (busFresh() && !busOk()) warns.push(['', `No UGV dashboard data: RS485 ${V.bus}`]);
     if (netFresh() && NET.health && NET.health[NET.provider] === false) warns.push(['', `No internet through ${LINK_NAME[NET.provider] || NET.provider}`]);
+    if (rb.open && !rtc && vTier >= 2 && main === 'video')
+      warns.push(['', `Slow link (${Math.round(rb.rtt)} ms): camera ${(1000 / vidMs()).toFixed(vidMs() > 1000 ? 1 : 0)} fps, the controls first`]);
     if (ptzName() && rb.open) {
       if (ptzBad()) warns.push(['bad', ptzWhy()]);
       else if (!ptzFresh() && now() - ptzSince > 4000) warns.push(['', 'No zoom control: restart ipcams.sh on the vehicle']);
@@ -1034,12 +1230,14 @@
     }
     if (ptzName()) ptzShow();
     // the camera: "No video" when frames stop
-    const videoLive = now() - lastFrame < 2000;
+    const videoLive = now() - lastFrame < Math.max(2000, 2.5 * vidMs());
     $('#novideo').style.display = videoLive ? 'none' : '';
     const camName = (CAM_NAME[cfg.cam] || 'Camera').toUpperCase();
     setText($('#nv-text'), rb.open ? `${camName} · NO SIGNAL` : 'NO VIDEO');
     setText($('#nv-sub'), !rb.open ? (cfg.host ? `no link to ${cfg.host}` : 'not connected')
+      : rtc ? `H.264 over WebRTC from ${cfg.host}:${RTC_PORT} (video_relay.sh on the vehicle; opening it takes a second or two)`
       : IPCAM[cfg.cam] ? `${camTopic} · ipcams.launch.py on the vehicle (opening it takes a few seconds)` : camTopic);
+    setClass($('#videowrap'), 'h264', !!rtc && videoLive);
   }
 
   // ---------------- start ----------------

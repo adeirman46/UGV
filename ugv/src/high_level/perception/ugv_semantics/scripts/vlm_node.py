@@ -21,6 +21,7 @@ The safety rules from the plan, in this node:
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -29,6 +30,7 @@ from rclpy.node import Node
 from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile,
                        ReliabilityPolicy, qos_profile_sensor_data)
 from sensor_msgs.msg import CompressedImage, Image
+from std_msgs.msg import String
 from ugv_msgs.msg import TerrainAssessment, TerrainRegion
 
 from ugv_semantics.image_utils import compressed_msg_to_rgb, image_msg_to_rgb, resize_rgb
@@ -72,6 +74,9 @@ class VlmNode(Node):
                              reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pub = self.create_publisher(TerrainAssessment, out_topic, latched)
+        # Every exchange for the operator to read (ugv/tools/semantics/semantics_view.py): the prompts, the model's
+        # answer, the table, or what went wrong.
+        self.pub_debug = self.create_publisher(String, p("debug_topic", "/ugv/semantics/vlm_debug").value, latched)
         if image_topic.endswith("/compressed"):
             self.create_subscription(CompressedImage, image_topic, self._on_compressed,
                                      qos_profile_sensor_data)
@@ -125,6 +130,7 @@ class VlmNode(Node):
                 continue
             self.gate.mark(emb, now)
             result = self.client.assess(rgb, self.mission_context)
+            self._publish_debug(result, reason, dist)
             if result.ok:
                 self._answers += 1
                 self._publish(result.assessment, header, result.latency_s)
@@ -151,6 +157,21 @@ class VlmNode(Node):
         m.stale = False
         self._last_good, self._last_good_t = m, time.monotonic()
         self.pub.publish(m)
+
+    def _publish_debug(self, result, reason: str, dist: float) -> None:
+        answer = (result.raw or "").strip()
+        a = result.assessment
+        msg = {
+            "t": time.time(), "ok": result.ok, "error": result.error, "latency_s": round(result.latency_s, 2),
+            "why_asked": f"{reason}, d={dist:.2f}", "model": self.model_name,
+            "system": getattr(self.client, "system", ""),
+            "user": self.client.user_text(self.mission_context) if hasattr(self.client, "user_text") else "",
+            "answer": answer,
+            "scene": a.scene if a else "", "notes": a.notes if a else "",
+            "regions": [{"label": r.label, "risk": round(float(r.risk), 2), "preferred": bool(r.preferred)}
+                        for r in a.regions] if a else [],
+        }
+        self.pub_debug.publish(String(data=json.dumps(msg)))
 
     def _stale_check(self) -> None:
         if self._last_good is None:

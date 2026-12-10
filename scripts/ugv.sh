@@ -69,9 +69,19 @@ _in_test() {
   heading "1/3  the vehicle's numbers agree (URDF, Nav2, terrain map, FAST-LIO2)"
   python3 "${UGV_PROJECT}/tests/test_geometry_consistency.py"
 
-  heading "2/3  the drive Teensy's firmware (RE_UGV_UART/combined), on a PC (SAFE and DEFAULT)"
+  heading "2/3  the drive Teensy's firmware (RE_UGV_UART: combined/auto_teensy, auto_teensy_safe, and SAFE / DEFAULT), on a PC"
   local fw="${UGV_REPO}/scripts/low_level_control/RE_UGV_UART" bin f
   bin="$(mktemp -d)"
+  local a
+  for a in auto_teensy auto_teensy_safe; do
+    g++ -std=c++17 -Wall -Wextra "${fw}/alt_codes/${a}/test_${a}.cpp" -o "${bin}/${a}" && "${bin}/${a}" | tail -1
+    for f in "${fw}/combined/${a}.cpp" "${fw}/src/${a}.cpp"; do
+      if [ -f "${f}" ]; then
+        if cmp -s "${f}" "${fw}/alt_codes/${a}/${a}.cpp"; then step "${f#"${fw}"/}: the tested file"
+        else warn "${f#"${fw}"/} differs from alt_codes/${a}/${a}.cpp"; fi
+      fi
+    done
+  done
   for v in autonomous_safe autonomous_default; do
     g++ -std=c++17 -Wall -Wextra -DFIRMWARE="\"${v}.cpp\"" \
       "${fw}/alt_codes/combined_teensy/test_autonomous.cpp" -o "${bin}/${v}" && "${bin}/${v}" | tail -1

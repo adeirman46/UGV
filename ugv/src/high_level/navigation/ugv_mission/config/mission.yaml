@@ -15,6 +15,7 @@ mission_node:
     osm_allow_fetch: true                # try Overpass when the area is not cached (needs internet)
     osm_margin_m: 500.0
     spacing_m: 10.0                      # a waypoint every this many metres, besides junctions and turns
+    kml_dir: /workspace/outputs/missions # each planned route as KML (route_<time>.kml, latest.kml): ~/UGV/outputs/missions
     snap_max_m: 60.0                     # a stop further than this from a road gets an off-road leg
 
     # Following the route

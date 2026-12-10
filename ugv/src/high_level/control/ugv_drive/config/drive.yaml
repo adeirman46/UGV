@@ -1,6 +1,18 @@
 # ugv_drive: the operator console and Nav2 -> the drive Teensy (RE_UGV_UART/combined firmware, USB).
 drive_node:
   ros__parameters:
+    # auto: RE_UGV_UART/combined/auto_teensy.cpp (pid_teensy.cpp's speed PID, no remote): the DGX sends
+    #       "C <km/h> <steer %>" (AUTO) / "T <throttle %> <steer %>" (console) and the measured speed "M <km/h>".
+    # remote: alt_codes/combined_teensy/autonomous_safe.cpp (the remote as safety pilot, stick calibration).
+    firmware: auto
+    max_kmh: 5.0                  # AUTO: the fastest Nav2 may make it go (auto_teensy.cpp caps at 8 km/h itself)
+    min_turn_radius_m: 2.0        # the UGV's turning radius at full steering: MEASURE IT (drive a circle at full
+                                  # lock, half its diameter) and set the same in ugv_navigation's nav2.yaml
+    creep_kmh: 1.0                # Nav2 asking to turn on the spot (there is no pivot here): creep round at this
+    steer_sign: 1.0               # -1 if the UGV turns the wrong way
+    reverse_steer_sign: 1.0       # -1 if, backing, it turns the wrong way
+    vehicle_status_topic: /ugv/vehicle/status   # the UGV's dashboard (RS485): the speed when the V6X has no fix
+    bus_timeout_s: 3.0
     # /dev/serial/by-id/usb-Teensyduino_UGV-DRIVE_<serial>-if00 is found by itself ("auto").
     port: auto
     rate_hz: 25.0                 # "D ..." lines; the Teensy drops the DGX after 0.5 s without one

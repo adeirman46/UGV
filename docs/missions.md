@@ -25,7 +25,55 @@ operator stays in charge. The perception and map stages (A–D) are in
 
 Everything else is the plan's: Nav2 Smac + MPPI on the semantic elevation map.
 
-## Who drives
+## The drive: auto_teensy.cpp, the DGX commands the Teensy (2026-12-10)
+
+No remote: the DGX tells the drive Teensy a speed and a steering, and the Teensy holds the speed itself with the
+PID of `pid_teensy.cpp` (tested on the vehicle 2026-12-07). `ugv_drive` (drive.yaml `firmware: auto`):
+
+```
+Nav2 /cmd_vel (v m/s, w rad/s)
+  -> speed  = v x 3.6 km/h (at most max_kmh, 5)          sign: + gear D, - gear R
+  -> steer  = -100 x (w / v) x min_turn_radius_m  %       the car's curvature, + = right, full travel = the minimum radius
+  -> "C <km/h> <steer %>" 25 times a second   -- USB -->  Teensy: PID  throttle % = KP e + KI sum(e dt) (+ KFF, KD)
+  -> "M <km/h>" each measured speed (V6X GNSS 10 Hz,           e = target - measured, then the UGV frame (UART)
+     else the UGV's RS485 dashboard ~1 Hz)
+console sticks, gear D/R -> "G D|R" + "T <throttle %> <steer %>" (open loop)
+console sticks, gear N   -> "G N" + "P <rotation speed %> <rotate %>" (pivot)   e-stop -> "X"   HOLD -> "C 0 0"
+```
+
+Firmware: `scripts/low_level_control/RE_UGV_UART/combined/auto_teensy.cpp` (+ `usb_names.c`: USB name UGV-DRIVE);
+copy both into `src/` (alone) and `pio run -t upload`. Its own safety, whatever the DGX does: no command for 0.5 s =
+stop; port closed = the radio-lost frame; `X` = throttle 0 at once, gear N; at most 8 km/h, 50 % throttle (PID),
+30 % (sticks), 80 % steering, 30 % rotation speed (pivot, gear N only, never with throttle); a new direction only from a standstill; no speed reading = no PID throttle. Tests:
+`g++ -std=c++17 -Wall -Wextra alt_codes/auto_teensy/test_auto_teensy.cpp -o /tmp/t && /tmp/t` (from RE_UGV_UART).
+
+**Near people: `combined/auto_teensy_safe.cpp`** (flash it in place of `auto_teensy.cpp`: only one of the two in
+`src/`). The same commands and status (plus `safe=1`), so nothing else changes. Its limits (settings at its top):
+
+| | auto_teensy | auto_teensy_safe |
+|---|---|---|
+| speed, autonomy (C) | 8 km/h, both ways | 5 km/h forward, 2 km/h back |
+| throttle, sticks (T) | 30 % | 20 % forward, 12 % back, and a governor: over 4 km/h forward (2 back), measured, the throttle is cut |
+| throttle rise | 20 %/s | 8 %/s (0 → 20 %: 2.5 s); letting go stops as fast as before |
+| autonomy's target speed | at once | rises 1 km/h per s |
+| steering | 80 %, 0.5 s to full | 60 %, 1 s to full, narrowing to 30 % at 5 km/h |
+| pivot (gear N) | 30 % rotation speed | 15 %, rising 5 %/s; the rotate channel 1 s to full |
+
+The governor and the narrowing need a speed reading (the dashboard over RS485, or the GNSS); without one, only the
+throttle ceilings hold. Tests: `alt_codes/auto_teensy_safe/test_auto_teensy_safe.cpp`, the same way.
+
+No throttle calibration is needed (the PID finds the throttle). Two things to measure: `min_turn_radius_m` (drive a
+circle at full lock: half its diameter), and the PID gains, on blocks first (`KP`, `KI` at the top of the firmware).
+Nav2 plans its turns no tighter than `min_turn_radius_m` / the firmware's steering cap: 2.0 / 0.6 = 3.4 m with
+`auto_teensy_safe` (`ugv_navigation/config/nav2.yaml`: MPPI `min_turning_r` and `wz_max`, Smac
+`minimum_turning_radius`, the velocity smoother). Planned at 2.0 m, a goal behind became a 2 m loop the steering
+could not follow, and the UGV swung round on the spot (2026-12-10).
+Nav2 plans as a car (MPPI Ackermann) and never pivots; the pivot is for the console's sticks only.
+
+The sections "Who drives" and "The speed calibration" below are the older path, `firmware: remote`
+(`alt_codes/combined_teensy/autonomous_safe.cpp`, the remote as safety pilot).
+
+## Who drives (firmware: remote)
 
 The Teensy decides, every 22 ms, and the remote always wins:
 
@@ -81,7 +129,7 @@ remote's own sticks (`rgear rthr rsteer rspd rrot`), whoever drives: with the
 console's link on **2.4 GHz** the remote drives and the console shows its
 sticks live.
 
-## The speed calibration ("I have not reverse-engineered speed")
+## The speed calibration ("I have not reverse-engineered speed") (firmware: remote)
 
 You do not need to. The UART frame carries stick positions, not speeds, so
 there is no speed field to find. What autonomy needs is what each stick
@@ -143,6 +191,13 @@ They follow OSM roads, tracks and paths (`ugv_mission/osm.py`), costed for a
 tracked vehicle: tracks and small roads preferred, trunk roads avoided,
 motorways, steps and private ways never. Waypoints go on **every junction and
 every turn**, plus one every *N* metres (the console's "waypoint every").
+
+A stop joins the road at the **closest point on it**, anywhere along a road,
+not at the nearest OSM node: a straight road can have its nodes 90 m apart, and
+a vehicle standing in the middle of one was sent 35 m back to a node "to join
+the road", then forward again past where it stood (2026-12-10). Within 15 m of
+a road a stop just drives onto it; further, an off-road segment goes straight
+to it. The end is the same: the route leaves the road beside the goal.
 
 Roads come from the Overpass API and are cached; **save them before going
 somewhere without signal**:

@@ -1,0 +1,254 @@
+# rviz2 for the whole vehicle: everything autonomy.sh runs, in one window. Opened by autonomy.sh (--no-gui: not).
+#
+#   Overlay     the IMX900 through SAM 3.1: each region the VLM named, tinted by its risk (a panel)
+#   Camera      the IMX900 itself (a panel)
+#   Scan        FAST-LIO2's registered scan (LiDAR + its IMU)
+#   Terrain     elevation_mapping_cupy: height from the LiDAR, colour = the camera's risk
+#               (0 magenta safe .. 1 red keep off; blue = not seen by the camera). Cost: tick it for the final cost
+#   Costmap     /ugv/terrain/costmap, what Nav2 plans on (off by default)
+#   Global costmap  Nav2's (off by default)
+#   Plan        Nav2's path to the mission's current sub-goal (yellow); Goal: that sub-goal (arrow)
+#   Path        where FAST-LIO2 has been (green)
+#   GPS         /odometry/gps: each GNSS fix in the map (navsat_transform; red arrows)
+#   Fused       /odometry/filtered: robot_localization, FAST-LIO2 + V6X heading + GPS (blue arrows)
+#   TF          the frames: map -> odom -> base_link and the sensors
+#
+# Fixed Frame is map (GPS-anchored): the route, the GPS fixes and the terrain line up. The view follows base_link.
+# Empty terrain = no odometry (FAST-LIO2). No GPS arrows = no fix (the console's GNSS figure says why).
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Terrain1
+      Splitter Ratio: 0.5
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 60
+      Color: 80; 80; 80
+      Alpha: 0.25
+      Reference Frame: base_footprint
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Description Topic:
+        Value: /robot_description
+        Durability Policy: Transient Local
+      Alpha: 0.6
+    # FAST-LIO2's deskewed scan in the world frame (camera_init, bridged to odom):
+    # every point (dense_publish_en), ~7 100 a scan. Grey, so the coloured
+    # terrain reads first.
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Scan
+      Enabled: true
+      Topic:
+        Value: /cloud_registered
+        Depth: 1
+        History Policy: Keep Last
+        # RELIABLE. A dense scan is ~340 kB: several UDP fragments on the
+        # loopback, and a best-effort reader drops the whole scan for one lost
+        # fragment — the cloud flickers and thins out.
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Style: Points
+      Size (Pixels): 2
+      Alpha: 0.6
+      # 1 s: ten scans. The MID-360's pattern is non-repetitive, so each scan
+      # lands in the previous ones' gaps; a second of them is what it sees.
+      # The scans are registered (odom), so they stay put while driving.
+      Decay Time: 1
+      Position Transformer: XYZ
+      Color Transformer: FlatColor
+      Color: 200; 200; 200
+    # Height = elevation (LiDAR), colour = risk (camera, through SAM 3.1).
+    - Class: grid_map_rviz_plugin/GridMap
+      Name: Terrain1
+      Enabled: true
+      Topic:
+        Value: /ugv/terrain/grid_map
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Height Transformer: Layer
+      Height Layer: elevation
+      Color Transformer: IntensityLayer
+      Color Layer: risk
+      Use Rainbow: true
+      Invert Rainbow: false
+      Autocompute Intensity Bounds: false
+      Min Intensity: 0
+      Max Intensity: 1
+      Alpha: 0.9
+      Show Grid Lines: false
+      History Length: 1
+    # The final cost on the same surface: max(geometric, semantic), 1 = lethal.
+    - Class: grid_map_rviz_plugin/GridMap
+      Name: Cost
+      Enabled: false
+      Topic:
+        Value: /ugv/terrain/grid_map
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Height Transformer: Layer
+      Height Layer: elevation
+      Color Transformer: IntensityLayer
+      Color Layer: cost
+      Use Rainbow: true
+      Invert Rainbow: false
+      Autocompute Intensity Bounds: false
+      Min Intensity: 0
+      Max Intensity: 1
+      Alpha: 0.9
+      Show Grid Lines: false
+      History Length: 1
+    - Class: rviz_default_plugins/Map
+      Name: Costmap
+      Enabled: false
+      Topic:
+        Value: /ugv/terrain/costmap
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Color Scheme: costmap
+      Alpha: 0.5
+      Draw Behind: true
+    - Class: rviz_default_plugins/Path
+      Name: Path
+      Enabled: true
+      Topic:
+        Value: /path
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+      Color: 25; 255; 120
+      Line Style: Lines
+    - Class: rviz_default_plugins/Image
+      Name: Overlay
+      Enabled: true
+      Topic:
+        Value: /ugv/semantics/overlay
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Normalize Range: true
+    - Class: rviz_default_plugins/Image
+      Name: Camera
+      Enabled: true
+      Topic:
+        Value: /ugv/cam/front/image_raw
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+      Normalize Range: true
+    - Class: rviz_default_plugins/Map
+      Name: Global costmap
+      Enabled: true
+      Topic:
+        Value: /global_costmap/costmap
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Color Scheme: costmap
+      Alpha: 0.4
+      Draw Behind: true
+    - Class: rviz_default_plugins/Path
+      Name: Plan
+      Enabled: true
+      Topic:
+        Value: /plan
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Color: 255; 215; 0
+      Line Style: Billboards
+      Line Width: 0.15
+    - Class: rviz_default_plugins/Pose
+      Name: Goal
+      Enabled: true
+      Topic:
+        Value: /goal_pose
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Color: 255; 215; 0
+      Shape: Arrow
+    - Class: rviz_default_plugins/Odometry
+      Name: GPS
+      Enabled: true
+      Topic:
+        Value: /odometry/gps
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Keep: 50
+      Position Tolerance: 0.5
+      Angle Tolerance: 0.5
+      Shape:
+        Value: Arrow
+        Color: 255; 60; 60
+        Shaft Length: 0.6
+        Head Length: 0.3
+    - Class: rviz_default_plugins/Odometry
+      Name: Fused
+      Enabled: true
+      Topic:
+        Value: /odometry/filtered
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+      Keep: 30
+      Position Tolerance: 0.5
+      Angle Tolerance: 0.3
+      Shape:
+        Value: Arrow
+        Color: 77; 163; 255
+        Shaft Length: 0.8
+        Head Length: 0.3
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Marker Scale: 1
+      Show Names: false
+  Global Options:
+    Background Color: 30; 32; 38
+    Fixed Frame: map
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Current View
+      Target Frame: base_link
+      Distance: 30
+      Pitch: 0.75
+      Yaw: 3.4
+      Focal Point: {X: 0, Y: 0, Z: 0}
+      Near Clip Distance: 0.01
+Window Geometry:
+  Height: 760
+  Width: 1360
+  Displays: {collapsed: false}
+  Overlay: {collapsed: false}
+  Camera: {collapsed: false}

@@ -106,7 +106,7 @@ class OpenAICompatClient:
                 # Media BEFORE text: the order Cosmos-Reason2 was trained on.
                 {"role": "user", "content": [
                     {"type": "image_url", "image_url": {"url": image_url}},
-                    {"type": "text", "text": user_prompt(context)},
+                    {"type": "text", "text": self.user_text(context)},
                 ]},
             ],
             "max_tokens": self.max_tokens,
@@ -122,6 +122,10 @@ class OpenAICompatClient:
                 "json_schema": {"name": "terrain_assessment", "schema": SCHEMA, "strict": True},
             }
         return body
+
+    def user_text(self, context: str = "") -> str:
+        """The user prompt as sent (vlm_node shows it on /ugv/semantics/vlm_debug)."""
+        return user_prompt(context)
 
     def assess(self, rgb: np.ndarray, context: str = "") -> VlmResult:
         t0 = time.monotonic()

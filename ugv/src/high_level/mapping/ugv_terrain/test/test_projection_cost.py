@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from ugv_terrain.cost import CostLimits, fuse, geometric_layers  # noqa: E402
+from ugv_terrain.cost import CostLimits, fuse, semantic_cost, geometric_layers  # noqa: E402
 from ugv_terrain.projection import nearest_per_block, project, segment_hits_box  # noqa: E402
 from ugv_terrain.ros_convert import gridmap_layer, occupancy_data  # noqa: E402
 
@@ -83,10 +83,11 @@ def test_semantics_only_add_and_name_the_water():
     risk[60:70, 30:40] = 0.85                                     # the camera: "water"
     risk[10:20, 10:20] = 0.6                                      # "tall grass", on flat ground
     ok = np.ones_like(valid)
-    cost = fuse(g["geometric_cost"], valid, risk, ok, CostLimits(semantic_unknown_threshold=0.7))
+    lim = CostLimits(semantic_unknown_threshold=0.7)
+    cost = fuse(g["geometric_cost"], valid, risk, ok, lim)
     assert cost[49, 40] == 1.0                                    # the step stays lethal under risk 0
-    assert cost[15, 15] == pytest.approx(0.6)                     # grass: semantic cost on free ground
-    assert cost[65, 35] == pytest.approx(0.85)                    # water: a hazard without geometry
+    assert cost[15, 15] == pytest.approx(0.75 * 0.6 ** 1.5)       # grass: graded semantic cost on free ground
+    assert cost[65, 35] == pytest.approx(0.75 * 0.85 ** 1.5)      # water: a hazard without geometry
     risk[60:70, 30:40] = 0.5                                      # "maybe mud": not enough to know
     cost = fuse(g["geometric_cost"], valid, risk, ok, CostLimits(semantic_unknown_threshold=0.7))
     assert np.isnan(cost[65, 35])
@@ -165,3 +166,14 @@ def test_gridmap_layout_starts_at_max_corner():
     for i in range(rows):
         for j in range(cols):
             assert flat[j * rows + i] == a[rows - 1 - i, cols - 1 - j]
+
+
+def test_semantic_cost_is_graded_and_lethal_only_for_never():
+    """A small puddle (0.2) costs little, mud (0.8) a lot, "never" (>= 0.95) is lethal; and a puddle never costs
+    more than the inflation 0.3 m from a LiDAR obstacle (Nav2: 252 * exp(-3 * 0.3) = 102 of 254, 0.40)."""
+    lim = CostLimits()
+    r = np.array([0.0, 0.2, 0.4, 0.6, 0.8, 0.94, 0.95, 1.0], dtype=np.float32)
+    c = semantic_cost(r, lim)
+    assert c[0] == 0.0 and c[1] < 0.1 and c[6] == 1.0 and c[7] == 1.0
+    assert np.all(np.diff(c) >= 0)                                # more risk, never less cost
+    assert c[1] < 252 * np.exp(-3 * 0.3) / 254 and c[4] < 1.0     # a puddle: under the inflation; mud: not lethal

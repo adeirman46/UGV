@@ -22,6 +22,7 @@ mission runs on the vehicle: a dropped Starlink link does not stop it.
 Commands (/ugv/mission/command, std_msgs/String, JSON):
     {"cmd": "plan", "waypoints": [[lat, lon], ...], "spacing_m": 10,
      "from_vehicle": true}                       route preview -> READY
+    {"cmd": "plan", "kml": "<kml ...>", ...}     the same, the stops from a KML file's points (osm.parse_kml)
     {"cmd": "start"} {"cmd": "pause"} {"cmd": "resume"} {"cmd": "abort"}
     {"cmd": "rth"}                               back along the breadcrumb trail
     {"cmd": "set_home"} {"cmd": "clear"}
@@ -30,6 +31,8 @@ Commands (/ugv/mission/command, std_msgs/String, JSON):
 Out:
     /ugv/mission/status    String JSON, 2 Hz: state, vehicle, progress, sub-goal
     /ugv/mission/geometry  String JSON, on change and every 5 s: waypoints, route, path, trail, home
+    /ugv/mission/route_kml String, the planned route as KML (waypoints in driving order, stops, route lines),
+                           latched; also written to kml_dir (route_<time>.kml and latest.kml)
     /ugv/drive/mode        "AUTO" on start / resume, "HOLD" on pause / abort / done
 """
 
@@ -47,6 +50,7 @@ from geometry_msgs.msg import PoseStamped, TwistWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from sensor_msgs.msg import Imu, NavSatFix
 from std_msgs.msg import String
@@ -104,6 +108,7 @@ class MissionNode(Node):
         self.osm_fetch = p("osm_allow_fetch", True).value
         self.osm_margin = p("osm_margin_m", 500.0).value
         self.spacing = p("spacing_m", 10.0).value
+        self.kml_dir = os.path.expanduser(p("kml_dir", "~/.cache/ugv/missions").value)
         self.snap_max = p("snap_max_m", 60.0).value
         self.lookahead = p("lookahead_m", 8.0).value
         self.radii = list(p("subgoal_radii_m", [6.0, 8.5]).value)
@@ -183,6 +188,8 @@ class MissionNode(Node):
         self.pub_status = self.create_publisher(String, "/ugv/mission/status", 10)
         self.pub_geometry = self.create_publisher(String, "/ugv/mission/geometry", 10)
         self.pub_mode = self.create_publisher(String, "/ugv/drive/mode", 10)
+        self.pub_kml = self.create_publisher(String, "/ugv/mission/route_kml",
+                                             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_timer(1.0 / p("tick_hz", 2.0).value, self._tick)
         self.create_timer(0.5, self._publish_status)
         self.get_logger().info("mission node: waiting for commands on /ugv/mission/command")
@@ -285,7 +292,14 @@ class MissionNode(Node):
         if self.state in ("RUNNING", "STARTING"):
             self._say("a mission is running: pause or abort it first", warn=True)
             return
-        pts = [(float(a), float(b)) for a, b in c.get("waypoints", [])]
+        if c.get("kml"):
+            try:
+                pts = osm.parse_kml(str(c["kml"]))
+            except ValueError as exc:
+                self._say(f"KML: {exc}", warn=True)
+                return
+        else:
+            pts = [(float(a), float(b)) for a, b in c.get("waypoints", [])]
         here = self._fix_ll()
         if c.get("from_vehicle", True) and here:
             pts = [here] + pts
@@ -305,7 +319,8 @@ class MissionNode(Node):
         doc, how = osm.get_area(bbox, self.osm_cache, self.osm_fetch)
         if doc is None:
             notes.append(f"no road data here ({how}): the whole route is off-road")
-            plan = osm.offroad_plan(stops, max(spacing, 25.0))
+            # The operator's spacing, as on roads (this was at least 25 m: 5 m asked gave a waypoint every ~23 m).
+            plan = osm.offroad_plan(stops, max(spacing, 2.0))
         else:
             graph = osm.RoadGraph.from_overpass(doc)
             plan = graph.plan(stops, spacing_m=spacing, snap_max_m=self.snap_max)
@@ -319,6 +334,7 @@ class MissionNode(Node):
         for w in plan.waypoints:
             k = min(range(len(plan.route)), key=lambda i: haversine(plan.route[i], w.ll())) if plan.route else 0
             along.append(cum[k] if plan.route else 0.0)
+        kml_note = self._save_kml(plan, stops)
         with self._lock:
             if self.state != "PLANNING":
                 return
@@ -327,8 +343,27 @@ class MissionNode(Node):
             road, off = self._split(plan)
             self._say(f"route ready: {plan.length_m / 1000:.2f} km ({road / 1000:.2f} on roads, "
                       f"{off / 1000:.2f} off-road), {len(plan.waypoints)} waypoints"
-                      + ("; " + "; ".join(notes) if notes else ""))
+                      + ("; " + "; ".join(notes) if notes else "") + kml_note)
             self._changed()
+
+    def _save_kml(self, plan, stops: List[LatLon]) -> str:
+        """The route as KML: published (latched) on /ugv/mission/route_kml, and written to kml_dir as
+        route_<time>.kml and latest.kml. '' or '; KML <file>' for the status, or why it could not be written."""
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        text = osm.route_kml(plan, f"UGV mission {stamp} ({len(stops)} stops)")
+        self.pub_kml.publish(String(data=text))
+        try:
+            os.makedirs(self.kml_dir, exist_ok=True)
+            name = f"route_{stamp}.kml"
+            for fn in (name, "latest.kml"):
+                tmp = os.path.join(self.kml_dir, fn + ".tmp")
+                with open(tmp, "w") as f:
+                    f.write(text)
+                os.replace(tmp, os.path.join(self.kml_dir, fn))
+            return f"; KML {name}"
+        except OSError as exc:
+            self.get_logger().warn(f"KML not written to {self.kml_dir}: {exc}")
+            return ""
 
     def _cmd_start(self, _c: dict) -> None:
         if self.state not in ("READY", "PAUSED", "DONE", "FAILED") or self.plan is None:

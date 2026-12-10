@@ -95,8 +95,11 @@ the operator sees the *result* — a pose and a plan — not the raw scan.
 
 **TCP head-of-line blocking.** A WebSocket runs over TCP, so a burst of video
 can delay the joystick message queued behind it. Bandwidth is not the only
-reason to keep video and control separate; if latency on `/cmd_vel` ever becomes
-visible, moving video to WebRTC and leaving control on rosbridge is the fix.
+reason to keep video and control separate. Done for the phone (2026-12-10): the IP
+cameras go to the APK as their own H.264 over WebRTC (MediaMTX, `scripts/run/module/video_relay.sh`:
+HTTP 8889 for the WHEP sign-in, 8189 UDP / TCP for the media), control stays on
+rosbridge. The JPEG path remains for the desktop console and as the phone's fallback,
+and slows down with the round trip.
 
 **Silence stops the vehicle.** `ugv_gcs_bridge` sends gear N and throttle 0
 after 0.5 s with no command, and a satellite handover drops the link for a few

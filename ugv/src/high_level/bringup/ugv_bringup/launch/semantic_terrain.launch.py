@@ -80,7 +80,7 @@ def generate_launch_description():
              parameters=[{"robot_description": ParameterValue(
                  Command(["xacro ", urdf]), value_type=str)}]),
         _include("ugv_fcu", "fcu.launch.py", "fcu"),
-        _include("ugv_lidar", "lidar.launch.py", "lidar", {"rviz": "false"}),
+        _include("ugv_lidar", "lidar.launch.py", "lidar", {"rviz": "false", "xfer_format": "1"}),  # FAST-LIO2: CustomMsg
         # names: front. Without it the capture node is named by its index
         # (/ugv/cam/index_0/image_raw), and the semantic nodes, which read
         # /ugv/cam/front/image_raw, wait for frames that never come.

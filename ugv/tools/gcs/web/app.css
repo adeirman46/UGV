@@ -26,6 +26,8 @@
   --pip-w: 164px;
   --pip-h: 92px;
   --act: 44px;
+  --sx: 2px;   /* the sticks: in from the side edges */
+  --sy: 0px;   /* and up from the bottom */
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
@@ -252,9 +254,9 @@ body.demo { background: linear-gradient(180deg, #3f78bd 0%, #86b2dc 47%, #cfdcd2
 /* ---------- virtual thumb sticks ---------- */
 /* Styled like the two gimbals of a normal RC transmitter: square gimbal opening, centre-sprung
    thumb stick with a knurled cap. Mode 2: left = climb/descend + turn, right = forward/back + sideways. */
-.stick { position: absolute; bottom: var(--b); width: var(--stick); height: var(--stick); z-index: 25; touch-action: none; }
-#stick-l { left: calc(var(--l) + 2px); }
-#stick-r { right: calc(var(--r) + 2px); }
+.stick { position: absolute; bottom: calc(var(--b) + var(--sy)); width: var(--stick); height: var(--stick); z-index: 25; touch-action: none; }
+#stick-l { left: calc(var(--l) + var(--sx)); }
+#stick-r { right: calc(var(--r) + var(--sx)); }
 .stick .base { position: absolute; inset: 0; border-radius: 50%;
   background:
     radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .07) 0 22%, transparent 23%),
@@ -512,7 +514,8 @@ body { background: #06090e; }
 
 /* the camera, full size or in the swap window (placed by layout() in app.js) */
 #videowrap { position: absolute; inset: 0; z-index: 0; overflow: hidden; background: radial-gradient(80% 80% at 50% 40%, #121a26 0%, #06090e 100%); }
-#videowrap img, #videowrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border: 0; }
+#videowrap img, #videowrap iframe, #videowrap video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border: 0; }
+#videowrap video { display: none; background: transparent; } #videowrap video.on { display: block; }
 #videowrap img:not([src]), #videowrap img[src=""] { display: none; }
 #videowrap.inpip { z-index: 21; border-radius: 13px; }
 #videowrap.inpip #novideo .nv { font-size: 9px; gap: 4px; } #videowrap.inpip #novideo .nv svg { width: 22px; height: 22px; }
@@ -576,8 +579,10 @@ body { background: #06090e; }
 #zoompad .zgauge i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 3px; background: var(--accent); }
 #zoompad .zgauge[hidden] { display: none; }
 
-/* the remote: the left gimbal only rotates (left / right), the right one is throttle (up only) and steering */
+/* the sticks: a throttle (.thr) moves up only, a direction (.rot) left / right only; which is which goes with the gear */
 .stick.rot .base::after { background: linear-gradient(rgba(255, 255, 255, .16), rgba(255, 255, 255, .16)) center / 74% 1px no-repeat; }
+.stick.thr .base::after { background: linear-gradient(rgba(255, 255, 255, .16), rgba(255, 255, 255, .16)) center / 1px 74% no-repeat; }
+.stick:not(.thr) .unused { display: none; }
 .stick.off .base, .gearsw.off .gtrack { opacity: .45; } .stick.off .knob, .gearsw.off .lever { opacity: .6; }
 .mode-auto .stick, .mode-auto .gearsw, #app:not(.sticks-on) .stick, #app:not(.sticks-on) .gearsw { display: none; }
 
@@ -639,7 +644,7 @@ body { background: #06090e; }
 .camswitch svg { width: 30px; height: 30px; stroke-width: 1.7; }
 .camswitch:active { transform: scale(.92); }
 .legend { left: calc(var(--l) + 86px); }
-.mode-teleop .legend { left: var(--l); bottom: calc(var(--b) + var(--stick) + 10px); }
+.mode-teleop .legend { left: var(--l); bottom: calc(var(--b) + var(--sy) + var(--stick) + 10px); }
 
 /* the toolbar fits 1280-1366 px screens: nothing wraps, nothing changes width with its text */
 .brand { white-space: nowrap; }
@@ -689,6 +694,7 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
 .netseg .up { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 1px;
   box-shadow: 0 0 0 2px rgba(46, 230, 166, .18), 0 0 8px rgba(46, 230, 166, .8); }
 .netseg button.uplink .up { display: block; }
+.netseg button.gone { display: none !important; }
 .netseg button[data-v=rf].on { background: linear-gradient(155deg, #8ccaff, #3b82f6); color: #03172e; }
 
 /* the gimbals: a label above each, like the stickers on the remote */
@@ -705,7 +711,8 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
 .stick .ax { font-size: 9px; }
 
 /* the gear switch SC: D / N / R, a lever in a slot */
-.gearsw { position: absolute; bottom: var(--b); right: calc(var(--r) + 2px + var(--stick) + 14px); width: 54px; height: var(--stick); z-index: 25; }
+.gearsw { position: absolute; bottom: calc(var(--b) + var(--sy)); right: calc(var(--r) + var(--sx) + var(--stick) + 14px); width: 54px;
+  height: var(--stick); z-index: 25; }
 .gearsw .gtrack { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 5px; border-radius: 18px;
   background: linear-gradient(160deg, rgba(40, 48, 60, .55), rgba(8, 11, 16, .62)); border: 1.5px solid rgba(255, 255, 255, .26);
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, .08), inset 0 -10px 24px rgba(0, 0, 0, .45), 0 8px 22px rgba(0, 0, 0, .35); }
@@ -789,4 +796,100 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
   #rotate b { display: block; font-size: 19px; margin-bottom: 8px; }
   #rotate small { display: block; color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 26px; }
   #rotate .estop { min-width: 170px; height: 54px; }
+}
+
+/* ======================================================================================================
+   Phones held sideways (the APK, gcs_phone.sh): ~780-950 x 360-450 CSS px (a Redmi Note 15: 923 x 415).
+   Dec 9 2026, from the phone's screenshots: the toolbar pushed the E-STOP off the screen, the mission panel's
+   buttons were cut off, and the desktop's sizes (a 164 px stick on a 415 px screen) overlapped everything.
+   Here everything is sized for the height; nothing in the toolbar can push the E-STOP out. Tablets (taller than
+   520 px) keep the desktop layout.
+   ====================================================================================================== */
+.modeseg .short { display: none; }
+@media (max-height: 520px) {
+  /* Dec 10 2026: the sticks bigger (a third of the height) and clear of the edges, where a thumb met the phone's
+     frame and the system's back gesture */
+  :root { --stick: clamp(124px, 36vh, 156px); --knob: 54px; --sx: 26px; --sy: 18px;
+    --pip-w: 150px; --pip-h: 86px; --act: 40px; --panel: 262px;
+    --t: calc(var(--it) + 4px); --b: calc(var(--ib) + 6px); --l: calc(var(--il) + 10px); --r: calc(var(--ir) + 10px); }
+
+  /* the toolbar: 36 px high; the status pill gives way, the E-STOP never does */
+  #toolbar { height: 36px; gap: 5px; }
+  .stats, .tb-btn, .bigseg { height: 36px; }
+  .bigseg { padding: 3px; }
+  .bigseg button { padding: 0 8px; font-size: 10.5px; letter-spacing: .05em; }
+  .modeseg svg { display: none; }
+  .modeseg .long { display: none; } .modeseg .short { display: inline; }
+  #pill-state { flex: 0 1 auto; min-width: 0; width: auto; max-width: 150px; height: 32px; padding: 0 10px; font-size: 11.5px; }
+  .stat { padding: 0 6px; gap: 4px; } .stat b { font-size: 12px; } .stat small { min-width: 0; }
+  .estop { flex: none; height: 36px; min-width: 78px; padding: 0 10px; font-size: 12px; }
+
+  /* the heading tape and the warnings, under it, clear of the camera buttons */
+  #tape { top: calc(var(--t) + 40px); }
+  #confirm { top: calc(var(--t) + 42px); }
+  #warnings { top: calc(var(--t) + 96px); max-width: calc(100% - 2 * (var(--l) + 60px)); flex-wrap: wrap; justify-content: center; }
+  .chip { font-size: 10px; padding: 3px 8px 3px 6px; gap: 5px; }
+  .chip svg { width: 11px; height: 11px; }
+
+  /* left edge: the actions; upper left: the camera buttons, smaller */
+  #flytools { top: calc(var(--t) + 46px); gap: 6px; }
+  .act { width: 50px; } .act span { font-size: 9px; }
+  #camtools { left: calc(var(--l) + 56px); top: calc(var(--t) + 46px); gap: 5px; }
+  #camtools button.lbl { width: 46px; height: 40px; gap: 1px; border-radius: 10px; }
+  #camtools button.lbl svg { width: 18px; height: 18px; }
+  #camtools button.lbl small { font-size: 7.5px; letter-spacing: .06em; }
+  #maptools { top: calc(var(--t) + 46px); }
+  .tools button { width: 38px; height: 38px; border-radius: 11px; }
+
+  /* the sticks and the gear switch: their labels are what overlapped the buttons above */
+  .stick .shead, .gearsw .shead { top: -16px; }
+  .shead b { font-size: 8.5px; } .stick .ax { font-size: 8px; }
+  /* the gear switch: the top-right corner, under the toolbar, out of the thumbs' way */
+  .gearsw { width: 48px; height: clamp(108px, 30vh, 132px); top: calc(var(--t) + 60px); bottom: auto; right: calc(var(--r) + 4px); }
+  .gearsw button { font-size: 15px; }
+  .mode-teleop #zoompad { right: calc(var(--r) + 64px); }
+  .mode-teleop #maptools { right: calc(var(--r) + 64px); }
+
+  /* the swap window and the messages above it */
+  #pip { border-radius: 11px; }
+  .toast { font-size: 11px; padding: 6px 11px; }
+  #toasts { bottom: calc(var(--b) + var(--pip-h) + 10px); }
+  .legend { display: none !important; }        /* the mission panel has its own */
+
+  /* the zoom camera's lens pad: a row under the toolbar, at the right */
+  #zoompad { top: calc(var(--t) + 44px); }
+  #zoompad button { width: 40px; height: 36px; }
+
+  /* the mission panel: all of it reachable. The long hint goes; what does not fit scrolls, the buttons stay */
+  #plan { top: calc(var(--t) + 44px); padding: 9px 10px; gap: 6px; border-radius: 14px; overflow-y: auto; }
+  #p-hint { display: none; }
+  .ph h3 { font-size: 11.5px; }
+  .ptools button { width: 32px; height: 28px; }
+  .stepper > div { height: 30px; }
+  .plegend { font-size: 9px; gap: 2px 8px; }
+  .mstatus { padding: 5px 8px; font-size: 10.5px; }
+  .pbtns .btn { height: 34px; font-size: 11px; }
+  #plan-tab { height: 38px; }
+
+  /* in autonomous, with the panel open: the tape, the warnings and the toasts centred left of it */
+  .mode-auto:not(.plan-hidden) #tape { left: calc((100% - var(--panel) - 24px) / 2); }
+  .mode-auto:not(.plan-hidden) #warnings { left: calc((100% - var(--panel) - 24px) / 2);
+    max-width: calc(100% - var(--panel) - 24px - 2 * (var(--l) + 60px)); }
+
+  /* sheets and drawers: scroll instead of running off the bottom */
+  #modesheet { left: calc(var(--l) + 160px); max-height: calc(100% - var(--t) - 52px); overflow-y: auto; }
+  #settings { width: min(340px, 70vw); }
+}
+/* very small phones (~640-760 px wide): the pill shows only its dot */
+@media (max-height: 520px) and (max-width: 760px) {
+  #pill-state { max-width: 44px; } #pill-state span, #pill-state .chev { display: none; }
+}
+
+/* Tablets with the APK (touch, taller than a phone): the same, at their size: big sticks clear of the edges, the gear
+   switch in the top-right corner (the lens pad and the map buttons move left of it) */
+@media (pointer: coarse) and (min-height: 521px) {
+  :root { --stick: clamp(170px, 26vh, 210px); --knob: 70px; --sx: 34px; --sy: 26px; }
+  .gearsw { width: 58px; height: 168px; top: calc(var(--t) + 70px); bottom: auto; right: calc(var(--r) + 6px); }
+  .mode-teleop #zoompad { right: calc(var(--r) + 80px); }
+  .mode-teleop #maptools { right: calc(var(--r) + 80px); }
 }

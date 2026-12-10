@@ -11,6 +11,11 @@ The plan's rules, as code:
   * Final cost = max(geometric, semantic). The semantic layer can only ADD:
     a VLM that calls a log "trail" cannot make the log's cell cheaper than its
     height already made it.
+  * The semantic cost is GRADED from the VLM's risk (semantic_cost): a small
+    risk costs little, a hazard a lot, and only "never" (semantic_lethal_risk)
+    is lethal. With the risk as the cost 1:1, a puddle at 0.8 cost more than
+    driving 0.3 m from a parked vehicle (the inflation's cost there), and the
+    planner chose the vehicle (2026-12-10). Geometry is what stops collisions.
   * No LiDAR return is UNKNOWN (NaN), not free — still water often returns
     nothing. Such a cell takes its semantic cost only when the camera calls it
     a hazard at least `semantic_unknown_threshold` bad; otherwise it stays unknown.
@@ -38,6 +43,11 @@ class CostLimits:
     roughness_window_cells: int = 2
     cost_exponent: float = 2.0            # cost = ratio^2: half the limit costs 0.25
     semantic_unknown_threshold: float = 0.7
+    # semantic cost = semantic_weight * risk ** semantic_exponent; lethal from semantic_lethal_risk.
+    # risk 0.2 (a small puddle) -> 0.07, 0.4 -> 0.19, 0.6 -> 0.35, 0.8 (mud) -> 0.54, >= 0.95 -> 1.0
+    semantic_weight: float = 0.75
+    semantic_exponent: float = 1.5
+    semantic_lethal_risk: float = 0.95
 
 
 def _ndi(xp):
@@ -105,11 +115,20 @@ def geometric_layers(elevation, valid, resolution: float, lim: CostLimits) -> Di
             "geometric_cost": geo}
 
 
+def semantic_cost(risk, lim: CostLimits):
+    """The VLM's risk (0..1) as cost: graded, lethal only from semantic_lethal_risk."""
+    xp = array_module(risk)
+    r = xp.clip(xp.nan_to_num(risk, nan=0.0), 0.0, 1.0)
+    graded = lim.semantic_weight * r ** lim.semantic_exponent
+    return xp.where(r >= lim.semantic_lethal_risk, 1.0, xp.minimum(graded, 1.0)).astype(xp.float32)
+
+
 def fuse(geometric, valid, risk, risk_ok, lim: CostLimits):
     """max(geometric, semantic) where there is geometry; the semantic hazard
     alone where there is none and it is bad enough; NaN (unknown) otherwise."""
     xp = array_module(geometric)
-    sem = xp.where(risk_ok, risk, 0.0)
+    sc = semantic_cost(risk, lim)
+    sem = xp.where(risk_ok, sc, 0.0)
     both = xp.maximum(xp.nan_to_num(geometric, nan=0.0), sem)
     hazard = ~valid & risk_ok & (risk >= lim.semantic_unknown_threshold)
-    return xp.where(valid, both, xp.where(hazard, risk, xp.float32(np.nan))).astype(xp.float32)
+    return xp.where(valid, both, xp.where(hazard, sc, xp.float32(np.nan))).astype(xp.float32)

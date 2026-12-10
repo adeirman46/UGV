@@ -101,7 +101,10 @@ def _setup(context, *args, **kwargs):
         name='ugv_lidar_health',
         output='screen',
         parameters=[params],
-        remappings=[('points', '/livox/lidar'), ('imu', '/livox/imu')],
+        # CustomMsg (xfer_format 1, for FAST-LIO2) is not a PointCloud2: then the health node counts FAST-LIO2's
+        # undistorted copy of the scan instead (no points there = the LiDAR, or FAST-LIO2, is not working).
+        remappings=[('points', '/livox/lidar' if LaunchConfiguration('xfer_format').perform(context) != '1'
+                     else '/cloud_registered_body'), ('imu', '/livox/imu')],
     ))
 
     want_rviz = LaunchConfiguration('rviz').perform(context) == 'true'

@@ -29,6 +29,16 @@ def find_port(port: str) -> Optional[str]:
     return found[0] if found else None
 
 
+def unnamed_teensy_hint() -> str:
+    """'' or why the drive Teensy is not found although a Teensy is on USB: one with the default name
+    (Teensyduino_USB_Serial) runs a build without usb_names.c (2026-12-10: auto_teensy.cpp flashed alone)."""
+    others = sorted(glob.glob("/dev/serial/by-id/*Teensyduino_USB_Serial*"))
+    if not others:
+        return ""
+    return (f"a Teensy with the default USB name is on {others[0]}: flash combined/usb_names.c together with the "
+            "firmware (both in RE_UGV_UART/src/), so it is UGV-DRIVE")
+
+
 class TeensyLink:
     def __init__(self, port: str = "auto", on_line: Optional[Callable[[str], None]] = None,
                  log: Optional[Callable[[str], None]] = None, on_connect: Optional[Callable[[], None]] = None):
@@ -40,6 +50,7 @@ class TeensyLink:
         self.status: Optional[TeensyStatus] = None
         self.status_t = 0.0
         self.banner = ""
+        self.hint = ""             # why no drive Teensy, when a Teensy is there under another name
         self.replies: Deque[str] = deque(maxlen=50)
         self._ser = None
         self._lock = threading.Lock()
@@ -120,6 +131,10 @@ class TeensyLink:
                 if time.monotonic() >= next_try:
                     if not self._open():
                         next_try = time.monotonic() + 1.0
+                        hint = unnamed_teensy_hint() if self.port_arg in ("", "auto") else ""
+                        if hint and hint != self.hint:
+                            self.log(f"no UGV-DRIVE Teensy; {hint}")
+                        self.hint = hint
                 time.sleep(0.05)
                 continue
             try:

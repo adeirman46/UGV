@@ -34,7 +34,7 @@ what the vehicle is driven over right now. Changing it asks first (slide to conf
 
 | | |
 |---|---|
-| **TELEOPERATION** | the camera full screen and the remote, as `sbus_to_uart` reads it from the radio: the left gimbal rotates (CH4, left / right), the right one is the throttle, up from the middle only (CH2; in N the rotation speed, CH3) and the steering (CH1), and the gear switch D / N / R (SC, CH7) between them. Keys: `W` throttle, `A` `D` steer, `Q` `E` rotate, `1` `2` `3` = D N R; or a gamepad, or the TX16S on USB. A gear change with the throttle up stops the vehicle until the throttle is back at stop, as with the remote. Hold / Remote on the left |
+| **TELEOPERATION** | the camera full screen and two sticks. Gear D or R: the left stick is the throttle (up from the middle only), the right one the steering. Gear N pivots, the sticks swapped: the left one turns it (left / right), the right one is how fast (up only). The gear switch D / N / R sits between the sticks on a desktop, in the top-right corner on a phone or tablet. Keys: `W` throttle, `A` `D` steer, `Q` `E` pivot, `1` `2` `3` = D N R; or a gamepad, or the TX16S on USB. On a slow link the camera slows down (down to one frame every 2 s, and one step more while a stick is held) so the commands and the vehicle's state go first. Hold / Remote on the left |
 | **AUTONOMOUS** | the map full screen and the **MISSION** panel: click points, *Plan route*, *Start mission*. Each stretch follows OpenStreetMap roads where they exist (blue, a waypoint at every junction and turn), and the vehicle's own off-road planner where they don't (dashed amber). Start / Pause, Home, Stop on the left. The panel hides to the right edge (`›`, or `M`); then the camera buttons show as in teleoperation, and a MISSION tab at the bottom right brings it back |
 
 Top right: GNSS accuracy (CUAV V6X + NEO 3 Pro), the UGV's gear and speed, its battery, link delay, clock,
@@ -47,10 +47,14 @@ the remote.
 
 The round button at the top left switches camera (`C`): **front** (the CCTV IP camera on the rear hoop, looking
 forward over the vehicle), **rear** (the rear IP camera), **zoom** (the zoom camera) and **imx900** (the autonomy
-camera itself, `--camera-topic`); SAM 3.1's terrain risk over the IMX900 is in the settings (Camera, Source). The IP
-cameras are decoded on the DGX and sent as JPEG like the rest (`ugv_camera/ipcams.launch.py`, cameras `cctv`, `rear`
-and `zoom`): this window cannot play their H.264 / H.265, and each camera is opened only while it is shown, so the
-first frame takes a few seconds. The Dahua cameras' logins go in
+camera itself, `--camera-topic`); SAM 3.1's terrain risk over the IMX900 is in the settings (Camera, Source). On the
+phone (the APK, or a phone's browser) the IP cameras come as their own H.264 over WebRTC: MediaMTX on the vehicle
+relays them untouched (`scripts/run/module/video_relay.sh`, started by `autonomy.sh`; ports 8889 and 8189), 20-30 fps
+in 1.1-1.6 Mbit/s, on a connection of its own, not in front of the sticks. This desktop window cannot play H.264
+(Qt WebEngine), and the phone falls back too (on a round trip over 1 s, or when WebRTC fails, trying again 30 s
+later): there the IP cameras are decoded on the DGX and sent as JPEG like the rest (`ugv_camera/ipcams.launch.py`,
+cameras `cctv`, `rear` and `zoom`), each opened only while it is shown, so the first frame takes a few seconds. The
+settings' "Video as H.264" turns WebRTC off. The Dahua cameras' logins go in
 `ugv/src/high_level/sensing/ugv_camera/config/ipcams.local.yaml` (not in git). They are on 192.168.8.x on the DGX's
 Ethernet port, so the DGX needs an address there (192.168.8.150/24 in its `pindad-bridge` profile) or the gateway
 switcher's routes; `ipcams.yaml` says how. The camera buttons change only which camera is shown. The small window at the bottom swaps

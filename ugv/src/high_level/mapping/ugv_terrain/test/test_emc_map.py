@@ -173,7 +173,7 @@ def test_semantics_land_on_the_side_the_camera_saw_them():
     assert r[_cell(m, 6.0, -2.0)] == pytest.approx(0.1, abs=0.02)
     assert not np.isfinite(r[_cell(m, -6.0, 0.0)])                    # behind: never seen
     c = m.layers()["cost"]
-    assert c[_cell(m, 6.0, 2.0)] == pytest.approx(0.9, abs=0.02)      # max(geometric ~0, 0.9)
+    assert c[_cell(m, 6.0, 2.0)] == pytest.approx(0.75 * 0.9 ** 1.5, abs=0.02)   # max(geometric ~0, semantic_cost(0.9))
 
 
 def test_semantics_can_only_add_cost():
@@ -204,7 +204,7 @@ def test_water_without_returns_is_unknown_unless_the_camera_calls_it_a_hazard():
     risk = np.full((480, 640), 0.85, dtype=np.float32)
     for _ in range(2):
         m.input_risk(risk, (320.0, 320.0, 320.0, 240.0), "plumb_bob", (), _camera(), ground_z=0.0)
-    assert m.layers()["cost"][_cell(m, 6.0, 0.0)] == pytest.approx(0.85, abs=0.02)
+    assert m.layers()["cost"][_cell(m, 6.0, 0.0)] == pytest.approx(0.75 * 0.85 ** 1.5, abs=0.02)
 
 
 def test_the_footprint_starts_known():
