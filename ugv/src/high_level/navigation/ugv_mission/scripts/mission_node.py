@@ -47,24 +47,25 @@ from typing import List, Optional, Tuple
 
 import rclpy
 from geometry_msgs.msg import PoseStamped, TwistWithCovarianceStamped
-from nav_msgs.msg import OccupancyGrid, Odometry
+from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
-from sensor_msgs.msg import Imu, NavSatFix
-from std_msgs.msg import String
+from sensor_msgs.msg import Imu, NavSatFix, PointCloud2
+from std_msgs.msg import Float32, String
 from tf2_ros import Buffer, TransformListener
 
 from ugv_mission import osm
 from ugv_mission.geo import GeoFrame, LatLon, densify, haversine, offset, simplify_ll
 from ugv_mission.grid_planner import TerrainMemory, astar
-from ugv_mission.subgoal import Costmap, RouteTracker, StuckDetector, select
+from ugv_mission.subgoal import (Costmap, RouteTracker, SmoothAnchor, StuckDetector, TrackAligner,
+                                 pivot_clear, route_window, select)
 
 try:
-    from nav2_msgs.action import NavigateToPose
+    from nav2_msgs.action import FollowPath, NavigateToPose
 except ImportError:  # pragma: no cover - Nav2 is in the image; this keeps planning usable without it
-    NavigateToPose = None
+    FollowPath = NavigateToPose = None
 try:
     from geographic_msgs.msg import GeoPoint
     from robot_localization.srv import FromLL
@@ -115,6 +116,77 @@ class MissionNode(Node):
         self.goal_tol = p("goal_tolerance_m", 2.5).value
         self.resend_dist = p("resend_dist_m", 1.5).value
         self.resend_s = p("resend_s", 5.0).value
+        self.resend_min_s = p("resend_min_s", 2.0).value
+        self.stick = p("subgoal_stick", 0.4).value
+        self.detour_min_s = p("detour_min_s", 5.0).value
+        # follow: the route itself goes to the controller (Nav2 follow_path, MPPI), which drives along it and
+        # round what is on it; subgoal: a pose 6-8 m ahead to NavigateToPose (Smac plans, MPPI drives) each tick.
+        self.drive_by = p("drive_by", "follow").value
+        # The route lives in map (GPS); the vehicle is followed in odom (LiDAR odometry, smooth) through a
+        # low-passed map -> odom: see SmoothAnchor. anchor_tau_s 0 = the raw transform, as before.
+        self.odom_frame = p("odom_frame", "odom").value
+        # Turning on the spot to face the route first (a tracked vehicle can; the controller drives like a car):
+        # when the route leaves more than align_start_deg from the heading, at a standstill, with nothing lethal
+        # in the circle the hull sweeps. 2026-12-10: the route left 85-110 deg to the right, the controller found
+        # no forward way in its 1.5 s, crept at 0.1 m/s and gave up every 10 s.
+        self.align_start = math.radians(p("align_start_deg", 35.0).value)
+        self.align_done = math.radians(p("align_done_deg", 12.0).value)
+        self.align_power = float(p("align_power", 1.0).value)        # x the drive's pivot_max_pct
+        self.align_sweep = float(p("align_sweep_m", 1.6).value)      # the hull's corner radius (1.51, spec sheet) + margin
+        self.align_timeout = float(p("align_timeout_s", 40.0).value)
+        self.aligning = False
+        self.align_flip = 1.0          # -1 if + turned it right: learned from the first seconds, kept
+        self.t_align = 0.0
+        self.align_err0 = 0.0
+        self.align_checked = False
+        snap = p("anchor_snap_m", 10.0).value
+        self.anchor = SmoothAnchor(p("anchor_tau_s", 60.0).value, snap)
+        # The heading. "track" (2026-12-10): from the vehicle's own track, its GPS fixes laid against its LiDAR
+        # odometry (TrackAligner), no compass; until it has driven track_min_m it drives straight ahead, the way it
+        # points, to learn it. "compass": the V6X's, through robot_localization's map -> odom (it read ~100 deg off
+        # on the steel hull, and the route then lay to the side of a vehicle that faced straight down it).
+        self.heading_source = p("heading_source", "compass").value
+        self.heading_disagree = math.radians(p("heading_disagree_deg", 30.0).value)   # compass vs track: warn, no pivot
+        self.heading_warned = False
+        self.aligner = TrackAligner(p("track_min_m", 8.0).value, p("track_keep_m", 60.0).value)
+        self.track_anchor = SmoothAnchor(p("track_tau_s", 10.0).value, snap)
+        self.learn_from: Optional[Tuple[float, float, float]] = None   # odom pose where the straight run began
+        self.learn_max_m = p("learn_max_m", 25.0).value
+        self.follow_window = p("follow_window_m", 25.0).value
+        self.follow_resend_s = p("follow_resend_s", 1.0).value
+        self.follow_controller = p("follow_controller_id", "FollowPath").value
+        self.vision_controller = p("vision_controller_id", "FollowVision").value
+        # follow_source vision: the road SAM sees (vision_path_node) goes to the controller while it is fresh
+        # and long enough; the route otherwise. The route still decides the way (the vision node's goal).
+        self.follow_source = p("follow_source", "vision").value
+        self.vision_max_age = p("vision_max_age_s", 1.0).value
+        self.vision_min_m = p("vision_min_m", 4.0).value
+        self.vision_resend_s = p("vision_resend_s", 0.5).value
+        # Hysteresis between the camera's road and the GPS route (2026-12-14 "patah-patah", "no road seen ahead"
+        # flickering: every switch was a new goal for another controller and a brake). On the camera: a fresh
+        # but short path (cut before something) is still followed; the route only after vision_grace_s without a
+        # usable one. Back to the camera after vision_return_s of good ones.
+        self.vision_grace_s = p("vision_grace_s", 2.0).value
+        self.vision_return_s = p("vision_return_s", 1.0).value
+        self.vision_short_min_m = p("vision_short_min_m", 0.5).value
+        self.vision_bad_since = None
+        self.vision_good_since = None
+        self.vision_path: Optional[Path] = None
+        self.vision_t = 0.0
+        self.follow_src = ""                       # what went to the controller last: "vision" / "route"
+        self.odom_max_speed = p("odom_max_speed_mps", 6.0).value   # faster is FAST-LIO2 lost, not driving
+        # No LiDAR scan for this long while driving: stop (it is the only obstacle check; 2026-12-14 its driver
+        # lost its UDP port to Nav2 at start-up and the stack ran without it). 0 = off.
+        self.lidar_max_age = p("lidar_max_age_s", 1.5).value
+        self.t_lidar = 0.0
+        from rclpy.qos import qos_profile_sensor_data
+        self.create_subscription(PointCloud2, p("lidar_topic", "/livox/lidar").value,
+                                 lambda _m: setattr(self, "t_lidar", time.monotonic()), qos_profile_sensor_data)
+        self.align_yaw_odom: Optional[float] = None   # turning on the spot to this odom yaw (the vision path's)
+        self._odom_prev = None
+        self.sent_route = None
+        self.t_abort = 0.0
+        self.t_detour = 0.0
         self.stuck_window = p("stuck_window_s", 40.0).value
         self.stuck_progress = p("stuck_progress_m", 1.5).value
         self.blocked_radius = p("blocked_radius_m", 4.0).value
@@ -163,6 +235,8 @@ class MissionNode(Node):
 
         self.nav = ActionClient(self, NavigateToPose, p("nav_action", "navigate_to_pose").value) \
             if NavigateToPose else None
+        self.follow = ActionClient(self, FollowPath, p("follow_action", "follow_path").value) \
+            if FollowPath else None
         self.goal_handle = None
         self.nav_active = False
         self.nav_last = ""
@@ -177,6 +251,7 @@ class MissionNode(Node):
         self.create_subscription(NavSatFix, p("fix_topic", "/ugv/gnss/fix").value, self._on_fix, 10)
         self.create_subscription(Imu, p("imu_topic", "/ugv/imu/data").value, self._on_imu, 10)
         self.create_subscription(Odometry, p("odom_topic", "/odometry/filtered").value, self._on_odom, 10)
+        self.create_subscription(Odometry, p("gps_odom_topic", "/odometry/gps").value, self._on_gps_odom, 10)
         # The speed shown to the operator: the CUAV V6X's (EKF2: IMU + NEO 3 Pro GNSS), else the odometry's.
         self.create_subscription(TwistWithCovarianceStamped, p("velocity_topic", "/ugv/fcu/velocity").value,
                                  self._on_fcu_velocity, 10)
@@ -191,7 +266,13 @@ class MissionNode(Node):
         self.pub_kml = self.create_publisher(String, "/ugv/mission/route_kml",
                                              QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_timer(1.0 / p("tick_hz", 2.0).value, self._tick)
+        self.pub_pivot = self.create_publisher(Float32, "/ugv/drive/pivot", 10)
+        # The exact path handed to the controller (rviz "Route followed"; what to look at when it will not go).
+        self.pub_follow = self.create_publisher(Path, "/ugv/mission/follow_path", 2)
+        self.create_subscription(Path, p("vision_path_topic", "/ugv/vision/path").value, self._on_vision_path, 2)
+        self.create_timer(0.1, self._pivot_tick)
         self.create_timer(0.5, self._publish_status)
+        self.create_timer(0.5, self._publish_route_ahead)
         self.get_logger().info("mission node: waiting for commands on /ugv/mission/command")
 
     # ── small things ────────────────────────────────────────────────────────
@@ -221,7 +302,49 @@ class MissionNode(Node):
         except Exception:  # noqa: BLE001 — any TF failure: not now
             return None
 
+    def _anchor_tf(self) -> Optional[Tf2D]:
+        """map -> odom: from the GPS track (heading_source track) or the compass's, low-passed; None until known."""
+        v = self.track_anchor.value if self.heading_source == "track" else self.anchor.value
+        return Tf2D(*v) if v else None
+
+    def _update_anchor(self) -> None:
+        now = time.monotonic()
+        sol = self.aligner.solve()                     # always: in compass mode, the cross-check
+        if sol is not None:
+            first = self.track_anchor.value is None
+            self.track_anchor.update(sol, now)
+            if first:
+                self._say(f"heading from the GPS track: {self.aligner.track_length():.0f} m driven, "
+                          f"fit {self.aligner.last_rms:.1f} m")
+        cur = self._lookup(self.map_frame, self.odom_frame)
+        if cur is not None:
+            self.anchor.update((cur.x, cur.y, cur.yaw), now)
+
+    def _heading_gap(self) -> Optional[float]:
+        """Compass (map -> odom) against the GPS track, radians; None until the track has one."""
+        a, t = self.anchor.value, self.track_anchor.value
+        if a is None or t is None:
+            return None
+        d = a[2] - t[2]
+        return math.atan2(math.sin(d), math.cos(d))
+
+    def _track_heading(self) -> Optional[float]:
+        """The vehicle's compass heading from the GPS track (None until known)."""
+        a = self.track_anchor.value
+        ob = self._lookup(self.odom_frame, self.base_frame) if a else None
+        if a is None or ob is None:
+            return None
+        return (90.0 - math.degrees(a[2] + ob.yaw)) % 360.0
+
     def _robot(self) -> Optional[Tuple[float, float, float]]:
+        """The vehicle in map: its odometry pose through the low-passed map -> odom, so the GPS's wander does
+        not move it about along the route; straight from TF without an anchor."""
+        a = self._anchor_tf()
+        if a is not None:
+            ob = self._lookup(self.odom_frame, self.base_frame)
+            if ob is not None:
+                x, y = a.apply((ob.x, ob.y))
+                return (x, y, ob.yaw + a.yaw)
         t = self._lookup(self.map_frame, self.base_frame)
         return (t.x, t.y, t.yaw) if t else None
 
@@ -252,6 +375,24 @@ class MissionNode(Node):
         if q.w == 0 and q.x == 0 and q.y == 0 and q.z == 0:
             return
         self.heading = (90.0 - math.degrees(yaw_of(q))) % 360.0     # ENU yaw -> compass
+
+    def _on_gps_odom(self, m: Odometry) -> None:
+        """Each GPS fix (map: east-north) with the odometry pose of its moment: the track the heading comes from.
+        Driving by hand teaches it too."""
+        try:
+            t = self.tf.lookup_transform(self.odom_frame, self.base_frame, Time.from_msg(m.header.stamp))
+        except Exception:  # noqa: BLE001 — not buffered for that stamp: the latest
+            try:
+                t = self.tf.lookup_transform(self.odom_frame, self.base_frame, Time())
+            except Exception:  # noqa: BLE001
+                return
+        o = Tf2D.from_msg(t)
+        with self._lock:
+            if self.aligner.pairs:
+                last = self.aligner.pairs[-1][0]
+                if math.hypot(o.x - last[0], o.y - last[1]) > 20.0:      # the odometry restarted: start over
+                    self.aligner.pairs.clear()
+            self.aligner.add((o.x, o.y), (m.pose.pose.position.x, m.pose.pose.position.y))
 
     def _on_odom(self, m: Odometry) -> None:
         if time.monotonic() - self.t_fcu_speed > 1.0:
@@ -388,6 +529,7 @@ class MissionNode(Node):
             self.frame = frame
             self.memory = TerrainMemory(self.memory.res, self.lethal)
             self.avoid, self.leg, self.no_way_ticks = [], 0, 0
+            self.learn_from = None
             segs = self.plan.segments or [("offroad", [self.plan.route[0], self.plan.route[-1]])]
             self.segments_xy = [(kind, [frame.to_map(q) for q in pts]) for kind, pts in segs]
             self.seg_len = [sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
@@ -444,6 +586,7 @@ class MissionNode(Node):
         self._say("paused")
 
     def _cmd_resume(self, _c: dict) -> None:
+        self.learn_from = None
         if self.state != "PAUSED" or not self.route_xy and not self.path_xy:
             self._say("nothing to resume", warn=True)
             return
@@ -597,6 +740,7 @@ class MissionNode(Node):
         j = i
         while j < len(self.route_xy) - 1 and cum[j] - cum[i] < 30.0:
             j += 1
+        self.t_detour = time.monotonic()
         path, how = astar(self.memory, robot[:2], self.route_xy[j], margin_m=40.0)
         if path is None:
             self._say(f"blocked and no detour: {how}", warn=True)
@@ -612,7 +756,8 @@ class MissionNode(Node):
         m = self.costmap_msg
         if m is None:
             return None
-        to_map = self._lookup(self.map_frame, m.header.frame_id)
+        to_map = self._anchor_tf() if m.header.frame_id == self.odom_frame else None
+        to_map = to_map or self._lookup(self.map_frame, m.header.frame_id)
         if to_map is None:
             return None
         info = m.info
@@ -627,12 +772,55 @@ class MissionNode(Node):
                 robot = self._robot()
                 if self._kind() == "offroad":
                     self._replan_offroad("new obstacle on the path")
-                elif robot is not None:
+                elif robot is not None and self.drive_by != "follow" \
+                        and time.monotonic() - self.t_detour > self.detour_min_s:
                     self._detour(robot)                    # a road blocked (a fallen tree): round it, then back on
         return cm, to_map
 
+    def _odom_sane(self) -> bool:
+        """False when the odometry (FAST-LIO2) moved faster than this vehicle can: on 2026-12-13 the LiDAR's
+        scans came empty for a while, FAST-LIO2 ran on its IMU alone and its pose went 100 km away. Then the
+        route, the costmap and the vision path in odom are all wrong: stop, rather than drive on them."""
+        ob = self._lookup(self.odom_frame, self.base_frame)
+        now = time.monotonic()
+        if ob is None:
+            return True
+        prev, self._odom_prev = self._odom_prev, (ob.x, ob.y, now)
+        if prev is None or now - prev[2] <= 0:
+            return True
+        v = math.hypot(ob.x - prev[0], ob.y - prev[1]) / (now - prev[2])
+        if v <= self.odom_max_speed:
+            return True
+        if self.state in ("RUNNING", "STARTING"):
+            self.state = "PAUSED"
+            self._cancel_nav()
+            self._request_mode("HOLD")
+            self._say(f"stopped: the LiDAR odometry jumped ({v:.0f} m/s), FAST-LIO2 has lost track. Restart the "
+                      "stack (./scripts/run/system/restart.sh --no-flash) and keep the LiDAR uncovered", warn=True)
+        return False
+
+    def _lidar_ok(self) -> bool:
+        """False (and the vehicle stopped) when the LiDAR has been silent for lidar_max_age_s while driving."""
+        if self.lidar_max_age <= 0 or self.state not in ("RUNNING", "STARTING"):
+            return True
+        age = time.monotonic() - self.t_lidar if self.t_lidar else math.inf
+        if age <= self.lidar_max_age:
+            return True
+        self.state = "PAUSED"
+        self._cancel_nav()
+        self._request_mode("HOLD")
+        self._say("stopped: no LiDAR scan for " + (f"{age:.0f} s" if math.isfinite(age) else "the whole run")
+                  + " (no obstacle check). Restart the stack (./scripts/run/system/restart.sh --no-flash); "
+                  "it says if the LiDAR's ports were taken", warn=True)
+        return False
+
     def _tick(self) -> None:
         with self._lock:
+            self._update_anchor()                  # always, so it has settled by the time a mission starts
+            if not self._odom_sane():
+                return
+            if not self._lidar_ok():
+                return
             if self.state != "RUNNING":
                 return
             now = time.monotonic()
@@ -675,6 +863,15 @@ class MissionNode(Node):
             if self.stuck.update(now, remaining):
                 self._on_stuck(robot)
                 return
+            if self.drive_by == "follow":
+                if self.heading_source == "track" and self.track_anchor.value is None:
+                    self._learn_heading()
+                    return
+                if self._align(robot, target, got):
+                    return
+                self.message = f"{remaining:.0f} m to go"
+                self._follow()
+                return
             if got is None:
                 self.message = "no terrain costmap: driving to the route point directly"
                 self._send_goal(target, math.atan2(target[1] - robot[1], target[0] - robot[0]))
@@ -683,24 +880,231 @@ class MissionNode(Node):
             to_cm = to_map.inverse()
             r_cm, t_cm = to_cm.apply(robot[:2]), to_cm.apply(target)
             avoid = [(to_cm.apply(p), r) for p, r in self.avoid]
+            prev = to_cm.apply(self.subgoal[:2]) if self.subgoal and self.nav_active else None
             sg = select(cm, r_cm, t_cm, radii=self.radii, lethal=self.lethal, avoid=avoid,
                         memory=lambda x, y: 2.0 if self.memory.key(*to_map.apply((x, y))) in self.memory.blocked
-                        else 0.0)
+                        else 0.0, prev=prev, w_stick=self.stick)
             if sg is None:
+                # Nothing passed the quick look (three rays abreast, from 1.6 m out, on the raw terrain map).
+                # Nav2's Smac, with the real footprint, may still find a way: the route point goes to it as it
+                # is. Stuck (it marks the ground blocked) only when nothing moves for stuck_window, or Nav2
+                # aborts (_on_result keeps the sub-goals off that spot). This used to call stuck after 3 s, and
+                # every 3 s after: the marks walled the vehicle in where it stood (2026-12-10).
                 self.no_way_ticks += 1
-                self.message = "no way forward in view"
-                if self.no_way_ticks >= 6:
-                    self.no_way_ticks = 0
-                    self._on_stuck(robot)
+                self.message = "no clear way in view: Nav2 is looking for one"
+                self._send_goal(target, self._route_yaw(target, math.atan2(target[1] - robot[1],
+                                                                           target[0] - robot[0])))
                 return
             self.no_way_ticks = 0
             x, y = to_map.apply((sg.x, sg.y))
             self.message = f"{remaining:.0f} m to go"
-            self._send_goal((x, y), sg.yaw + to_map.yaw)
+            self._send_goal((x, y), self._route_yaw((x, y), sg.yaw + to_map.yaw))
+
+    def _publish_route_ahead(self) -> None:
+        """The GPS/OSM route ahead (follow_window_m), twice a second whenever a mission is loaded, not only while
+        a FollowPath goal is being sent: the vision node takes the waypoint's direction from it before the start,
+        while turning on the spot, and between goals (2026-12-14: "ditambahkan sama gps, path lebih stabil")."""
+        tracker = getattr(self, "tracker", None)
+        if tracker is None:
+            return
+        try:
+            win = route_window(tracker, self.follow_window)
+        except Exception:                          # noqa: BLE001 - a route being replaced
+            return
+        if len(win) < 2:
+            return
+        a = self._anchor_tf()
+        path = Path()
+        path.header.frame_id = self.odom_frame if a else self.map_frame
+        path.header.stamp = self.get_clock().now().to_msg()
+        if a is not None:
+            inv = a.inverse()
+            win = [(*inv.apply((x, y)), yaw - a.yaw) for x, y, yaw in win]
+        for x, y, yaw in win:
+            ps = PoseStamped()
+            ps.header = path.header
+            ps.pose.position.x, ps.pose.position.y = float(x), float(y)
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+            path.poses.append(ps)
+        self.pub_follow.publish(path)
+
+    def _follow(self) -> None:
+        """Route following. The route itself, from the vehicle to follow_window_m on, goes to the controller
+        (Nav2's follow_path: MPPI) as the path to drive; MPPI goes round what is on it inside its local costmap.
+        No planner in between: Smac planned a new path to a new pose 6-8 m ahead every second, over a costmap
+        that flickers, and the vehicle weaved and stopped (2026-12-10). Sent again every follow_resend_s as the
+        window moves on, and at once when the route changes (a detour after stuck, an off-road replan)."""
+        now = time.monotonic()
+        if self.follow is None:
+            self.message = "Nav2 FollowPath action type missing"
+            return
+        changed = self.route_xy is not self.sent_route
+        vision = self._vision_choice(now)
+        resend = self.vision_resend_s if vision is not None else self.follow_resend_s
+        if self.nav_active and not changed and now - self.sent_at < resend \
+                and (vision is not None) == (self.follow_src == "vision"):
+            return
+        if not self.nav_active and not changed and now - self.t_abort < 2.0:
+            return                          # it just gave up here (no progress): a breath before asking again
+        if not self.follow.server_is_ready():
+            self.message = "Nav2 (follow_path) is not up"
+            return
+        win = route_window(self.tracker, self.follow_window)
+        if len(win) < 2:
+            return
+        end_map = (win[-1][0], win[-1][1])
+        self.subgoal = win[-1]                     # in map, for the status and the console
+        a = self._anchor_tf()
+        path = Path()
+        path.header.frame_id = self.odom_frame if a else self.map_frame
+        path.header.stamp = self.get_clock().now().to_msg()
+        if a is not None:                          # map -> odom: the inverse of the anchor
+            inv = a.inverse()
+            win = [(*inv.apply((x, y)), yaw - a.yaw) for x, y, yaw in win]
+        for x, y, yaw in win:
+            ps = PoseStamped()
+            ps.header = path.header
+            ps.pose.position.x, ps.pose.position.y = float(x), float(y)
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+            path.poses.append(ps)
+        self.pub_follow.publish(path)              # the route ahead: also the vision node's goal direction
+        goal = FollowPath.Goal()
+        if vision is not None:
+            vision.header.stamp = path.header.stamp
+            goal.path = vision
+            if self.follow_src != "vision":
+                self._say("following the road the camera sees")
+            self.follow_src = "vision"
+        else:
+            goal.path = path
+            if self.follow_src == "vision":
+                self._say("no road seen ahead: following the GPS route")
+            self.follow_src = "route"
+        goal.controller_id = self.vision_controller if self.follow_src == "vision" else self.follow_controller
+        end = end_map
+        self.sent_at, self.sent_xy, self.nav_active, self.sent_route = now, end, True, self.route_xy
+        fut = self.follow.send_goal_async(goal)
+        fut.add_done_callback(lambda f, xy=end: self._on_goal_response(f, xy))
+
+    def _on_vision_path(self, msg: Path) -> None:
+        self.vision_path, self.vision_t = msg, time.monotonic()
+
+    def _vision_ok(self, now: float, min_m: Optional[float] = None) -> Optional[Path]:
+        """The vision path, if following it now: follow_source vision, fresh, long enough, in a frame Nav2 has."""
+        v = self.vision_path
+        if self.follow_source != "vision" or v is None or now - self.vision_t > self.vision_max_age:
+            return None
+        if len(v.poses) < 2 or v.header.frame_id != self.odom_frame:
+            return None
+        pts = [(ps.pose.position.x, ps.pose.position.y) for ps in v.poses]
+        if sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])) < \
+                (self.vision_min_m if min_m is None else min_m):
+            return None
+        return v
+
+    def _vision_choice(self, now: float) -> Optional[Path]:
+        """_vision_ok with hysteresis (vision_grace_s / vision_return_s): None = follow the GPS route."""
+        good = self._vision_ok(now)
+        if self.follow_src == "vision":
+            if good is not None:
+                self.vision_bad_since = None
+                return good
+            if self.vision_bad_since is None:
+                self.vision_bad_since = now
+            short = self._vision_ok(now, self.vision_short_min_m)
+            if short is not None and now - self.vision_bad_since < self.vision_grace_s:
+                return short                  # the camera's road, cut short: it ends where it has to
+            return None
+        if good is None:
+            self.vision_good_since = None
+            return None
+        if self.vision_good_since is None:
+            self.vision_good_since = now
+        return good if (self.follow_src == "" or now - self.vision_good_since >= self.vision_return_s) else None
+
+    def _learn_heading(self) -> None:
+        """No heading yet (heading_source track, not driven track_min_m): straight ahead, the way the vehicle
+        points (the operator points it down the road), until the GPS track says which way that is; then the
+        route. The controller still goes round what is in the way; at most learn_max_m."""
+        now = time.monotonic()
+        self.stuck.reset(now, math.inf)
+        ob = self._lookup(self.odom_frame, self.base_frame)
+        if ob is None:
+            self.message = f"no {self.odom_frame} -> {self.base_frame}: odometry?"
+            return
+        if self.learn_from is None:
+            self.learn_from = (ob.x, ob.y, ob.yaw)
+            self._say("heading unknown: driving straight ahead to learn it from the GPS")
+        x0, y0, yaw0 = self.learn_from
+        if math.hypot(ob.x - x0, ob.y - y0) > self.learn_max_m:
+            self._cancel_nav()
+            self.message = f"drove {self.learn_max_m:.0f} m straight and the GPS still cannot tell the heading"
+            return
+        self.message = (f"learning the heading from the GPS: {self.aligner.track_length():.0f} of "
+                        f"{self.aligner.min_track:.0f} m")
+        if self.follow is None:
+            return
+        if self.nav_active and now - self.sent_at < self.follow_resend_s:
+            return
+        if not self.nav_active and now - self.t_abort < 2.0:
+            return
+        if not self.follow.server_is_ready():
+            self.message = "Nav2 (follow_path) is not up"
+            return
+        path = Path()
+        path.header.frame_id = self.odom_frame
+        path.header.stamp = self.get_clock().now().to_msg()
+        for k in range(int(self.learn_max_m) + 6):
+            ps = PoseStamped()
+            ps.header = path.header
+            ps.pose.position.x = float(x0 + k * math.cos(yaw0))
+            ps.pose.position.y = float(y0 + k * math.sin(yaw0))
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw0 / 2), math.cos(yaw0 / 2)
+            path.poses.append(ps)
+        goal = FollowPath.Goal()
+        goal.path = path
+        goal.controller_id = self.follow_controller
+        end = (path.poses[-1].pose.position.x, path.poses[-1].pose.position.y)
+        self.sent_at, self.nav_active, self.sent_route = now, True, None    # the route goes at once when known
+        fut = self.follow.send_goal_async(goal)
+        fut.add_done_callback(lambda f, xy=end: self._on_goal_response(f, xy))
+
+    def _route_yaw(self, xy: XY, fallback: float) -> float:
+        """The route's direction beside xy: the heading the sub-goal is sent with. Nav2's Smac (Jazzy) must
+        arrive AT that heading; the bearing from the vehicle swung with every sideways shift of the sub-goal, and
+        a car (3.4 m turns) 6-8 m from a pose it must reach at a skewed heading often has no path ("exceeded
+        maximum iterations", 2026-12-10). The road's direction is steady and drivable."""
+        r = self.route_xy
+        if len(r) < 2:
+            return fallback
+        i = min(range(len(r)), key=lambda k: (r[k][0] - xy[0]) ** 2 + (r[k][1] - xy[1]) ** 2)
+        j = i
+        while j < len(r) - 1 and math.hypot(r[j][0] - r[i][0], r[j][1] - r[i][1]) < 3.0:
+            j += 1
+        if j == i:                                   # the route's end: the direction it arrived in
+            i = max(0, i - 1)
+            while i > 0 and math.hypot(r[j][0] - r[i][0], r[j][1] - r[i][1]) < 3.0:
+                i -= 1
+        if i == j:
+            return fallback
+        return math.atan2(r[j][1] - r[i][1], r[j][0] - r[i][0])
 
     def _on_stuck(self, robot) -> None:
         """No progress: what is in front is a dead end. Remember it as blocked and plan around it."""
-        where = self.subgoal[:2] if self.subgoal else (self.target_xy or robot[:2])
+        if self.drive_by == "follow" and self._kind() != "offroad" and self.tracker:
+            ahead = self.route_xy[self.tracker.i:self.tracker.i + 15]
+            if ahead and not self.memory.path_blocked(ahead, inflate_m=0.5):
+                # Following a road whose next 15 m the map shows clear, no progress is not a blockage: marking
+                # it and detouring round nothing made loops and turns on the spot (2026-12-10).
+                self.stuck.reset(time.monotonic(), math.inf)
+                self.sent_route = None                 # the route again, at once
+                self._say("no progress though the road ahead is clear: no detour. Check the drive: AUTO, "
+                          "the Teensy armed, a speed reading", warn=True)
+                return
+        if self.drive_by == "follow":
+            where = self.target_xy or robot[:2]          # the route point lookahead_m on (the window ends 25 m on)
+        else:
+            where = self.subgoal[:2] if self.subgoal else (self.target_xy or robot[:2])
         ahead = (robot[0] + 3.0 * math.cos(robot[2]), robot[1] + 3.0 * math.sin(robot[2]))
         self.memory.mark_blocked(*where, self.blocked_radius)
         self.memory.mark_blocked(*ahead, self.blocked_radius * 0.5)
@@ -725,6 +1129,8 @@ class MissionNode(Node):
         moved = self.sent_xy is None or math.hypot(xy[0] - self.sent_xy[0], xy[1] - self.sent_xy[1]) > self.resend_dist
         if not (moved or not self.nav_active or now - self.sent_at > self.resend_s):
             return
+        if self.nav_active and now - self.sent_at < self.resend_min_s:
+            return                  # each new goal makes Smac plan from scratch: it was every 0.5 s (2026-12-10)
         if not self.nav.server_is_ready():
             self.message = "Nav2 (navigate_to_pose) is not up"
             return
@@ -761,13 +1167,130 @@ class MissionNode(Node):
             self.nav_last = names.get(status, str(status))
             if handle is self.goal_handle:
                 self.nav_active = False
+            if status == 6:
+                self.t_abort = time.monotonic()
             if status == 6 and self.state == "RUNNING":
                 # Nav2 could not get there: keep the sub-goal choice away from that spot for a while.
                 self.avoid.append((xy, 2.0))
                 self.avoid = self.avoid[-10:]
                 self.message = "Nav2 could not reach the sub-goal: choosing another"
 
+    # ── turning on the spot to face the route ─────────────────────────────
+
+    def _align(self, robot, target: XY, got) -> bool:
+        """True while turning on the spot (the controller waits). Starts one when the route point ahead is more
+        than align_start from the heading, at a standstill, and the hull's circle is clear."""
+        if self.aligning:
+            self.stuck.reset(time.monotonic(), math.inf)       # turning in place is not being stuck
+            return True
+        if self.heading_source == "track" and self.track_anchor.value is None:
+            return False                                       # no trusted heading: never turn on a guess
+        gap = self._heading_gap()
+        if gap is not None and abs(gap) > self.heading_disagree:
+            if not self.heading_warned:
+                self.heading_warned = True
+                self._say(f"compass and GPS track disagree by {math.degrees(gap):+.0f} deg: not turning on the "
+                          f"spot; check the V6X / NEO 3 mounting (arrows forward)", warn=True)
+            return False
+        # Following the vision path: turn only to face ITS direction. The camera's path starts along the heading;
+        # the LiDAR's way out (vision_path_node: blocked ahead, open to the side or behind) starts where it
+        # points. Not toward the GPS route then: the vision path already leans to the goal, and turning back to
+        # the route would undo its way out (2026-12-13: a truck ahead, an empty road to the right).
+        v = self._vision_ok(time.monotonic())
+        target_yaw = None
+        if v is not None:
+            target_yaw = self._path_yaw(v)
+            ob = self._lookup(self.odom_frame, self.base_frame)
+            if target_yaw is None or ob is None:
+                return False
+            d = target_yaw - ob.yaw
+            err = math.atan2(math.sin(d), math.cos(d))
+        else:
+            err = self._align_error(robot, target)
+        if abs(err) < self.align_start or abs(self.speed) > 0.3:
+            return False
+        if got is not None:
+            cm, to_map = got
+            if not pivot_clear(cm, to_map.inverse().apply(robot[:2]), self.align_sweep, self.lethal):
+                self.message = "the way leaves to the side or behind, no room to turn on the spot: the controller tries"
+                return False
+        self._cancel_nav()
+        self.aligning, self.t_align = True, time.monotonic()
+        self.align_err0, self.align_checked = abs(err), False
+        self.align_yaw_odom = target_yaw
+        what = "the way the vision path takes" if target_yaw is not None else "the route"
+        self._say(f"turning on the spot to face {what} ({math.degrees(err):+.0f} deg)")
+        return True
+
+    @staticmethod
+    def _path_yaw(path: Path, ahead_m: float = 2.0) -> Optional[float]:
+        """The direction a path starts in: from its first pose to the first one ahead_m along (or its last)."""
+        if len(path.poses) < 2:
+            return None
+        p0 = path.poses[0].pose.position
+        for ps in path.poses[1:]:
+            q = ps.pose.position
+            if math.hypot(q.x - p0.x, q.y - p0.y) >= ahead_m:
+                break
+        if math.hypot(q.x - p0.x, q.y - p0.y) < 0.4:
+            return None
+        return math.atan2(q.y - p0.y, q.x - p0.x)
+
+    def _align_error(self, robot, target: XY) -> float:
+        """How far the vehicle has to turn to drive along the route: its heading against the DIRECTION the route
+        runs at the point ahead, not the bearing to that point. A vehicle on the road but a few metres off the
+        OSM line saw that point to its side, turned on the spot toward it, and so off the road (2026-12-10).
+        The sideways offset is the controller's to close; a route that leaves behind is still a turn. Turning to a
+        vision path's direction (align_yaw_odom), the error is in odom, against that fixed yaw."""
+        if self.align_yaw_odom is not None:
+            ob = self._lookup(self.odom_frame, self.base_frame)
+            if ob is not None:
+                d = self.align_yaw_odom - ob.yaw
+                return math.atan2(math.sin(d), math.cos(d))
+        want = self._route_yaw(target, math.atan2(target[1] - robot[1], target[0] - robot[0]))
+        d = want - robot[2]
+        return math.atan2(math.sin(d), math.cos(d))
+
+    def _stop_pivot(self, why: str = "") -> None:
+        self.align_yaw_odom = None
+        if self.aligning:
+            self.aligning = False
+            self.pub_pivot.publish(Float32(data=0.0))
+            if why:
+                self._say(why)
+
+    def _pivot_tick(self) -> None:
+        """10 Hz while turning: the pivot command, toward the route, until within align_done."""
+        with self._lock:
+            if not self.aligning:
+                return
+            robot = self._robot()
+            if robot is None or self.state != "RUNNING" or self.target_xy is None:
+                self._stop_pivot()
+                return
+            err = self._align_error(robot, self.target_xy)
+            now = time.monotonic()
+            if abs(err) < self.align_done:
+                self._stop_pivot(f"facing the way ({math.degrees(err):+.0f} deg): following it")
+                self.stuck.reset(now, math.inf)
+                return
+            if now - self.t_align > self.align_timeout:
+                self._stop_pivot("could not turn to face the route: the controller tries", )
+                self.t_align = now
+                return
+            if not self.align_checked and now - self.t_align > 2.5:
+                self.align_checked = True
+                if abs(err) > self.align_err0 + math.radians(5.0):      # turning the wrong way: the other sign
+                    self.align_flip = -self.align_flip
+                    self._say("the pivot turned the wrong way: reversed it", warn=True)
+            self.message = (f"turning on the spot to face the "
+                            f"{'vision path' if self.align_yaw_odom is not None else 'route'} "
+                            f"({math.degrees(err):+.0f} deg)")
+            cmd = self.align_flip * math.copysign(self.align_power, err)
+            self.pub_pivot.publish(Float32(data=float(cmd)))
+
     def _cancel_nav(self) -> None:
+        self._stop_pivot()
         if self.goal_handle is not None and self.nav_active:
             try:
                 self.goal_handle.cancel_goal_async()
@@ -790,7 +1313,12 @@ class MissionNode(Node):
                 "state": self.state, "message": self.message, "busy": self.busy,
                 "vehicle": {"lat": here[0] if here else None, "lon": here[1] if here else None,
                             "fix": here is not None, "hacc": self.fix[2] if self.fix else None,
-                            "heading": self.heading,
+                            "heading": (self._track_heading() if self.heading_source == "track" else None)
+                                       or self.heading,
+                            "heading_source": ("gps-track" if self.track_anchor.value else "learning")
+                                              if self.heading_source == "track" else "compass",
+                            "compass_vs_track_deg": (round(math.degrees(self._heading_gap()), 1)
+                                                     if self._heading_gap() is not None else None),
                             # None when nothing has measured it in the last second: the console shows "-"
                             "speed": round(self.speed, 2) if time.monotonic() - max(self.t_fcu_speed,
                                                                                     self.t_odom_speed) < 1.0 else None,
@@ -804,9 +1332,12 @@ class MissionNode(Node):
                              "road_m": round(road, 1), "offroad_m": round(off, 1)},
                 "subgoal": ll(self.subgoal[:2]) if self.subgoal else None,
                 "target": ll(self.target_xy) if self.target_xy else None,
-                "nav2": {"available": bool(self.nav and self.nav.server_is_ready()), "active": self.nav_active,
+                "nav2": {"available": bool((self.follow if self.drive_by == "follow" else self.nav)
+                                           and (self.follow if self.drive_by == "follow" else self.nav).server_is_ready()),
+                         "active": self.nav_active,
                          "last": self.nav_last},
                 "drive_mode": self._drive_mode(), "frame": self.frame.source if self.frame else None,
+                "follow_source": self.follow_src or None,
                 "geometry_version": self.geometry_version,
             }
         self.pub_status.publish(String(data=json.dumps(st, separators=(",", ":"))))

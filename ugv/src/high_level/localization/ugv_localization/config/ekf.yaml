@@ -34,13 +34,21 @@ ekf_map:
     # publishes, and it is not configurable in upstream's launch file. Pointed at
     # /odom the EKF starts, advertises /odometry/filtered, and publishes NOTHING,
     # because it is waiting on a topic nobody produces. Nothing warns.
-    odom0: /Odometry
-    odom0_config: [false, false, false,
+    # /odometry/local: odom_node's dead reckoning (the default since 2026-12-13); with fastlio:=true the
+    # launch remaps it to FAST-LIO2's /Odometry.
+    odom0: /odometry/local
+    # DIFFERENTIAL x, y, yaw (2026-12-13): the motion between two FAST-LIO2 poses, as velocities. FAST-LIO2
+    # never fills its twist (laserMapping.cpp publish_odometry: pose + covariance only), so fusing vx, vy,
+    # vyaw told this filter "standing still" ten times a second: its speed stayed ~0 while driving, its map
+    # pose lagged behind the GNSS, and map -> odom (where the mission puts the route) slid as the vehicle
+    # moved. The absolute yaw from FAST-LIO2 (relative to where it started) also fought the compass's;
+    # differential, it gives only the turning and the compass gives the heading.
+    odom0_config: [true,  true,  false,
                    false, false, true,
-                   true,  true,  false,
-                   false, false, true,
+                   false, false, false,
+                   false, false, false,
                    false, false, false]
-    odom0_differential: false
+    odom0_differential: true
     odom0_relative: false
     odom0_queue_size: 10
 

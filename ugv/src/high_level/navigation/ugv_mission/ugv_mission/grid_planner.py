@@ -37,6 +37,7 @@ class TerrainMemory:
         self.lethal = lethal
         self.cells: Dict[Key, int] = {}       # latest observed cost 0..100; missing = never seen
         self.blocked: Set[Key] = set()        # written by stuck / Nav2 failures; observation does not clear them
+        self.confirmed: Set[Key] = set()      # seen lethal twice in a row: counted as new once, then never again
         self.version = 0
 
     def key(self, x: float, y: float) -> Key:
@@ -56,7 +57,9 @@ class TerrainMemory:
 
     def add_observation(self, cells: Iterable[Tuple[float, float, int]]) -> int:
         """(x, y, cost) in the memory's frame, cost 0..100 (unknown cells left out). Each memory cell takes the
-        worst fine cell seen in it this time. Returns how many cells became lethal."""
+        worst fine cell seen in it this time. Returns how many cells became lethal: lethal in this observation
+        AND the one before, the first time only. A cell flickering 80 <-> 100 in the terrain map counted as a
+        new obstacle at every flicker, and the route was detoured once a second (2026-12-10)."""
         fresh: Dict[Key, int] = {}
         for x, y, c in cells:
             k = self.key(x, y)
@@ -65,7 +68,8 @@ class TerrainMemory:
         newly = 0
         for k, c in fresh.items():
             old = self.cells.get(k)
-            if c >= self.lethal and (old is None or old < self.lethal):
+            if c >= self.lethal and old is not None and old >= self.lethal and k not in self.confirmed:
+                self.confirmed.add(k)
                 newly += 1
             self.cells[k] = c
         if fresh:

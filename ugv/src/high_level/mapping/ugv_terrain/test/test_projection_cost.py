@@ -177,3 +177,18 @@ def test_semantic_cost_is_graded_and_lethal_only_for_never():
     assert c[0] == 0.0 and c[1] < 0.1 and c[6] == 1.0 and c[7] == 1.0
     assert np.all(np.diff(c) >= 0)                                # more risk, never less cost
     assert c[1] < 252 * np.exp(-3 * 0.3) / 254 and c[4] < 1.0     # a puddle: under the inflation; mud: not lethal
+
+
+
+def test_the_camera_alone_never_walls_seen_ground():
+    """A parked vehicle's SAM mask painted risk 1.0 a metre or two round the vehicle, and that halo walled the
+    road (2026-12-10). On ground the LiDAR sees, the camera alone gives at most semantic_cap_on_ground; the
+    LiDAR's lethal stays lethal; a no-return hazard (water) keeps its full semantic cost."""
+    lim = CostLimits()
+    geometric = np.array([0.0, 1.0, np.nan], dtype=np.float32)
+    valid = np.array([True, True, False])
+    risk = np.array([1.0, 1.0, 1.0], dtype=np.float32)
+    c = fuse(geometric, valid, risk, np.array([True, True, True]), lim)
+    assert c[0] == pytest.approx(lim.semantic_cap_on_ground) and c[0] < 0.99
+    assert c[1] >= 0.99
+    assert c[2] >= 0.99

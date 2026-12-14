@@ -15,4 +15,7 @@ def generate_launch_description():
     return LaunchDescription([
         Node(package="ugv_mission", executable="mission_node.py", name="mission_node", output="screen",
              parameters=[params]),
+        # Vision navigation: SAM's road mask -> /ugv/vision/path, which the mission follows (follow_source).
+        Node(package="ugv_mission", executable="vision_path_node.py", name="vision_path_node", output="screen",
+             parameters=[params]),
     ])

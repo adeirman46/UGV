@@ -22,7 +22,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     params = os.path.join(get_package_share_directory("ugv_terrain"), "config", "terrain.yaml")
     return LaunchDescription([
-        DeclareLaunchArgument("cloud_topic", default_value="/cloud_registered_body"),
+        DeclareLaunchArgument("cloud_topic", default_value="/livox/lidar"),
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         Node(package="ugv_terrain", executable="terrain_map_node.py", name="terrain_map_node",
              output="screen", emulate_tty=True,

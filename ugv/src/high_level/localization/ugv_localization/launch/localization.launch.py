@@ -1,13 +1,15 @@
 """Node 1 and Node 2: odometry, and where that odometry is on the earth.
 
-    ros2 launch ugv_localization localization.launch.py
-    ros2 launch ugv_localization localization.launch.py fastlio:=false
+    ros2 launch ugv_localization localization.launch.py                 odom from the V6X (dead reckoning)
+    ros2 launch ugv_localization localization.launch.py fastlio:=true   odom from FAST-LIO2 (as before 2026-12-13)
 
 Two estimators, one tree:
 
     map ──► odom ──► base_link
      ▲        ▲
-     │        └── FAST-LIO2, 100 Hz, from the LiDAR and its own IMU
+     │        └── odom_node: the V6X's speed along its compass heading, 50 Hz (default since
+     │            2026-12-13: FAST-LIO2 diverged when the LiDAR's scans came empty, "dont use fast lio2");
+     │            or FAST-LIO2 with fastlio:=true
      └── robot_localization, from the GNSS fix and the filter's heading
 
 EXACTLY ONE PUBLISHER PER EDGE. Two is a TF conflict, and in rviz it presents as
@@ -20,7 +22,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 
@@ -35,8 +37,8 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument(
-            "fastlio", default_value="true",
-            description="run FAST-LIO2; false if odom comes from elsewhere"),
+            "fastlio", default_value="false",
+            description="odom from FAST-LIO2 (true) or from the V6X's speed and heading (false, the default)"),
         DeclareLaunchArgument(
             "gnss", default_value="true",
             description="anchor to the earth; false to run odom-only indoors"),
@@ -55,15 +57,37 @@ def generate_launch_description():
             ),
         ]),
 
+        GroupAction(condition=UnlessCondition(use_fastlio), actions=[
+            Node(
+                package="ugv_localization",
+                executable="odom_node.py",
+                name="odom_node",
+                output="screen",
+            ),
+        ]),
+
         # ── Node 2 ────────────────────────────────────────────────────────
-        Node(
-            package="robot_localization",
-            executable="ekf_node",
-            name="ekf_map",
-            output="screen",
-            parameters=[ekf_params],
-            remappings=[("odometry/filtered", "/odometry/filtered")],
-        ),
+        # ekf.yaml's odom0 is /odometry/local (odom_node); under FAST-LIO2 that name is /Odometry.
+        GroupAction(condition=UnlessCondition(use_fastlio), actions=[
+            Node(
+                package="robot_localization",
+                executable="ekf_node",
+                name="ekf_map",
+                output="screen",
+                parameters=[ekf_params],
+                remappings=[("odometry/filtered", "/odometry/filtered")],
+            ),
+        ]),
+        GroupAction(condition=IfCondition(use_fastlio), actions=[
+            Node(
+                package="robot_localization",
+                executable="ekf_node",
+                name="ekf_map",
+                output="screen",
+                parameters=[ekf_params],
+                remappings=[("odometry/filtered", "/odometry/filtered"), ("/odometry/local", "/Odometry")],
+            ),
+        ]),
 
         GroupAction(condition=IfCondition(use_gnss), actions=[
             Node(

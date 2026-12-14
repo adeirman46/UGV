@@ -31,11 +31,15 @@ drive_node:
     # package's config/calibration.yaml (drive.sh passes the source tree's).
     calibration_file: ""
     closed_loop: false            # PI on the measured speed on top of the calibration
-    # Measured speed (gear changes wait for a stop; closed loop): the CUAV V6X's EKF velocity
+    # Measured speed (gear changes wait for a stop; the Teensy's speed PID): the CUAV V6X's EKF velocity
     # (IMU + NEO 3 Pro GNSS) — "fcu" — or FAST-LIO2 / the EKF's odometry — "odom".
-    speed_source: fcu
+    # odom since 2026-12-13: standing still the V6X read 0.75 km/h on average, up to 1.9 (GNSS noise by the
+    # buildings), so asked for 1 km/h the PID thought it was nearly there and barely pushed: a slow, jerky
+    # start. odom_node (no FAST-LIO2) gives exactly 0 while parked and the V6X's forward speed, filtered,
+    # while the vehicle is driven; an implausible or stale odom speed falls back to the V6X's (drive_node).
+    speed_source: odom
     speed_topic: /ugv/fcu/velocity
-    odom_topic: /odometry/filtered
+    odom_topic: /odometry/local    # odom_node: 0 when parked, the V6X's speed while driven (2026-12-13)
 
     cmd_vel_timeout_s: 0.5
     manual_timeout_s: 0.5

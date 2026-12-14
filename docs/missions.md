@@ -8,7 +8,7 @@ operator stays in charge. The perception and map stages (A–D) are in
  operator console (ugv/tools/gcs, ./scripts/run/operate/gcs.sh)
         │  ws://<dgx>:9090  rosbridge
         ▼
- ugv_mission ── route: OSM roads, or off-road A* ── sub-goal every 0.5 s ──► Nav2 (Smac + MPPI)
+ ugv_mission ── route: OSM roads, or off-road A* ── the route ahead, as a path ──► Nav2 follow_path (MPPI)
                                                                                  │ /cmd_vel
  console's remote ── /ugv/drive/sticks ─────────────────────────────┐            ▼
                                                                     └──► ugv_drive ── USB ──► RE_UGV_UART/combined ── UART ──► UGV controller
@@ -196,8 +196,17 @@ A stop joins the road at the **closest point on it**, anywhere along a road,
 not at the nearest OSM node: a straight road can have its nodes 90 m apart, and
 a vehicle standing in the middle of one was sent 35 m back to a node "to join
 the road", then forward again past where it stood (2026-12-10). Within 15 m of
-a road a stop just drives onto it; further, an off-road segment goes straight
-to it. The end is the same: the route leaves the road beside the goal.
+a road a stop **merges** into it: from the vehicle to the road 2.5 x its
+distance further along (at least 8 m), never across to the line first. An OSM
+line is a hand-drawn centre and the GPS is a metre or two off: routed to the
+foot of the perpendicular, the route began with a 4.4 m sideways jog, the
+vehicle turned on the spot to face it and so off the road it was on. Further
+than 15 m, an off-road segment goes straight to the road. The end is the same:
+the route leaves the road ahead of the goal.
+
+Roads are cached in `outputs/osm` (on the DGX's disk; `mission.sh --fetch-osm`
+writes there too). Inside the container they were lost at every restart, and
+never where `--fetch-osm` had saved them (2026-12-12).
 
 Roads come from the Overpass API and are cached; **save them before going
 somewhere without signal**:
@@ -222,14 +231,49 @@ terrain:
    is a straight line.
 3. **Replan** when the memory shows the path blocked (a new obstacle on it), and
    every 10 s.
-4. **Sub-goal.** Every tick the path's point 8 m ahead is the target; on the
-   live costmap a ring of candidates 6 and 8.5 m out is scored on terrain cost
-   along the way (three lines, the vehicle's width; lethal anywhere = out),
-   turning, progress and memory, and the best goes to Nav2. So it takes the
-   gap in a log, and the dry way round water the VLM marked.
-5. **Stuck** (no 1.5 m of progress in 40 s, Nav2 giving up, or no way forward
-   in view): the place goes into the memory as **blocked**, and A* plans round
-   it. It never tries the same dead end twice.
+4. **Route following** (`drive_by: follow`, 2026-12-10). The route itself, from
+   the vehicle to 25 m on, goes to Nav2's controller (`follow_path`: MPPI) as the
+   path to drive, sent again every second as the vehicle moves along it. MPPI
+   goes round what is on it inside its local costmap. No planner in between:
+   Smac planned a new path to a new pose 6-8 m ahead every second over a costmap
+   that flickers, and the vehicle weaved and stopped. The old way (a sub-goal on
+   a ring 6 / 8.5 m out, to NavigateToPose) is `drive_by: subgoal`.
+   **Facing the route first.** The controller drives like a car (3.4 m turns);
+   the vehicle is tracked and can turn on the spot. When the route leaves more
+   than 35 deg from the heading, at a standstill, with nothing lethal in the
+   1.75 m circle the hull sweeps, the mission pivots it (`/ugv/drive/pivot`:
+   gear N and the firmware's P, as the sticks do; at most `pivot_max_pct`) until
+   it faces the route within 12 deg, then follows. It checks the turn's direction
+   in the first 2.5 s and reverses it if the error grew. 2026-12-10: facing
+   214 deg with the route leaving at 104-130 deg, the controller crept at 0.1 m/s
+   and gave up every 10 s.
+   **The heading comes from the track, not the compass** (`heading_source:
+   track`, 2026-12-10). The V6X's compass, loose on the steel hull, read about
+   100 deg off, and the route then lay to the side of a vehicle that faced
+   straight down it. The mission lays the vehicle's GPS fixes against its LiDAR
+   odometry over the last 60 m driven (`TrackAligner`): the rotation between the
+   two tracks is the heading, ~8 deg after 10 m straight, ~3 deg after 50 m.
+   Driving by hand teaches it too. With no heading yet, Start first drives
+   straight ahead, the way the vehicle points, until it has one (at most 25 m);
+   turning on the spot waits for it.
+5. **GPS wander.** The route is in `map` (GPS); the vehicle is followed in
+   `odom` (LiDAR odometry) through `map -> odom` averaged over a minute
+   (`anchor_tau_s`): standing still the GPS moved 1.7 m in 15 s, and the route
+   slid under the vehicle with it.
+6. **The road, not the verge** (as ROAM does it: Miki et al., *Bridging
+   vision-language reasoning and learned control for legged navigation in the
+   wild*): while the strip ahead of the hull is the VLM's preferred surface,
+   the seen ground that is not costs 0.5 (`terrain.yaml unpreferred_cost`), so
+   a route a metre off the road does not pull the vehicle onto the grass. Off
+   the road nothing is added; never lethal.
+7. **Stuck** (no 1.5 m of progress in 40 s, or Nav2 giving up): the place goes
+   into the memory as **blocked**, and A* plans round it. It never tries the
+   same dead end twice. On a road whose next 15 m the map shows clear, no
+   progress is not a blockage: no mark, no detour (detours round nothing made
+   loops), the route is sent again and the console is told to check the drive.
+   Turning on the spot compares the heading with the **direction the route
+   runs**, not the bearing to the point ahead: a few metres off the OSM line is
+   the controller's to close, not a reason to turn.
 
 ### Return home
 

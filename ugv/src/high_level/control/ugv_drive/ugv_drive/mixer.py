@@ -262,9 +262,15 @@ def wrap_pi(a: float) -> float:
 # steering. No pivot on that path (wasd_ugv.cpp / pid_teensy.cpp never use it): turning on the spot becomes
 # creeping round on full lock, and Nav2 is set up as a car (MPPI Ackermann, the same minimum radius).
 
+def still(kmh: float, band_kmh: float) -> float:
+    """A measured speed for the Teensy: under band_kmh it is 0. The firmware shifts gear only at a reading of
+    exactly 0, and an odometry standing still reads a few hundredths."""
+    return 0.0 if abs(kmh) < band_kmh else kmh
+
+
 def speed_steer(v: float, w: float, max_kmh: float, min_turn_radius_m: float, creep_kmh: float = 1.0,
                 steer_sign: float = 1.0, reverse_steer_sign: float = 1.0, v_dead: float = 0.05,
-                w_dead: float = 0.05) -> Tuple[float, int]:
+                w_dead: float = 0.05, min_kmh: float = 0.0) -> Tuple[float, int]:
     """Nav2's (v m/s, w rad/s, + = left) -> (km/h, signed: + forward; steering % of travel, + = right).
 
     Steering from the curvature: kappa = w / v (1/m), full travel = 1 / min_turn_radius_m, so
@@ -278,6 +284,11 @@ def speed_steer(v: float, w: float, max_kmh: float, min_turn_radius_m: float, cr
             return 0.0, 0
         return float(creep_kmh), int(round(-math.copysign(100.0, w) * steer_sign))
     kmh = max(-max_kmh, min(max_kmh, v * 3.6))
+    if 0.0 < abs(kmh) < min_kmh:
+        # A tracked vehicle needs a breakaway throttle: asked for 0.36 km/h, the Teensy's PID never got there,
+        # the vehicle sat still and Nav2 gave up "no progress" every 10 s (2026-12-10). A deliberate move goes
+        # at least min_kmh; zero stays zero.
+        kmh = math.copysign(min_kmh, kmh)
     steer = -100.0 * (w / v) * min_turn_radius_m * steer_sign
     if v < 0:
         steer *= reverse_steer_sign

@@ -19,8 +19,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from ugv_semantics.image_utils import image_msg_to_rgb  # noqa: E402
 from ugv_semantics.novelty import NoveltyGate, area_thumbnail  # noqa: E402
 from ugv_semantics.risk_image import compose_risk  # noqa: E402
-from ugv_semantics.terrain_schema import (Region, normalize_label,  # noqa: E402
-                                          parse_assessment, system_prompt)
+from ugv_semantics.terrain_schema import (Assessment, LabelMemory, Region, is_solid,  # noqa: E402
+                                          normalize_label, parse_assessment, system_prompt)
 
 
 # ── parsing ──────────────────────────────────────────────────────────────────
@@ -52,6 +52,30 @@ def test_clamps_risk_and_drops_junk():
     by = {r.label: r for r in a.regions}
     assert set(by) == {"cliff", "road"}
     assert by["cliff"].risk == 1.0 and by["road"].risk == 0.0
+
+
+def test_solid_things_are_always_never_drive():
+    """What the 8B model answered on 2026-12-10, on a road between trees and buildings."""
+    a = parse_assessment('{"scene":"Paved road with trees and buildings","notes":"","regions":['
+                         '{"label":"paved road","risk":0.0,"preferred":true},'
+                         '{"label":"trees","risk":0.0,"preferred":true},'
+                         '{"label":"buildings","risk":0.0,"preferred":true},'
+                         '{"label":"parked military vehicle","risk":0.3,"preferred":false},'
+                         '{"label":"tree shadow","risk":0.0,"preferred":false}]}')
+    by = {r.label: r for r in a.regions}
+    for solid in ("trees", "buildings", "parked military vehicle"):
+        assert by[solid].risk == 1.0 and not by[solid].preferred, solid
+    assert by["paved road"].risk == 0.0 and by["paved road"].preferred
+    assert by["tree shadow"].risk == 0.0                      # the ground near a tree keeps the model's number
+
+
+def test_is_solid_reads_whole_words():
+    for label in ("tree", "tree trunk", "concrete wall", "fence", "military tank", "parked car", "bus", "boulders",
+                  "bicycles", "parked motorcycle", "blue pickup truck", "scooter"):
+        assert is_solid(label), label
+    for label in ("street", "dirt track", "vehicle tracks", "road between buildings", "car park", "tree shadow",
+                  "concrete curb", "small puddle", "person", "grass under trees"):
+        assert not is_solid(label), label
 
 
 def test_duplicate_label_keeps_the_cautious_risk():
@@ -164,3 +188,128 @@ if __name__ == "__main__":
                 failed += 1
                 print(f"  FAIL  {name}: {type(exc).__name__} {exc}")
     sys.exit(1 if failed else 0)
+
+
+def test_label_memory_damps_one_odd_answer():
+    """ROAM averages each label over the last three answers: the puddle called 0.8 once between two 0.2s
+    moves a third of the way; a solid thing stays 1.0; n=1 is the answer as it is."""
+    def answer(puddle, tank=1.0):
+        return Assessment("yard", "", [Region("small puddle", puddle, False), Region("parked tank", tank, False),
+                                       Region("concrete road", 0.0, True)])
+    mem = LabelMemory(3)
+    mem.smooth(answer(0.2))
+    mem.smooth(answer(0.2))
+    got = {r.label: r for r in mem.smooth(answer(0.8, tank=0.0)).regions}
+    assert abs(got["small puddle"].risk - 0.4) < 1e-6
+    assert got["parked tank"].risk == 1.0
+    assert got["concrete road"].risk == 0.0 and got["concrete road"].preferred
+    for _ in range(3):
+        out = mem.smooth(answer(0.8))
+    assert abs({r.label: r.risk for r in out.regions}["small puddle"] - 0.8) < 1e-6   # a real change gets there
+    raw = answer(0.8)
+    assert LabelMemory(1).smooth(raw) is raw
+
+
+def test_the_prompt_bans_places_in_labels_and_one_surface_twice():
+    text = system_prompt()
+    assert '"left"' in text and "two labels" in text and "always 1.0" in text
+
+
+def test_two_things_in_one_label_are_split():
+    a = parse_assessment('{"scene":"","notes":"","regions":['
+                         '{"label":"grass and trees","risk":0.0,"preferred":false},'
+                         '{"label":"wet concrete road","risk":0.2,"preferred":true},'
+                         '{"label":"rocks, gravel","risk":0.4,"preferred":false}]}')
+    by = {r.label: r for r in a.regions}
+    assert set(by) == {"grass", "trees", "wet concrete road", "rocks", "gravel"}
+    assert by["trees"].risk == 1.0 and by["grass"].risk == 0.0
+    assert by["wet concrete road"].preferred and by["gravel"].risk == 0.4
+
+
+def test_a_surface_with_something_on_it_stays_one_label():
+    a = parse_assessment('{"scene":"","notes":"","regions":[{"label":"road with puddles","risk":0.2,"preferred":true}]}')
+    assert [r.label for r in a.regions] == ["road with puddles"] and a.regions[0].preferred
+
+
+def test_a_vlm_server_still_loading_says_so():
+    """Nothing on the port (vLLM loading after a boot): a plain reason, not a raw URLError."""
+    import socket
+    from ugv_semantics.vlm_client import OpenAICompatClient
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()                                   # a free port: nothing listens there
+    r = OpenAICompatClient(base_url=f"http://127.0.0.1:{port}/v1", timeout_s=2.0).assess(
+        np.zeros((48, 64, 3), np.uint8))
+    assert not r.ok and "not up yet" in r.error and "URLError" not in r.error
+
+
+def test_sam_gets_the_preferred_surface_and_the_most_telling_labels():
+    """8 labels made SAM 3.1 ~1 Hz (2026-12-13): at most 5, the road and the extremes kept."""
+    from ugv_semantics.risk_image import pick_prompts
+    regs = [Region("asphalt road", 0.0, True), Region("concrete sidewalk", 0.0, False),
+            Region("grass verge", 0.4, False), Region("blue dumpster", 1.0, False),
+            Region("small puddle", 0.2, False), Region("person", 1.0, False),
+            Region("gravel patch", 0.3, False), Region("parked car", 1.0, False)]
+    got = [r.label for r in pick_prompts(regs, 5, 0.5)]
+    assert got == ["asphalt road", "concrete sidewalk", "blue dumpster", "person", "parked car"]
+    assert pick_prompts(regs[:3], 5, 0.5) == regs[:3]            # few: all, in order
+    assert pick_prompts(regs, 0, 0.5) == regs                    # 0 = no cap
+
+
+
+def test_windows_and_doors_are_solid():
+    """2026-12-13 in the carport: "window with curtains" came back 0.0."""
+    assert is_solid("window with curtains") and is_solid("garage door") and is_solid("blue dumpster")
+    assert not is_solid("garage floor")                      # the ground by them keeps the model's number
+
+
+def test_a_roof_is_judged_by_its_height():
+    """2026-12-13: the carport's "metal roof structure" came back 0.0 (drive on it). The LiDAR's height decides."""
+    from ugv_semantics.overhead import Height, is_overhead, judge
+    assert is_overhead("metal roof structure") and is_overhead("tree canopy") and is_overhead("sky")
+    assert not is_overhead("roof shadow on the floor") and not is_overhead("light grey gravel")
+    roof = Region("metal roof structure", 0.0, True)
+    high = judge(roof, Height(200, 2.6, 2.8))
+    assert high.region is None and high.note == "overhead 2.6 m"              # under it: paints no ground
+    low = judge(roof, Height(200, 1.9, 2.1))
+    assert low.region.risk == 1.0 and not low.region.preferred and "too low" in low.note
+    unseen = judge(roof, None)
+    assert unseen.region is None and "unseen" in unseen.note
+    floor = Region("red concrete floor", 0.0, True)
+    assert judge(floor, Height(500, 0.0, 0.05)).region == floor             # the ground keeps its risk
+    sign = judge(Region("street sign", 1.0, False), Height(40, 2.7, 2.9))
+    assert sign.region is None                                              # anything all above: overhead
+    assert judge(Region("street sign", 1.0, False), Height(5, 2.7, 2.9)).region is not None   # too few points
+
+
+def test_label_heights_and_the_projection():
+    from ugv_semantics.overhead import label_heights, project
+    # x-ahead camera frame: 5 m ahead on the axis lands at the centre; 1 m up lands above it
+    uv, idx = project(np.array([[5.0, 0.0, 0.0], [5.0, 0.0, 1.0], [-5.0, 0.0, 0.0]]), 400, 400, 320, 240,
+                      (480, 640), body=True)
+    assert idx.tolist() == [0, 1] and tuple(uv[0]) == (320, 240) and uv[1][1] < 240
+    m = np.zeros((480, 640), bool)
+    m[:240, :] = True                                                        # the upper half
+    hs = label_heights({"roof": m, "none": np.zeros_like(m)}, np.array([[10, 10], [10, 400], [20, 20]]),
+                       np.array([2.6, 0.0, 2.8]))
+    assert hs["roof"].points == 2 and abs(hs["roof"].mid - 2.7) < 1e-9 and "none" not in hs
+
+
+
+def test_a_roof_the_lidar_cannot_see_is_above_the_camera():
+    """The upside-down MID-360 does not see the roof right over the vehicle; the camera's rays to it go up."""
+    import math
+    from ugv_semantics.overhead import judge, min_elevation_deg
+    p = math.radians(5.5)                                   # optical -> ground, pitched 5.5 deg down
+    ry = np.array([[math.cos(p), 0, math.sin(p)], [0, 1, 0], [-math.sin(p), 0, math.cos(p)]])
+    R = ry @ np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
+    top = np.zeros((481, 640), bool)
+    top[:128, :] = True                                     # the roof's rows on 2026-12-13
+    whole = np.zeros_like(top)
+    whole[:400, :] = True                                   # down past the horizon: can be anything
+    assert min_elevation_deg(top, 395.2, 395.2, 320, 240.5, R) > 3.0
+    assert min_elevation_deg(whole, 395.2, 395.2, 320, 240.5, R) < 0.0
+    roof = Region("metal roof structure", 0.0, False)
+    assert judge(roof, None, above_m=2.03).note == "overhead, above 2.0 m (camera)"
+    assert judge(roof, None).note == "overhead (height unseen)"

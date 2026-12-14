@@ -81,10 +81,10 @@ from geometry_msgs.msg import Twist, TwistWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float32, String
 
 from ugv_drive.link import TeensyLink
-from ugv_drive.mixer import STOP, Calibration, GearSequencer, TwistMapper, speed_steer
+from ugv_drive.mixer import STOP, Calibration, GearSequencer, TwistMapper, speed_steer, still
 from ugv_drive.protocol import NativeCmd, why_text
 
 MODES = ("RC", "MANUAL", "AUTO", "HOLD")
@@ -106,6 +106,9 @@ class DriveNode(Node):
         self.engage_timeout = p("engage_timeout_s", 3.0).value
         self.status_timeout = p("status_timeout_s", 1.0).value
         self.odom_timeout = p("odom_timeout_s", 0.5).value
+        # Below this the measured speed goes as 0: the Teensy shifts gear only at a reading of exactly 0, and
+        # an odometry at rest reads a few hundredths (2026-12-13).
+        self.still_kmh = float(p("still_kmh", 0.15).value)
         self.closed_loop = bool(p("closed_loop", False).value)
         # Measured speed: the V6X's EKF velocity (IMU + GNSS) by default, so nothing about the UGV's own
         # speed has to be reverse-engineered; "odom" uses FAST-LIO2 / the EKF's odometry instead.
@@ -117,6 +120,11 @@ class DriveNode(Node):
         self.max_kmh = float(p("max_kmh", 5.0).value)                  # AUTO: the fastest asked for
         self.min_turn_r = float(p("min_turn_radius_m", 2.0).value)     # the UGV's radius at full steering
         self.creep_kmh = float(p("creep_kmh", 1.0).value)              # Nav2 turning on the spot: creep this fast
+        self.min_kmh = float(p("min_move_kmh", 0.8).value)            # a deliberate move: at least this (breakaway)
+        # AUTO pivot (the mission turning the vehicle to face its route first): /ugv/drive/pivot, -1..1, + = left.
+        # Gear N and the firmware's P, as the console's sticks pivot; the firmware caps the rotation speed.
+        self.pivot_max_pct = float(p("pivot_max_pct", 15.0).value)
+        self.pivot_timeout = float(p("pivot_timeout_s", 0.5).value)
         self.steer_sign = float(p("steer_sign", 1.0).value)
         self.reverse_steer_sign = float(p("reverse_steer_sign", 1.0).value)
         bus_topic = p("vehicle_status_topic", "/ugv/vehicle/status").value
@@ -131,7 +139,12 @@ class DriveNode(Node):
         self._m_sent_t = -1e9              # the measurement last forwarded to the Teensy
         self.sticks = (NativeCmd(), -1e9)  # the console's remote, time
         self.twist = (0.0, 0.0, -1e9)      # v, w, time
+        self.pivot = (0.0, -1e9)           # -1..1 (+ = left), time
         self.odom = (0.0, 0.0, -1e9)       # v, w, time
+        self.gnss = (0.0, 0.0, -1e9)       # the V6X's speed: the backup when speed_source is odom
+        # An odometry speed above this is not the vehicle (FAST-LIO2 diverged on 2026-12-13 when the LiDAR's
+        # scans came empty, and its speed went to hundreds of km/h): the V6X's speed instead until it is sane.
+        self.max_plausible_kmh = float(p("max_plausible_kmh", 15.0).value)
         self.events: deque = deque(maxlen=8)
         self.sent = NativeCmd()
         self.source = "none"
@@ -148,14 +161,14 @@ class DriveNode(Node):
         self.create_subscription(String, "/ugv/drive/mode", self._on_mode, 10)
         self.create_subscription(String, "/ugv/drive/sticks", self._on_sticks, 10)
         self.create_subscription(Twist, "/cmd_vel", self._on_cmd_vel, 10)
+        self.create_subscription(Float32, "/ugv/drive/pivot", self._on_pivot, 10)
         # VOLATILE + RELIABLE matches both a latched publisher (the tablet, rosbridge latch) and a plain one.
         self.create_subscription(Bool, "/ugv/estop", self._on_estop,
                                  QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE,
                                             durability=DurabilityPolicy.VOLATILE))
         if self.speed_source == "odom":
             self.create_subscription(Odometry, odom_topic, self._on_odom, 20)
-        else:
-            self.create_subscription(TwistWithCovarianceStamped, speed_topic, self._on_fcu_velocity, 20)
+        self.create_subscription(TwistWithCovarianceStamped, speed_topic, self._on_fcu_velocity, 20)
         self.create_subscription(String, bus_topic, self._on_vehicle_status, 10)
         self.pub_state = self.create_publisher(String, "/ugv/drive/state", 10)
         self.pub_diag = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
@@ -205,10 +218,13 @@ class DriveNode(Node):
         """The speed for the Teensy's PID, km/h, when it was measured, and where from; (None, 0, "") if none."""
         v, _w, t = self.odom
         if now - t < self.odom_timeout and math.isfinite(v):
-            return abs(v) * 3.6, t, "V6X GNSS"
+            return still(abs(v) * 3.6, self.still_kmh), t, ("odometry" if self.speed_source == "odom" else "V6X GNSS")
+        v, _w, t = self.gnss
+        if now - t < self.odom_timeout and math.isfinite(v):
+            return still(abs(v) * 3.6, self.still_kmh), t, "V6X GNSS (odometry stale or implausible)"
         kmh, t = self.bus_speed
         if now - t < self.bus_timeout:
-            return kmh, t, "dashboard"
+            return still(kmh, self.still_kmh), t, "dashboard"
         return None, 0.0, ""
 
     def _auto_problems(self, now: float):
@@ -302,6 +318,12 @@ class DriveNode(Node):
         with self._lock:
             self.twist = (msg.linear.x, msg.angular.z, time.monotonic())
 
+    def _on_pivot(self, msg: Float32) -> None:
+        v = float(msg.data)
+        if math.isfinite(v):
+            with self._lock:
+                self.pivot = (max(-1.0, min(1.0, v)), time.monotonic())
+
     def _on_estop(self, msg: Bool) -> None:
         with self._lock:
             if bool(msg.data) == self.estop:
@@ -316,12 +338,18 @@ class DriveNode(Node):
                             "e-stop released: the remote drives; choose a mode to hand it to the DGX")
 
     def _on_odom(self, msg: Odometry) -> None:
-        self.odom = (msg.twist.twist.linear.x, msg.twist.twist.angular.z, time.monotonic())
+        v = msg.twist.twist.linear.x
+        if math.isfinite(v) and abs(v) * 3.6 <= self.max_plausible_kmh:
+            self.odom = (v, msg.twist.twist.angular.z, time.monotonic())
+        # else: left to go stale, so _measured() takes the V6X's speed
 
     def _on_fcu_velocity(self, msg: TwistWithCovarianceStamped) -> None:
         v, w = msg.twist.twist.linear.x, msg.twist.twist.angular.z
         if math.isfinite(v) and math.isfinite(w):          # NaN = no GNSS fix: no speed, rather than a guess
-            self.odom = (v, w, time.monotonic())
+            if self.speed_source == "odom":
+                self.gnss = (v, w, time.monotonic())
+            else:
+                self.odom = (v, w, time.monotonic())
 
     # ── the loop ────────────────────────────────────────────────────────────
 
@@ -440,10 +468,21 @@ class DriveNode(Node):
                 self.source = "console silent -> stop" + quiet
             return
         if self.mode == "AUTO":
+            pv, pt = self.pivot
+            if now - pt < self.pivot_timeout and abs(pv) >= 0.05:
+                # Turning on the spot to face the route (ugv_mission): gear N, then the firmware's pivot, as the
+                # sticks do it. + = left, and the rotate channel's + is right (NativeCmd).
+                spd = int(round(abs(pv) * self.pivot_max_pct))
+                rotate = -100 if pv > 0 else 100
+                self.link.send("G N")
+                self.link.send(f"P {spd} {rotate}")
+                self.sent = NativeCmd("N", 0, 0, spd, rotate)
+                self.source = f"mission pivot {'left' if pv > 0 else 'right'} {spd} %" + quiet
+                return
             v, w, t = self.twist
             if now - t < self.cmd_vel_timeout:
                 kmh_cmd, steer = speed_steer(v, w, self.max_kmh, self.min_turn_r, self.creep_kmh,
-                                             self.steer_sign, self.reverse_steer_sign)
+                                             self.steer_sign, self.reverse_steer_sign, min_kmh=self.min_kmh)
                 self.link.send(f"C {kmh_cmd:.2f} {steer}")
                 gear = "D" if kmh_cmd > 0 else "R" if kmh_cmd < 0 else self.sent.gear
                 self.sent = NativeCmd(gear, st.thr if st else 0, steer)

@@ -316,3 +316,57 @@ def test_the_deck_hides_the_ground_from_the_hoop_camera():
     _feed(m2, _ground(), T_map_base=T_map_base)
     m2.input_risk(risk, wide, "plumb_bob", (), T_cam_map)
     assert np.isfinite(m2.layers()["risk"][_cell(m2, hhi[0] + 0.5, 0.0)])
+
+
+def test_what_the_vehicle_stands_on_is_ground():
+    """A blob seen ahead, then driven onto: no sensor sees under the deck, so it stayed lethal INSIDE the
+    vehicle and Smac said "Start occupied" (2026-12-10). The cells under the hull are cleared to the height of
+    the ground around them: no step at the hull's edge, nothing else touched."""
+    m = _map()
+    _feed(m, _on(_ground(), (3.8, -0.3, 0.0), (4.2, 0.3, 0.5)))
+    _feed(m, _on(_ground(), (-5.2, -0.3, 0.0), (-4.8, 0.3, 0.5)))          # one it does not drive onto
+    assert m.layers()["cost"][_cell(m, 4.0, 0.0)] >= 0.99
+    assert m.layers()["cost"][_cell(m, -5.0, 0.0)] >= 0.99
+    T_on = _T((4.0, 0.0, 0.15))
+    assert m.clear_footprint(T_on, (-1.28, -0.82), (1.28, 0.82), ground_z=0.0) > 200
+    L = m.layers()
+    assert L["cost"][_cell(m, 4.0, 0.0)] < 0.2
+    assert abs(L["elevation"][_cell(m, 4.0, 0.0)]) < 0.05
+    for x, y in ((5.3, 0.0), (2.7, 0.0), (4.0, 0.9), (4.0, -0.9)):            # just outside the hull
+        assert L["geometric_cost"][_cell(m, x, y)] < 0.3, (x, y)
+    assert L["cost"][_cell(m, -5.0, 0.0)] >= 0.99                              # elsewhere: as it was
+
+
+def test_on_the_road_the_verge_costs_more_and_off_it_nothing_is_added():
+    """ROAM's preferred area: while the strip ahead of the hull is the preferred surface (the road), the seen
+    ground that is not (the verge) costs at least unpreferred_cost, so the route drawn from OSM and GPS a metre
+    off the road does not pull the vehicle onto the grass; facing off the road, nothing is added."""
+    m = _map()
+    _feed(m, _ground())
+    w, h = 640, 480
+    K = (320.0, 320.0, 320.0, 240.0)
+    risk = np.full((h, w), 0.1, dtype=np.float32)            # all low risk: only "preferred" differs
+    road = np.zeros((h, w), dtype=np.float32)
+    road[:, w // 3: 2 * w // 3] = 1.0                        # the middle third of the image: the road ahead
+    for _ in range(3):
+        assert m.input_risk(risk, K, "plumb_bob", (), _camera(), preferred=road) > 500
+    hull = ((-1.28, -0.82), (1.28, 0.82))
+    L = m.layers(robot=(_T((0.0, 0.0, 0.15)), *hull))
+    assert m.on_preferred is not None and m.on_preferred > 0.9
+    assert L["preferred"][_cell(m, 6.0, 0.0)] > 0.9 and L["preferred"][_cell(m, 6.0, 3.0)] < 0.1
+    assert L["cost"][_cell(m, 6.0, 0.0)] < 0.1                          # the road: as cheap as it was
+    assert L["cost"][_cell(m, 6.0, 3.0)] == pytest.approx(0.5, abs=0.01)    # the verge: costs more
+    assert m.layers()["cost"][_cell(m, 6.0, 3.0)] < 0.1                  # no pose given: no rule
+    L2 = m.layers(robot=(_T((0.0, 0.0, 0.15), math.radians(35.0)), *hull))  # facing the verge
+    assert m.on_preferred is not None and m.on_preferred < 0.5
+    assert L2["cost"][_cell(m, 6.0, 3.0)] < 0.1
+
+
+def test_risk_without_a_mask_leaves_preferred_unknown():
+    m = _map()
+    _feed(m, _ground())
+    m.input_risk(np.full((480, 640), 0.1, dtype=np.float32), (320.0, 320.0, 320.0, 240.0), "plumb_bob", (),
+                 _camera())
+    L = m.layers(robot=(_T((0.0, 0.0, 0.15)), (-1.28, -0.82), (1.28, 0.82)))
+    assert not np.isfinite(L["preferred"]).any() and m.on_preferred is None
+    assert L["cost"][_cell(m, 6.0, 3.0)] < 0.1

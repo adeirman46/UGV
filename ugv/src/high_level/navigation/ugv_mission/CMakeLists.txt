@@ -6,12 +6,14 @@ find_package(ament_cmake_python REQUIRED)
 
 ament_python_install_package(${PROJECT_NAME})
 
-install(PROGRAMS scripts/mission_node.py scripts/osm_fetch.py DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/mission_node.py scripts/osm_fetch.py scripts/vision_path_node.py
+        DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_mission test/test_mission.py)
+  ament_add_pytest_test(test_vision_path test/test_vision_path.py)
 endif()
 
 ament_package()

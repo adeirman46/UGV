@@ -125,6 +125,14 @@ class TerrainMapNode(Node):
                                  self._on_risk, 2)
         self.create_subscription(CameraInfo, p("risk_info_topic", "/ugv/semantics/risk/camera_info").value,
                                  self._on_risk_info, 2)
+        # The VLM's preferred surface, mono8 255 = preferred, published right after each risk image with the
+        # same header: a risk image waits for its mask (_pending_risk) and the two go into the map together.
+        self._pending_risk: Image | None = None
+        self._prefs: dict = {}
+        self._T_map_base: np.ndarray | None = None
+        self._t_clear = 0.0
+        self.create_subscription(Image, p("preferred_topic", "/ugv/semantics/preferred").value,
+                                 self._on_preferred, 2)
         self.pub_costmap = self.create_publisher(OccupancyGrid, "/ugv/terrain/costmap", 2)
         self.pub_cloud = self.create_publisher(PointCloud2, "/ugv/terrain/cloud", 2)
         self.pub_gridmap = self.create_publisher(GridMap, "/ugv/terrain/grid_map", 2) if GridMap else None
@@ -182,11 +190,16 @@ class TerrainMapNode(Node):
         if T_map_cloud is None or T_base_cloud is None or T_map_base is None:
             return
         t0 = time.monotonic()
+        self._T_map_base = T_map_base
         ground_z = float(T_map_base[2, 3]) - self.base_height
         self.map.move_to(T_map_base)
         if not self._footprint_done and self._footprint is not None:
             self.map.init_footprint(T_map_base, *self._footprint, ground_z)
             self._footprint_done = True
+        now = time.monotonic()
+        if self._footprint is not None and now - self._t_clear >= 0.5:      # twice a second is plenty
+            self._t_clear = now
+            self.map.clear_footprint(T_map_base, *self._footprint, ground_z)   # what is under it is ground
         self._points += self.map.input_scan(cloud_xyz(msg), T_map_cloud, T_base_cloud, ground_z)
         self._scans += 1
         self._scan_ms += 1000.0 * (time.monotonic() - t0)
@@ -196,7 +209,30 @@ class TerrainMapNode(Node):
     def _on_risk_info(self, msg: CameraInfo) -> None:
         self._risk_info = msg
 
+    @staticmethod
+    def _key(msg) -> tuple:
+        return (msg.header.stamp.sec, msg.header.stamp.nanosec)
+
     def _on_risk(self, msg: Image) -> None:
+        pref = self._prefs.pop(self._key(msg), None)
+        if pref is not None:
+            self._fuse_risk(msg, pref)
+            return
+        if self._pending_risk is not None:       # its mask never came: in alone
+            self._fuse_risk(self._pending_risk, None)
+        self._pending_risk = msg
+
+    def _on_preferred(self, msg: Image) -> None:
+        pr = self._pending_risk
+        if pr is not None and self._key(pr) == self._key(msg):
+            self._pending_risk = None
+            self._fuse_risk(pr, msg)
+            return
+        self._prefs[self._key(msg)] = msg
+        while len(self._prefs) > 4:
+            self._prefs.pop(next(iter(self._prefs)))
+
+    def _fuse_risk(self, msg: Image, pref_msg: Image | None) -> None:
         info = self._risk_info
         if info is None or msg.encoding != "32FC1":
             return
@@ -219,16 +255,23 @@ class TerrainMapNode(Node):
             occluder = (np.linalg.inv(T_map_base), *self._hull)
         # The lens as calibrated: a wide-angle IMX900 through a pinhole is
         # metres wrong at the image edges. No coefficients = an ideal pinhole.
+        preferred = None
+        if pref_msg is not None and pref_msg.encoding == "mono8" and \
+                (pref_msg.width, pref_msg.height) == (msg.width, msg.height):
+            mono = np.frombuffer(pref_msg.data, dtype=np.uint8).reshape(pref_msg.height, pref_msg.step)
+            preferred = (mono[:, :pref_msg.width] >= 128).astype(np.float32)
         self._sem_updates += self.map.input_risk(
             np.ascontiguousarray(risk), (k[0], k[4], k[2], k[5]), info.distortion_model or "plumb_bob",
-            list(info.d), T_cam_map, ground_z=ground_z, occluder=occluder)
+            list(info.d), T_cam_map, ground_z=ground_z, occluder=occluder, preferred=preferred)
 
     # ── output ──────────────────────────────────────────────────────────────
 
     def _publish(self) -> None:
         if self.map.scans == 0:
             return
-        layers = self.map.layers()
+        robot = (self._T_map_base, *self._footprint) \
+            if self._T_map_base is not None and self._footprint is not None else None
+        layers = self.map.layers(robot=robot)
         header = Header(frame_id=self.map_frame, stamp=self.get_clock().now().to_msg())
         res, n = self.map.res, self.map.n
         ox, oy = self.map.origin()
@@ -264,12 +307,19 @@ class TerrainMapNode(Node):
         msg.data = pts.tobytes()
         return msg
 
+    def _ahead_text(self) -> str:
+        f = self.map.on_preferred
+        if f is None:
+            return "not seen enough to tell preferred"
+        on = f >= self.cfg.preferred_on_fraction
+        return f"{100 * f:.0f} % preferred ({'on it: the rest costs more' if on else 'off it'})"
+
     def _report(self) -> None:
         if self._scans:
             self.get_logger().info(
                 f"{self._scans} scans ({self._points // max(self._scans, 1)} points kept each, "
                 f"{self._scan_ms / self._scans:.1f} ms each), {self._sem_updates} semantic cell "
-                f"updates in 5 s")
+                f"updates in 5 s; ahead {self._ahead_text()}")
         else:
             self.get_logger().info("no scan reached the map in 5 s (cloud topic? TF?)",
                                    throttle_duration_sec=30.0)

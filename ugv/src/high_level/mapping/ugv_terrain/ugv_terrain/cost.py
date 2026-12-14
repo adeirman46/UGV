@@ -48,6 +48,12 @@ class CostLimits:
     semantic_weight: float = 0.75
     semantic_exponent: float = 1.5
     semantic_lethal_risk: float = 0.95
+    # On ground the LiDAR sees, the camera alone makes a cell at most this costly: never a wall. A solid thing's
+    # SAM mask, projected on the ground, reaches a metre or two past the thing itself (2026-12-10: a parked
+    # vehicle's halo walled the road 5 m ahead and MPPI would not drive); the LiDAR's own cells are the wall.
+    # ROAM's split: the VLM gives priors, the elevation map the physical limits. No-return hazards (water)
+    # keep their full semantic cost.
+    semantic_cap_on_ground: float = 0.8
 
 
 def _ndi(xp):
@@ -128,7 +134,7 @@ def fuse(geometric, valid, risk, risk_ok, lim: CostLimits):
     alone where there is none and it is bad enough; NaN (unknown) otherwise."""
     xp = array_module(geometric)
     sc = semantic_cost(risk, lim)
-    sem = xp.where(risk_ok, sc, 0.0)
+    sem = xp.where(risk_ok, xp.minimum(sc, lim.semantic_cap_on_ground), 0.0)
     both = xp.maximum(xp.nan_to_num(geometric, nan=0.0), sem)
     hazard = ~valid & risk_ok & (risk >= lim.semantic_unknown_threshold)
     return xp.where(valid, both, xp.where(hazard, sc, xp.float32(np.nan))).astype(xp.float32)

@@ -4,7 +4,8 @@ terrain_map_node:
     # fastlio2.sh's TF bridge ties to base_link. /livox/lidar is CustomMsg while
     # FAST-LIO2 runs; use it only with the driver in PointCloud2 mode AND some
     # other source of odom -> base_link.
-    cloud_topic: /cloud_registered_body
+    cloud_topic: /livox/lidar                # since 2026-12-13 (no FAST-LIO2): the driver's PointCloud2 in
+                                             # livox_frame; autonomy.launch.py sets /cloud_registered_body with fastlio:=true
     risk_topic: /ugv/semantics/risk
     risk_info_topic: /ugv/semantics/risk/camera_info
     map_frame: odom
@@ -89,6 +90,13 @@ terrain_map_node:
     zbuffer_stride_px: 4
     max_view_angle_deg: 95.0                # a fisheye's edge: beyond, no painting
     semantic_min_seen: 0.5
+    # The preferred surface (ROAM, Miki et al.): while the strip 0.5-5 m ahead of the hull is the VLM's
+    # preferred surface (the road), seen ground that is not (the verge, grass) costs at least this, so a route
+    # from OSM + GPS that runs a metre off the road does not pull the vehicle onto it. Off the road nothing is
+    # added (it can get back); never lethal (round an obstacle it may leave the road). 0 = off.
+    unpreferred_cost: 0.5
+    preferred_on_fraction: 0.5
+    preferred_strip_m: [0.5, 5.0]
     semantic_unknown_threshold: 0.7         # no-return cells take semantic cost only above this
     # The VLM's risk as cost, graded (cost.py semantic_cost): weight * risk ** exponent, lethal from
     # semantic_lethal_risk. 0.2 (a small puddle) -> 0.07, 0.8 (mud) -> 0.54, >= 0.95 -> lethal: a puddle
@@ -96,3 +104,4 @@ terrain_map_node:
     semantic_weight: 0.75
     semantic_exponent: 1.5
     semantic_lethal_risk: 0.95
+    semantic_cap_on_ground: 0.8             # the camera alone, on ground the LiDAR sees: expensive, never a wall

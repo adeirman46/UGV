@@ -11,7 +11,10 @@ mission_node:
     fromll_service: /fromLL              # navsat_transform's; without it the map is assumed ENU-aligned
 
     # Roads: every stretch OSM can route is driven on its roads; the rest is off-road (automatic)
-    osm_cache_dir: ~/.cache/ugv/osm      # fetch before going out: mission.sh --fetch-osm ...
+    # On the DGX's disk (the repo's outputs/, git-ignored), the same folder mission.sh --fetch-osm writes from
+    # the host. It was ~/.cache/ugv/osm INSIDE the container: gone at every restart, and never the folder the
+    # host's --fetch-osm filled, so roads saved for no-signal use were never read (2026-12-12).
+    osm_cache_dir: /workspace/outputs/osm
     osm_allow_fetch: true                # try Overpass when the area is not cached (needs internet)
     osm_margin_m: 500.0
     spacing_m: 10.0                      # a waypoint every this many metres, besides junctions and turns
@@ -25,6 +28,37 @@ mission_node:
     lethal_cost: 85                      # terrain cost at or above this: a wall for the sub-goal and the memory
     resend_dist_m: 1.5
     resend_s: 5.0
+    resend_min_s: 2.0                    # a new goal for Nav2 at most this often while it works on one
+    subgoal_stick: 0.4                   # how much the sub-goal prefers staying where it was (per 4 m)
+    detour_min_s: 5.0                    # a new obstacle on the road: at most one detour this often
+    drive_by: follow                     # follow: the route to Nav2's controller (MPPI) as a path to drive
+                                         # subgoal: a pose 6-8 m ahead to NavigateToPose (Smac + MPPI), each tick
+    follow_window_m: 25.0                # how much of the route ahead goes to the controller
+    follow_resend_s: 1.0                 # sent again this often as the vehicle moves along it
+    follow_controller_id: FollowPath     # nav2.yaml controller_plugins
+    vision_controller_id: FollowVision   # the vision path's controller: no costmap collision check (the path ends
+                                         # before the LiDAR's live obstacles itself)
+    # What the controller follows: "vision" = the road SAM sees, down its middle (vision_path_node,
+    # /ugv/vision/path), the GPS/OSM route only choosing the way; when no road is seen (off-road, the camera
+    # or SAM down) the route itself. "route" = always the GPS/OSM route (as before 2026-12-13).
+    follow_source: vision
+    vision_path_topic: /ugv/vision/path
+    vision_max_age_s: 1.0                # older than this: the route instead
+    vision_min_m: 4.0                    # shorter than this (road not seen far enough): the route instead
+    vision_resend_s: 0.5                 # the vision path goes to the controller this often
+    odom_frame: odom
+    anchor_tau_s: 60.0                   # map -> odom (GPS) low-passed this slowly: GPS wander does not slide the
+                                         # route under the vehicle (1.7 m in 15 s standing still); 0 = raw
+    anchor_snap_m: 10.0                  # a bigger jump (a filter reset) is taken at once
+    align_start_deg: 35.0                # route this far off the heading, stopped: turn on the spot first (only
+                                         # with a heading from the GPS track: a wrong compass turns it the wrong way)
+    heading_source: compass              # compass: the V6X's (the user's, trusted); track: GPS fixes laid against
+                                         # the LiDAR odometry, no compass. The track always runs as a cross-check:
+    heading_disagree_deg: 30.0           # compass vs track further apart than this: a warning, no turning on the spot
+    track_min_m: 8.0                     # driven this far (straight-ish) before the track gives the heading
+    track_keep_m: 60.0                   # the heading from the last this-many metres
+    learn_max_m: 25.0                    # no heading yet: drives straight ahead at most this far to learn it
+    align_sweep_m: 1.6                   # the circle the hull sweeps turning (corner radius 1.51 m) + margin
 
     # Off-road stretches, blocked roads, and getting unstuck
     memory_res_m: 1.0
@@ -38,3 +72,87 @@ mission_node:
     wait_for_auto_s: 10.0
     tick_hz: 2.0
     nav_action: navigate_to_pose
+
+# Vision navigation (scripts/vision_path_node.py, ugv_mission/vision_path.py): SAM 3.1's road mask on the
+# ground (camera geometry only, flat ground) -> a rolling road memory in odom -> the path down the road.
+vision_path_node:
+  ros__parameters:
+    odom_frame: odom
+    ground_frame: base_footprint
+    camera_convention: auto               # the URDF's front_camera_optical_frame is x-ahead: auto sees that
+    block_risk: 0.9                      # SAM risk at or above this, off the road, splits it (people, vehicles)
+    goal_ahead_m: 15.0                   # the route point this far ahead gives the direction at forks / in yards
+    max_mask_age_s: 3.0                  # no mask for this long (camera / SAM down): no vision path
+    length_m: 14.0
+    min_width_m: 1.9                     # the vehicle is 1.57 m wide
+    wide_m: 7.0                          # wider is a yard: towards the goal, edge_m from the edge
+    edge_m: 1.1
+    min_turn_radius_m: 3.4               # nav2.yaml's
+    blind_m: 4.0                         # the deck hides the ground this far: straight on through it
+    aim_m: 2.5
+    goal_weight: 1.0
+    # The LiDAR, for what matters: the terrain costmap's lethal cells are where the path must not go
+    # (drivable = the camera's road AND free; 2026-12-13 the path ran through a truck the LiDAR had mapped).
+    obstacle_lethal: 100                 # /ugv/terrain/costmap value that is an obstacle (100 = lethal)
+    obstacle_margin_m: 0.25              # kept between the vehicle's outline and an obstacle
+    max_costmap_age_s: 2.0               # older: the path ignores the LiDAR (the controller still stops)
+    look_m: 5.0                          # each step's turn rolled out this far, clear: room to swing round a post
+    half_width_m: 0.79                   # the vehicle: 1.57 x 2.58 m
+    half_length_m: 1.29
+    bev_rate_hz: 2.0                     # the top-down picture for the semantics view
+    # The camera looks ahead only, the LiDAR all round: when the camera's path is shorter than min_path_m
+    # (blocked ahead, no road seen, camera down) or heads more than away_deg from the GPS goal, the path is the
+    # LiDAR's way out: the free direction all round (seen free ground, free_min_m..free_max_m clear, room to turn
+    # on the spot when it is more than pivot_deg off the heading), nearest the goal. The mission turns on the
+    # spot to face it, then follows it (2026-12-13: a truck ahead, an empty road to the right).
+    min_path_m: 4.0                      # = mission_node vision_min_m
+    away_deg: 100.0
+    free_min_m: 5.0
+    free_max_m: 8.0
+    free_min_seen: 0.6
+    pivot_deg: 35.0                      # = mission_node align_start_deg
+    x_max_m: 16.0                        # ground further than this is too coarse in a 640 px mask
+    res_m: 0.25
+    memory_m: 60.0
+    alpha: 0.6                           # how much a new mask overrides the memory
+    rate_hz: 10.0
+    # The path planned in the camera image itself, like ROAM (2026-12-14: "frame vision lambat", SAM's frame was
+    # up to 2 min old in the window). SAM 3.1 (1-2 masks/s) teaches a colour model what the road looks like now,
+    # with the very frame each mask came from; the model finds the road in EVERY camera frame (~5 ms); risk +
+    # preferred + the LiDAR's obstacles make a cost image; the cheapest way through it from the bottom of the image
+    # to the road nearest the goal's pixel is the path. "centerline": the older ground-only tracer (still the
+    # fallback while no image plan is fresh).
+    planner: image
+    camera_topic: /ugv/cam/front/image_raw/compressed
+    fast_width: 320                      # the colour model's image (decoded at 1/4: ~3 ms a frame)
+    fast_threshold: 0.6                  # P(road) to count as road (offline vs SAM: IoU 0.85 at 0.6, 0.79 at 0.5)
+    fast_alpha: 0.3                      # each frame's weight in the road memory (SAM's mask: alpha)
+    colour_keep: 0.6                     # how much of the colour model each SAM lesson keeps
+    teach_max_dt_s: 0.2                  # a mask teaches with the frame of its stamp (else none this close)
+    plan_width: 96                       # the planning grid (96 x 72 cells): ~6 ms a plan
+    plan_rate_hz: 5.0
+    far_m: 14.0                          # the goal's pixel: this far along its bearing
+    w_pref: 50.0                         # ROAM: cost = (1 + w_risk risk + w_pref (1 - preferred)) x depth; no-go: LiDAR, risk >= block_risk
+    w_risk: 20.0
+    sam_risk_age_s: 1.5                  # SAM's risk image counts in the cost while this fresh
+    max_frame_age_s: 1.0                 # an image plan older than this is not driven
+    fallback_hfov_deg: 78.0              # until SAM's camera_info comes (the camera's own is uncalibrated)
+    overlay_rate_hz: 5.0                 # /ugv/vision/overlay/compressed: the live frame with the road and path
+    overlay_width: 960
+    corridor_half_m: 1.1                 # the band checked each side of the path: half the vehicle (0.79) + 0.3
+    corridor_min_m: 6.0                  # a corridor shorter than this is not taken (then the ROAM path)
+    corridor_road_min: 0.85              # the share of the band's width that must be road, row by row
+    # The road model's teachers (2026-12-14: SAM found the road in ~1/3 of the frames, so the model learnt holes):
+    # the LiDAR every planned frame (its ground points = road, obstacle points and the sky above the horizon = not)
+    # and SAM when it labels something (risk <= drivable_risk or preferred = road, >= hazard_risk = not; unlabelled
+    # = nothing). Where the LiDAR sees free ground the plan counts it drivable whatever the colour; SAM's preferred
+    # surface is only a mild pull (w_prefer), so puddles and cracks are no holes. Live frames: 91 % of the LiDAR's
+    # ground inside the drivable region, 4 % of its obstacle points.
+    lidar_teach_keep: 0.85
+    drivable_risk: 0.4
+    hazard_risk: 0.7
+    w_prefer: 3.0
+    # The path is the camera's (2026-12-14 "jgn ngefusion dengan bobot lidar yang besar"): true also lets the
+    # LiDAR's obstacle points, free ground and hits steer the corridor / ROAM path (that made it jump). Either way
+    # the LiDAR teaches the road model, cuts the path at what is in the vehicle's way, and finds the way out.
+    lidar_in_path: false

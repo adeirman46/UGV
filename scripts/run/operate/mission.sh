@@ -12,7 +12,7 @@
 # dropped Starlink link does not stop it; the e-stop and the remote always do.
 #
 # --fetch-osm needs internet once; only the bounding box goes to the Overpass
-# API. The roads are cached in ~/.cache/ugv/osm.
+# API. The roads are cached in outputs/osm (the mission node reads them there).
 _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 # shellcheck source=../../lib/common.sh
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
@@ -21,8 +21,9 @@ command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not our
 UGV_ARGV=("$@")
 if [ "${1:-}" = "--fetch-osm" ]; then
   [ $# -ge 3 ] || die "usage: mission.sh --fetch-osm LAT LON [KM]"
+  mkdir -p "${UGV_REPO}/outputs/osm"            # the folder the mission node reads (/workspace/outputs/osm)
   exec python3 "${UGV_PROJECT}/src/high_level/navigation/ugv_mission/scripts/osm_fetch.py" \
-    --center "${2}" "${3}" --radius-km "${4:-3}"
+    --center "${2}" "${3}" --radius-km "${4:-3}" --cache "${UGV_REPO}/outputs/osm"
 fi
 case "${1:-}" in
   "") ;;

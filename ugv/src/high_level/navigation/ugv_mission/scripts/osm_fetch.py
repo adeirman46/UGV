@@ -4,7 +4,7 @@
     osm_fetch.py --center -6.935 107.650 --radius-km 5
     osm_fetch.py --bbox -6.98 107.60 -6.90 107.70          # south west north east
 
-Cached under ~/.cache/ugv/osm (the mission node reads it from there). Only a
+Cached where --cache says (mission.sh passes outputs/osm, which the mission node reads). Only a
 bounding box goes to the Overpass API; nothing about the vehicle does.
 """
 

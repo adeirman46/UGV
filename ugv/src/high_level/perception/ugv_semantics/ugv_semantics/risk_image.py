@@ -22,6 +22,20 @@ import numpy as np
 from .terrain_schema import Region
 
 
+def pick_prompts(regions, max_n: int, prior: float):
+    """The regions SAM is prompted with, at most max_n: each prompt costs SAM 3.1 ~80 ms on the DGX (8 prompts
+    took 750 ms on 2026-12-13, ~1 Hz). The preferred surfaces always (the route keeps to them), then the
+    ones whose risk is furthest from `prior`, what an unlabelled pixel gets anyway: an obstacle at 1.0 or
+    a clear road at 0.0 tells the map a lot, a 0.4 patch next to nothing. The VLM's order breaks ties."""
+    regions = list(regions)
+    if max_n <= 0 or len(regions) <= max_n:
+        return regions
+    order = sorted(range(len(regions)),
+                   key=lambda i: (not regions[i].preferred, -abs(regions[i].risk - prior), i))
+    keep = sorted(order[:max_n])
+    return [regions[i] for i in keep]
+
+
 def compose_risk(shape: Tuple[int, int], masks: Dict[str, np.ndarray],
                  regions: Iterable[Region], prior: float = 0.5
                  ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -57,8 +71,10 @@ def risk_colormap(risk: np.ndarray) -> np.ndarray:
     return (np.stack([red, green, np.zeros_like(r)], axis=-1) * 255).astype(np.uint8)
 
 
-def annotate(img: np.ndarray, masks: Dict[str, np.ndarray], regions: Iterable[Region]) -> np.ndarray:
-    """Write "label risk" at the middle of each found region, for a person to read."""
+def annotate(img: np.ndarray, masks: Dict[str, np.ndarray], regions: Iterable[Region],
+             notes: Dict[str, str] = None) -> np.ndarray:
+    """Write "label risk" at the middle of each found region, for a person to read; "label: note" where the
+    region has a note (overhead.judge: "overhead 2.6 m", "1.9 m: too low")."""
     from PIL import Image, ImageDraw
     pil = Image.fromarray(img)
     draw = ImageDraw.Draw(pil)
@@ -68,7 +84,8 @@ def annotate(img: np.ndarray, masks: Dict[str, np.ndarray], regions: Iterable[Re
             continue
         ys, xs = np.nonzero(m)
         x, y = int(np.median(xs)), int(np.median(ys))
-        text = f"{reg.label} {reg.risk:.1f}"
+        note = (notes or {}).get(reg.label)
+        text = f"{reg.label}: {note}" if note else f"{reg.label} {reg.risk:.1f}"
         w = 6 * len(text) + 6
         draw.rectangle([x - w // 2, y - 8, x + w // 2, y + 8], fill=(0, 0, 0))
         draw.text((x - w // 2 + 3, y - 6), text, fill=(255, 255, 255))

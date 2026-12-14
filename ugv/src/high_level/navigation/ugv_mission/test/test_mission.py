@@ -7,6 +7,8 @@ No network: the OSM area is a small synthetic one built here.
 """
 
 import math
+
+import pytest
 import os
 import sys
 import tempfile
@@ -16,7 +18,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from ugv_mission import osm  # noqa: E402
 from ugv_mission.geo import Enu, GeoFrame, bearing_deg, densify, haversine, offset  # noqa: E402
 from ugv_mission.grid_planner import TerrainMemory, astar  # noqa: E402
-from ugv_mission.subgoal import Costmap, RouteTracker, StuckDetector, select  # noqa: E402
+from ugv_mission.subgoal import (Costmap, RouteTracker, SmoothAnchor, StuckDetector,  # noqa: E402
+                                  TrackAligner, heading_error, pivot_clear, route_window, select)
 
 HOME = (-6.9350, 107.6503)        # Bandung-ish; any point works
 
@@ -420,3 +423,237 @@ if __name__ == "__main__":
                 print(f"  FAIL  {name}: {exc}")
                 traceback.print_exc(limit=1)
     sys.exit(1 if failed else 0)
+
+
+def test_the_subgoal_stays_put_when_the_costmap_flickers():
+    """A wall straight ahead, a gap either side as good as the other: without `prev` the pick follows the
+    costmap's noise from side to side; with it, it stays on the side it took."""
+    import random
+    rng = random.Random(1)
+    w = h = 200
+    sides_free, sides_sticky = [], []
+    prev = None
+    for _ in range(30):
+        data = []
+        for j in range(h):
+            y = -10.0 + (j + 0.5) * 0.1
+            for i in range(w):
+                x = -10.0 + (i + 0.5) * 0.1
+                data.append(100 if 4.0 <= x <= 9.5 and abs(y) < 2.5 else min(80, max(0, int(rng.gauss(20, 8)))))
+        cm = Costmap(w, h, 0.1, -10.0, -10.0, data)
+        a = select(cm, (0.0, 0.0), (8.0, 0.0))
+        b = select(cm, (0.0, 0.0), (8.0, 0.0), prev=prev, w_stick=0.4)
+        sides_free.append(a.y > 0)
+        sides_sticky.append(b.y > 0)
+        prev = (b.x, b.y)
+    flips = lambda v: sum(1 for p, q in zip(v, v[1:]) if p != q)   # noqa: E731
+    assert flips(sides_free) >= 3, sides_free                       # the noise alone moves it about
+    assert flips(sides_sticky) == 0, sides_sticky
+
+
+def test_a_flickering_cell_is_a_new_obstacle_once():
+    mem = TerrainMemory(res=1.0)
+    assert mem.add_observation([(5.0, 0.0, 100)]) == 0          # once: maybe noise
+    assert mem.add_observation([(5.0, 0.0, 100)]) == 1          # twice in a row: an obstacle
+    for c in (80, 100, 80, 100):
+        assert mem.add_observation([(5.0, 0.0, c)]) == 0        # flickering: not new again
+    assert mem.is_lethal(mem.key(5.0, 0.0))
+
+
+def test_the_controller_gets_the_route_ahead_with_its_headings():
+    """Route following: from just behind the vehicle to 25 m on, each point facing along the road."""
+    route = [(float(x), 0.0) for x in range(0, 41)] + [(40.0, float(y)) for y in range(1, 31)]   # east, then north
+    tr = RouteTracker(route, lookahead=8.0)
+    tr.update((10.2, 0.4))
+    win = route_window(tr, 25.0)
+    assert abs(win[0][0] - 8.0) < 1e-6                                   # 2 points behind the vehicle
+    assert abs(win[-1][0] - 35.0) < 1e-6 and abs(win[-1][1]) < 1e-6      # 25 m on, still on the first leg
+    assert all(abs(yaw) < 1e-6 for _, _, yaw in win)                     # all facing east
+    tr.update((40.3, 10.0))
+    win = route_window(tr, 25.0)
+    assert win[-1][:2] == (40.0, 30.0)                                   # the route's end: no further
+    assert abs(win[-1][2] - math.pi / 2) < 1e-6
+    tr.update((40.0, 30.0))
+    assert len(route_window(tr, 25.0)) >= 2
+
+
+def test_the_gps_wander_does_not_slide_the_route():
+    """GPS wander as measured standing still (1.7 m in 15 s): the anchor moves a few cm, a filter reset is
+    taken at once, and a steady offset is followed within minutes."""
+    import random
+    rng = random.Random(3)
+    a = SmoothAnchor(tau_s=60.0, snap_m=10.0)
+    x = y = 0.0
+    first = a.update((0.0, 0.0, 0.0), 0.0)
+    seen, raw = [], []
+    for k in range(1, 151):                                   # 15 s at 10 Hz: a random walk, like the GPS
+        x += rng.gauss(0, 0.08); y += rng.gauss(0, 0.08)
+        raw.append(math.hypot(x, y))
+        seen.append(a.update((x, y, 0.0), k * 0.1))
+    moved = max(math.hypot(v[0] - first[0], v[1] - first[1]) for v in seen)
+    assert max(raw) > 1.0 and moved < max(raw) / 4, (max(raw), moved)
+    v = a.update((50.0, 0.0, 0.5), 15.1)                       # a reset: taken as it is
+    assert v == (50.0, 0.0, 0.5)
+    for k in range(1, 3001):                                   # a steady 2 m offset, 5 min at 10 Hz
+        v = a.update((52.0, 0.0, 0.5), 15.1 + k * 0.1)
+    assert abs(v[0] - 52.0) < 0.05
+    b = SmoothAnchor(tau_s=60.0)
+    b.update((0.0, 0.0, math.radians(179.0)), 0.0)
+    w = b.update((0.0, 0.0, math.radians(-179.0)), 60.0)       # across +-180: the short way round
+    assert abs(abs(w[2]) - math.pi) < math.radians(1.5)
+
+
+def test_heading_error_says_which_way_to_turn():
+    """2026-12-10: facing 214 deg (compass), the route left at ~110 deg to the right."""
+    assert abs(heading_error((0.0, 0.0, 0.0), (10.0, 0.0))) < 1e-9
+    assert heading_error((0.0, 0.0, 0.0), (0.0, 10.0)) == pytest.approx(math.pi / 2)        # left: +
+    assert heading_error((0.0, 0.0, 0.0), (-3.0, -8.0)) < -math.radians(100)               # behind right: -
+    # across +-180: the target at bearing -168.7 deg, the heading 170 deg -> 21.3 deg to the left
+    assert heading_error((0.0, 0.0, math.radians(170)), (-10.0, -2.0)) == pytest.approx(math.radians(21.31), abs=0.01)
+
+
+def test_turning_on_the_spot_needs_the_hull_circle_clear():
+    w = h = 100
+    data = [0] * (w * h)
+    cm = Costmap(w, h, 0.1, -5.0, -5.0, data)
+    assert pivot_clear(cm, (0.0, 0.0), 1.75, 85)
+    data[int((0 + 5.0) / 0.1) * w + int((1.5 + 5.0) / 0.1)] = 100      # a post 1.5 m to the side
+    cm = Costmap(w, h, 0.1, -5.0, -5.0, data)
+    assert not pivot_clear(cm, (0.0, 0.0), 1.75, 85)
+    assert pivot_clear(cm, (0.0, 0.0), 1.2, 85)
+    data = [-1] * (w * h)                                              # nothing seen round it: allowed
+    assert pivot_clear(Costmap(w, h, 0.1, -5.0, -5.0, data), (0.0, 0.0), 1.75, 85)
+
+
+def _drive(true_yaw_deg, path_odom, noise=0.6, seed=4):
+    """GPS fixes (map, east-north) for a vehicle whose odometry frame is turned true_yaw_deg from east-north."""
+    import random
+    rng = random.Random(seed)
+    th = math.radians(true_yaw_deg)
+    c, s_ = math.cos(th), math.sin(th)
+    out = []
+    for x, y in path_odom:
+        mx, my = 100.0 + c * x - s_ * y, -50.0 + s_ * x + c * y
+        out.append(((x, y), (mx + rng.gauss(0, noise), my + rng.gauss(0, noise))))
+    return out
+
+
+def test_the_heading_comes_from_the_track_not_the_compass():
+    """2026-12-10: the compass read ~100 deg off. Driven 10 m straight with GPS noise like ours, the track's
+    heading is within a few degrees of the truth; with more track it gets better."""
+    al = TrackAligner(min_track_m=8.0)
+    straight = [(0.25 * k, 0.0) for k in range(0, 41)]                 # 10 m ahead, a fix every 0.25 m
+    for o, m in _drive(124.0, straight):
+        al.add(o, m)
+    sol = al.solve()
+    assert sol is not None
+    assert abs(math.degrees(math.atan2(math.sin(sol[2] - math.radians(124.0)), math.cos(sol[2] - math.radians(124.0))))) < 8
+    longer = TrackAligner(min_track_m=8.0)
+    road = [(0.25 * k, 0.0) for k in range(0, 121)] + [(30.0, 0.25 * k) for k in range(1, 81)]   # 30 m, a turn, 20 m
+    for o, m in _drive(-37.0, road):
+        longer.add(o, m)
+    sol = longer.solve()
+    err = math.degrees(math.atan2(math.sin(sol[2] - math.radians(-37.0)), math.cos(sol[2] - math.radians(-37.0))))
+    assert abs(err) < 3
+
+
+def test_no_heading_before_enough_track_or_from_turning_on_the_spot():
+    al = TrackAligner(min_track_m=8.0)
+    for o, m in _drive(30.0, [(0.25 * k, 0.0) for k in range(0, 21)]):  # 5 m: not yet
+        al.add(o, m)
+    assert al.solve() is None
+    spin = TrackAligner(min_track_m=8.0)
+    for o, m in _drive(30.0, [(math.cos(a / 10.0) * 0.4, math.sin(a / 10.0) * 0.4) for a in range(0, 400)]):
+        spin.add(o, m)                                                  # round and round in a 0.8 m circle
+    assert spin.solve() is None
+
+
+
+def test_near_a_road_the_route_merges_into_it_without_a_sideways_jog():
+    """2026-12-10: on the road but 8 m off its OSM line, the route went sideways to the line first; the point
+    ahead lay ~100 deg to the side and the vehicle turned on the spot, off the road. Now it merges ahead."""
+    g, w, e = _long_straight_road()
+    start, goal = offset(HOME, 0.0, -8.0), offset(HOME, 55.0, -8.0)
+    plan = g.plan([start, goal], spacing_m=5.0)
+    assert [k for k, _ in plan.segments] == ["road"]
+    enu = Enu(HOME)
+    seg = [enu.to_xy(p) for p in plan.segments[0][1]]
+    assert math.hypot(seg[0][0] - 0.0, seg[0][1] + 8.0) < 0.5               # starts at the vehicle
+    first = math.degrees(math.atan2(seg[1][1] - seg[0][1], seg[1][0] - seg[0][0]))
+    assert abs(first) < 30, first                                          # into the road, not across to it
+    last = math.degrees(math.atan2(seg[-1][1] - seg[-2][1], seg[-1][0] - seg[-2][0]))
+    assert abs(last) < 30, last                                            # and out of it, the same
+    xs = [x for x, _ in seg]
+    assert xs == sorted(xs), "the route never goes back"
+
+
+class _Reply:
+    def __init__(self, body: str):
+        self.body = body.encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def _api_doc(highway="residential"):
+    return {"elements": [
+        {"type": "node", "id": 1, "lat": -6.9350, "lon": 107.6510},
+        {"type": "node", "id": 2, "lat": -6.9350, "lon": 107.6520},
+        {"type": "node", "id": 3, "lat": -6.9355, "lon": 107.6515},       # a building's corner
+        {"type": "way", "id": 10, "nodes": [1, 2], "tags": {"highway": highway}},
+        {"type": "way", "id": 11, "nodes": [3, 1], "tags": {"building": "yes"}},
+    ]}
+
+
+def test_a_banned_overpass_falls_through_to_the_next_and_the_osm_api(monkeypatch, tmp_path):
+    """2026-12-13: overpass-api.de banned the 4G's address, two mirrors had no database: the roads still come."""
+    import json as _json
+    import urllib.error
+    asked = []
+
+    def fake(req, timeout=None):
+        u = req.full_url
+        asked.append(u.split("/")[2])
+        if "overpass-api.de" in u:
+            return _Reply(_json.dumps({"error": "Your queries are permanently banned from overpass-api.de."}))
+        if "openstreetmap.org/api/0.6/map.json" in u:
+            return _Reply(_json.dumps(_api_doc()))
+        if "kumi" in u or "private.coffee" in u:
+            return _Reply("<html><p>Error: runtime error: open64: 2 No such file /opt/osm/db</p></html>")
+        raise urllib.error.URLError("timed out")
+
+    monkeypatch.setattr(osm, "OVERPASS_URLS", tuple(u for u in osm.OVERPASS_URLS if "openstreetmap.fr" not in u))
+    monkeypatch.setattr(osm.urllib.request, "urlopen", fake)
+    bbox = (-6.9360, 107.6505, -6.9345, 107.6525)
+    doc = osm.fetch_area(bbox, str(tmp_path))
+    assert asked[-1] == "api.openstreetmap.org"
+    kinds = sorted((e["type"], e["id"]) for e in doc["elements"])
+    assert kinds == [("node", 1), ("node", 2), ("way", 10)]          # the building and its corner dropped
+    assert osm.load_area(bbox, str(tmp_path)) is not None             # cached: asked once
+    assert len(osm.RoadGraph.from_overpass(doc).nodes) == 2
+
+
+def test_the_osm_api_splits_a_box_it_finds_too_big(monkeypatch):
+    import io
+    import json as _json
+    import urllib.error
+    sizes = []
+
+    def fake(req, timeout=None):
+        q = req.full_url.split("bbox=")[1]
+        w, s, e, n = map(float, q.split(","))
+        sizes.append(round(max(n - s, e - w), 4))
+        if max(n - s, e - w) > 0.011:
+            raise urllib.error.HTTPError(req.full_url, 400, "too many nodes", {}, io.BytesIO(b""))
+        return _Reply(_json.dumps(_api_doc()))
+
+    monkeypatch.setattr(osm.urllib.request, "urlopen", fake)
+    doc = osm.fetch_osm_api((0.0, 0.0, 0.02, 0.02), tile_deg=0.02)
+    assert sizes[0] == 0.02 and sizes.count(0.01) == 4
+    assert len([e for e in doc["elements"] if e["type"] == "way"]) == 1      # the same way from 4 tiles: once

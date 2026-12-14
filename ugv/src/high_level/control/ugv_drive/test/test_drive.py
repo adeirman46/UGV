@@ -5,6 +5,8 @@
 """
 
 import os
+
+import pytest
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -211,3 +213,21 @@ if __name__ == "__main__":
                 failed += 1
                 print(f"  FAIL  {name}: {exc}")
     sys.exit(1 if failed else 0)
+
+
+
+def test_a_slow_move_still_moves():
+    """Nav2 asking 0.1 m/s gave the PID a 0.36 km/h target it never broke away at: at least min_kmh."""
+    kmh, _ = speed_steer(0.1, 0.0, 5.0, 2.0, min_kmh=0.8)
+    assert kmh == pytest.approx(0.8)
+    kmh, _ = speed_steer(-0.1, 0.0, 5.0, 2.0, min_kmh=0.8)
+    assert kmh == pytest.approx(-0.8)
+    assert speed_steer(0.0, 0.0, 5.0, 2.0, min_kmh=0.8)[0] == 0.0          # zero stays zero
+    assert speed_steer(0.5, 0.0, 5.0, 2.0, min_kmh=0.8)[0] == pytest.approx(1.8)   # faster: as asked
+
+
+def test_standing_still_reads_zero_so_the_gear_can_change():
+    from ugv_drive.mixer import still
+    assert still(0.04, 0.15) == 0.0        # the EKF at rest (2026-12-13): the Teensy shifts only at exactly 0
+    assert still(0.0, 0.15) == 0.0
+    assert still(0.8, 0.15) == 0.8         # a real (slow) move stays what it is

@@ -54,6 +54,7 @@ from sensor_msgs.msg import Imu, NavSatFix, NavSatStatus
 from ugv_fcu import conversions as cv
 from ugv_fcu.link import FcuLink
 from ugv_fcu.px4_setup import Px4Setup
+from ugv_fcu.compass import Compasses
 
 GPS_PATIENCE_S = 120.0       # a clear sky gives a cold start a fix in well under this
 
@@ -112,6 +113,13 @@ class FcuNode(Node):
             log=lambda s: self.get_logger().info(s),
         )
         self.setup = Px4Setup(self.link, log=lambda s: self.get_logger().info(s), enabled=self.px4_setup)
+        # The heading from the NEO 3's compass, not the V6X's internal one (ugv_fcu/compass.py, 2026-12-14);
+        # /ugv/fcu/mag_cal_yaw (deg, the vehicle's TRUE heading): PX4's fixed-heading compass calibration.
+        self.compasses = Compasses(self.link, log=lambda s: self.get_logger().info(s),
+                                   prefer_external=bool(p("mag_prefer_external", True).value))
+        from std_msgs.msg import Float64
+        self.create_subscription(Float64, "/ugv/fcu/mag_cal_yaw",
+                                 lambda m: self.compasses.quick_cal(m.data), 1)
 
         self._orientation = None          # FLU-in-ENU quaternion
         self._orientation_t = None
@@ -141,11 +149,14 @@ class FcuNode(Node):
             for msg in self.link.poll(0.02):
                 try:
                     self.setup.feed(msg)
+                    self.compasses.feed(msg)
                     self._dispatch(msg)
                 except Exception as exc:  # one malformed message must not kill the reader
                     self.get_logger().warn(f"{msg.get_type()}: {exc}", throttle_duration_sec=5.0)
             try:
                 self.setup.tick()
+                if self.setup.state == "done" or not self.px4_setup:
+                    self.compasses.tick()        # after the GPS parameters (and their reboot, if any)
             except Exception as exc:
                 self.get_logger().warn(f"PX4 setup: {exc}", throttle_duration_sec=10.0)
 
@@ -295,6 +306,7 @@ class FcuNode(Node):
             "relayed_to_gcs": str(link.relayed_to_gcs),
             "relayed_from_gcs": str(link.relayed_from_gcs),
             "px4_setup": self.setup.summary if self.px4_setup else "off",
+            "compasses": self.compasses.summary,
             "sats_heard": str(self._heard()) if self._heard() is not None else "not reported",
             "best_snr_dbhz": str(self._best_snr) if self._heard() is not None else "n/a",
         }
@@ -327,6 +339,11 @@ class FcuNode(Node):
             state, text = "deaf", "no fix: the receiver hears NO satellites"
         elif heard is not None:
             state, text = "search", f"no fix yet: hears {heard} satellites (best {self._best_snr} dB-Hz)"
+        elif g is not None and int(getattr(g, "fix_type", -1)) == 0:
+            # GPS_RAW_INT fix_type 0 = GPS_FIX_TYPE_NO_GPS: PX4 has NO receiver (it still sends the message at
+            # 1 Hz). 2026-12-14 after the V6X dropped off USB and came back, with the parameters all right.
+            state, text = "absent", ("PX4 sees NO GPS receiver: check the GPS module's cable on the V6X "
+                                     "(GPS1 / CAN1) and its LED, then replug the V6X's USB once")
         else:
             state, text = "nofix", "no fix: the receiver talks, 0 satellites used"
         if state != self._gps_state:

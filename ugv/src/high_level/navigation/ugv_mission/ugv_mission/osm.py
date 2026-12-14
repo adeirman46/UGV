@@ -41,13 +41,21 @@ from ugv_mission.geo import Enu, LatLon, bearing_deg, densify_ll, haversine
 
 # The public Overpass servers, tried in this order: a busy one answers 429 / 502 / 503 / 504 (overpass-api.de
 # gave 502 Bad Gateway on 2026-12-09, and the whole route went off-road), or 200 with a "remark" about a timeout.
+# 2026-12-13: overpass-api.de "permanently banned" the 4G's shared (CGNAT) address, kumi and private.coffee had
+# lost their database, mail.ru timed out; overpass.openstreetmap.fr answered (the whole planet, not only France).
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 )
 OVERPASS_URL = OVERPASS_URLS[0]
+# When no Overpass server answers: the OpenStreetMap API itself (map.json: everything in a box, the same JSON
+# elements as Overpass). For a small box only (0.25 deg², 50 000 nodes): a bigger area goes in tiles. The
+# result is cached like an Overpass answer, so it is asked once per area.
+OSM_API_MAP = "https://api.openstreetmap.org/api/0.6/map.json"
+OSM_API_TILE_DEG = 0.02          # ~2.2 km: a city tile stays under the node limit (a 600 m box: ~1 000 nodes)
 CACHE_DIR = os.path.expanduser("~/.cache/ugv/osm")
 
 # Cost per metre by road type, for a tracked vehicle: tracks and small roads are
@@ -59,6 +67,20 @@ HIGHWAY_COST = {
     "primary": 1.8, "primary_link": 1.8, "trunk": 3.0, "trunk_link": 3.0,
     "road": 1.2, "path": 1.3, "bridleway": 1.3, "cycleway": 1.5, "footway": 1.6, "pedestrian": 1.6,
 }
+
+
+# Joining a road the stop is near (join_m): merge this far along it, x the distance off it, at least MERGE_MIN_M.
+MERGE_PER_M = 2.5
+MERGE_MIN_M = 8.0
+
+
+def _along(pts: Sequence[LatLon], cum: Sequence[float], s: float) -> LatLon:
+    """The point s metres along the polyline pts (cum: its cumulative lengths)."""
+    for j in range(len(pts) - 1):
+        if cum[j + 1] >= s:
+            f = 0.0 if cum[j + 1] == cum[j] else (s - cum[j]) / (cum[j + 1] - cum[j])
+            return (pts[j][0] + f * (pts[j + 1][0] - pts[j][0]), pts[j][1] + f * (pts[j + 1][1] - pts[j][1]))
+    return pts[-1]
 
 
 @dataclass
@@ -149,21 +171,75 @@ def fetch_area(bbox, cache_dir: str = CACHE_DIR, url: Optional[str] = None, time
                 raise ValueError(f"error page: {said.group(1).strip()[:90]}" if said else
                                  f"not JSON ({len(body)} bytes)") from None
             remark = str(doc.get("remark", "")) if isinstance(doc, dict) else "not JSON"
+            if isinstance(doc, dict) and doc.get("error"):      # {"error": "Your queries are permanently banned ..."}
+                raise ValueError(f"refused: {str(doc['error'])[:80]}")
             if not isinstance(doc, dict) or "elements" not in doc or "error" in remark.lower():
                 raise ValueError(f"no data ({remark[:80] or 'no elements'})")
             break
         except (urllib.error.URLError, OSError, ValueError) as exc:    # HTTPError is a URLError
             errors.append(f"{host}: {getattr(exc, 'reason', None) or exc}")
             doc = None
+    if doc is None and not url:
+        try:
+            doc = fetch_osm_api(bbox, timeout_s=timeout_s)
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError) as exc:
+            errors.append(f"api.openstreetmap.org: {getattr(exc, 'reason', None) or exc}")
     if doc is None:
         raise RuntimeError("; ".join(errors))
+    _save(bbox, doc, cache_dir)
+    return doc
+
+
+def _tiles(bbox, step: float):
+    s, w, n, e = bbox
+    lat = s
+    while lat < n:
+        lon = w
+        while lon < e:
+            yield (lat, lon, min(n, lat + step), min(e, lon + step))
+            lon += step
+        lat += step
+
+
+def roads_only(elements) -> dict:
+    """The highway ways and the nodes they use (map.json also has every building, shop, tree ...)."""
+    ways = {el["id"]: el for el in elements if el.get("type") == "way" and "highway" in el.get("tags", {})}
+    used = {nid for w in ways.values() for nid in w.get("nodes", [])}
+    nodes = {el["id"]: el for el in elements if el.get("type") == "node" and el["id"] in used}
+    return {"version": 0.6, "generator": "ugv-mission from " + OSM_API_MAP,
+            "elements": list(nodes.values()) + list(ways.values())}
+
+
+def fetch_osm_api(bbox, timeout_s: float = 45.0, tile_deg: float = OSM_API_TILE_DEG, depth: int = 0) -> dict:
+    """Every highway in bbox from the OpenStreetMap API (map.json), tile by tile; a tile the API refuses as too
+    big (HTTP 400: too many nodes) is split in four. The same document as an Overpass answer."""
+    elements: Dict[Tuple[str, int], dict] = {}
+    for t in _tiles(bbox, tile_deg):
+        s, w, n, e = t
+        u = f"{OSM_API_MAP}?bbox={w:.6f},{s:.6f},{e:.6f},{n:.6f}"
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "ugv-mission/1.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                part = json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 400 and depth < 3:
+                part = fetch_osm_api(t, timeout_s, tile_deg=max(n - s, e - w) / 2.0, depth=depth + 1)
+            else:
+                raise
+        except ValueError:
+            raise ValueError("not JSON") from None
+        for el in part.get("elements", []):
+            elements[(el.get("type"), el.get("id"))] = el
+    return roads_only(elements.values())
+
+
+def _save(bbox, doc: dict, cache_dir: str) -> None:
     os.makedirs(cache_dir, exist_ok=True)
     key = _cache_key(bbox)
     with open(os.path.join(cache_dir, key + ".json"), "w") as f:
         json.dump(doc, f)
     with open(os.path.join(cache_dir, key + ".bbox"), "w") as f:
         json.dump(list(bbox), f)
-    return doc
 
 
 def get_area(bbox, cache_dir: str = CACHE_DIR, allow_fetch: bool = True) -> Tuple[Optional[dict], str]:
@@ -354,7 +430,25 @@ class RoadGraph:
                               else "the road goes the long way"})
             plan.segments.append(("offroad", [a, b]))
             return []
-        road_pts = [g.nodes[n] for n in path]
+        # Near a road (within join_m) the vehicle is ON it as far as anyone can tell: an OSM line is a road's
+        # centre drawn by hand, the GPS is a metre or two off. Routed to the foot of the perpendicular, the route
+        # began with a sideways jog to that line; the point 8 m ahead lay to the side, the vehicle turned on the
+        # spot to face it, and so off the road it was on (2026-12-10). It merges instead: from the vehicle to the
+        # road MERGE_PER_M x its distance further along (at least MERGE_MIN_M), and leaves it the same way.
+        nodes_ll = [g.nodes[n] for n in path]
+        cum = [0.0]
+        for p_, q_ in zip(nodes_ll, nodes_ll[1:]):
+            cum.append(cum[-1] + haversine(p_, q_))
+        total = cum[-1]
+        s0 = 0.0 if (da > join_m or da <= 0.5) else min(max(MERGE_MIN_M, MERGE_PER_M * da), total / 2)
+        s1 = total if (db > join_m or db <= 0.5) else max(s0, total - min(max(MERGE_MIN_M, MERGE_PER_M * db), total / 2))
+        keep = [i for i in range(len(path))
+                if (s0 < cum[i] < s1) or (i == 0 and s0 == 0.0) or (i == len(path) - 1 and s1 == total)]
+        p0 = _along(nodes_ll, cum, s0) if s0 > 0.0 else None
+        p1 = _along(nodes_ll, cum, s1) if s1 < total else None
+        road_pts = ([p0] if p0 else []) + [nodes_ll[i] for i in keep] + ([p1] if p1 else [])
+        if not road_pts:
+            road_pts = [nodes_ll[0]]
         if da > join_m:
             plan.segments.append(("offroad", [a, road_pts[0]]))
         else:
@@ -372,7 +466,10 @@ class RoadGraph:
                 plan.notes.append(f"start is {da:.0f} m from the nearest road: off-road to it")
         plan.legs.append({"kind": "road", "length_m": round(road_len + (da if da <= join_m else 0.0)
                                                             + (db if db <= join_m else 0.0), 1)})
-        for i, n in enumerate(path):
+        if p0:
+            out.append((p0, "road", ""))
+        for i in keep:
+            n = path[i]
             kind, note = "road", ""
             if 0 < i < len(path) - 1:
                 if g.degree(n) >= 3:
@@ -388,6 +485,8 @@ class RoadGraph:
                 kind, note = "offroad", "leaves the road"
             name = g.names.get((n, path[i + 1])) if i + 1 < len(path) else ""
             out.append((g.nodes[n], kind, note or (name or "")))
+        if p1:
+            out.append((p1, "road", ""))
         if db > join_m:
             plan.legs.append({"kind": "offroad", "length_m": round(db, 1), "why": "goal is off the road"})
         return out

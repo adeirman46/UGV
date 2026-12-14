@@ -123,6 +123,10 @@ class CaptureNode(Node):
         self.declare_parameter("fourcc", "MJPG")
         self.declare_parameter("flip", False)
         self.declare_parameter("reopen_after_failures", 30)
+        # Also reopen once no frame has come for this long. A stalled UVC stream makes every read wait
+        # out the driver's 10 s select() timeout, so 30 failures was 5 minutes of a dead camera
+        # (2026-12-13: the Arducam, moved to USB 3, gave one frame and stalled).
+        self.declare_parameter("reopen_after_s", 5.0)
         self.declare_parameter("frozen_after_identical", 60)
         # The lens calibration: a ROS camera_info YAML (camera_calibration's, or
         # ugv/tools/calib/camera_intrinsics.py's), as a path or package:// URL.
@@ -140,6 +144,7 @@ class CaptureNode(Node):
         self.fourcc: str = p("fourcc").value
         self.flip: bool = bool(p("flip").value)
         self.reopen_after: int = int(p("reopen_after_failures").value)
+        self.reopen_after_s: float = float(p("reopen_after_s").value)
         self.frozen_after: int = int(p("frozen_after_identical").value)
         self.calibration = None
         url = p("calibration").value
@@ -323,6 +328,29 @@ class CaptureNode(Node):
         lines a minute.
         """
         now = time.monotonic()
+        # A /dev path (the by-id link): whether it exists costs nothing and logs nothing. Gone: no cv2 call at all;
+        # back: open NOW, not after the backoff (2026-12-14 the camera dropped off the USB bus while driving and
+        # came back, and the stack waited up to 30 s more before looking).
+        path = self.device_str if isinstance(self.device_str, str) and self.device_str.startswith("/dev/") else None
+        if path is not None:
+            present = os.path.exists(path)
+            if present and not getattr(self, "_was_present", True):
+                self.get_logger().info(f"{self.name}: {path} is back: opening it")
+                self.open_backoff, self.next_open_at = 1.0, 0.0
+            self._was_present = present
+            if not present:
+                # Gone from the bus: drop the dead capture ONCE (tick() then waits here quietly) and mark a retry
+                # as pending. Without this tick() read the dead device and logged "reopening" 15 times a second
+                # (2026-12-14, after the camera fell off USB with error -71).
+                if self.cap is not None:
+                    try:
+                        self.cap.release()
+                    except Exception:  # noqa: BLE001 - a vanished device may refuse even that
+                        pass
+                    self.cap = None
+                    self.get_logger().warn(f"{self.name}: {path} is gone (USB): waiting for it to come back")
+                self.next_open_at = now + 1.0
+                return False
         if now < self.next_open_at:
             return False
         if self.open_camera():
@@ -360,15 +388,17 @@ class CaptureNode(Node):
         ok, frame = self.cap.read()
         if not ok or frame is None:
             self.consecutive_failures += 1
-            if self.consecutive_failures >= self.reopen_after:
+            since = time.monotonic() - max(self.last_ok, self.opened_at)
+            stalled = self.reopen_after_s > 0 and since >= self.reopen_after_s
+            if self.consecutive_failures >= self.reopen_after or stalled:
                 # try_open, not open_camera: a failed reopen leaves
                 # consecutive_failures above the threshold, so this branch is
                 # taken on EVERY tick from then on. That is the second half of
                 # the flood — the first is the cold-start path in tick().
                 if self.next_open_at == 0.0:
                     self.get_logger().warn(
-                        f"{self.consecutive_failures} failed reads — reopening "
-                        f"'{self.device_str}'"
+                        f"{self.consecutive_failures} failed reads, no frame for {since:.0f} s — "
+                        f"reopening '{self.device_str}'"
                     )
                 self.try_open()
             return

@@ -9,7 +9,7 @@
 #                                                     the terrain coloured by the camera's risk, the SAM overlay and
 #                                                     the camera, Nav2's plan, GPS, the frames: config/autonomy.rviz)
 #
-#   A  FAST-LIO2              LiDAR + its own IMU   ->  odom -> base_link
+#   A  odom_node              the V6X's speed + compass ->  odom -> base_link   (FAST-LIO2 with --fastlio)
 #   A  robot_localization     + GPS from the V6X    ->  map -> odom
 #   B  VLM (Cosmos-Reason2)   camera -> terrain labels + risk table, 0.5-2 Hz
 #   C  SAM 3.1                those labels -> per-pixel risk -> /ugv/semantics/risk
@@ -23,6 +23,7 @@
 #      ugv_fcu                the CUAV V6X (+ NEO 3 Pro): GPS and IMU heading, started if not running
 #
 #   ./scripts/run/system/autonomy.sh --no-drive       everything but the tracks
+#   ./scripts/run/system/autonomy.sh --fastlio        odom from FAST-LIO2 instead of the V6X (off since 2026-12-13)
 #   ./scripts/run/operate/gcs.sh                      this AND the operator console, one command
 #
 # Each stage turns off alone: --no-lidar --no-camera --no-localization --no-semantics
@@ -56,11 +57,12 @@ _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
 command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
 
-CHECK=0; CAMERA=1; BUS=1; BUS_PORT=""; DEV=""; GUI=1; VLM=1; LOC=1; SEM=1; IPCAMS=1
+CHECK=0; CAMERA=1; BUS=1; BUS_PORT=""; DEV=""; GUI=1; VLM=1; LOC=1; SEM=1; IPCAMS=1; LIDAR=1; FASTLIO=0
 ARGS=(lidar:=true camera:=true localization:=true semantics:=true navigation:=true)
 while [ $# -gt 0 ]; do
   case "${1}" in
-    --no-lidar)        ARGS+=(lidar:=false) ;;
+    --no-lidar)        ARGS+=(lidar:=false); LIDAR=0 ;;
+    --fastlio)         ARGS+=(fastlio:=true); FASTLIO=1 ;;
     --no-camera)       ARGS+=(camera:=false semantics:=false); CAMERA=0; VLM=0; SEM=0 ;;
     --device)          [ $# -ge 2 ] || die "--device needs a value"; DEV="${2}"; shift ;;
     --no-localization) ARGS+=(localization:=false); LOC=0 ;;
@@ -82,6 +84,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# One stack per vehicle: two drive nodes on one Teensy fight over it (2026-12-10). The boot service
+# (./scripts/setup/machine/autostart.sh) runs this same script; by hand, only while it is stopped.
+if ! in_container && [ -z "${UGV_AUTOSTART:-}" ] && [ "${CHECK}" = "0" ] \
+   && systemctl is-active --quiet ugv-autonomy 2>/dev/null; then
+  die "the boot service runs the vehicle already (journalctl -u ugv-autonomy -f). Its windows: ./scripts/run/inspect/windows.sh — to run it here instead: sudo systemctl stop ugv-autonomy"
+fi
+
 # The VLM server (vLLM, a container of its own: ./scripts/run/module/vlm.sh), started here on the host, in the
 # background, unless --no-vlm. vlm_node gives SAM 3.1 the fixed labels until it answers; the first start takes
 # minutes (CUDA graphs), later ones less. ./scripts/run/module/vlm.sh --stop frees its ~36 GB.
@@ -100,6 +109,32 @@ fi
 # script (it opens a camera only while a phone watches it); --stop there stops it. The desktop console keeps the JPEG.
 if [ "${IPCAMS}" = "1" ] && [ "${CHECK}" = "0" ] && ! in_container; then
   "${UGV_REPO}/scripts/run/module/video_relay.sh" --background || warn "video relay (H.264 for the phone): not started"
+fi
+
+# The MID-360 before its driver takes the ports: the driver connects to whatever state the sensor is in, and a
+# sensor in standby, or in its scan-module error, answers every command and streams nothing. 2026-12-10: the
+# stream stopped mid-run, every map and rviz froze, and the sensor needed a fresh start. 0 scanning, 2 standby
+# (start the motor), 1 a fault or no answer (reboot its firmware: what has cleared that error every time).
+if [ "${LIDAR}" = "1" ] && [ "${CHECK}" = "0" ] && ! in_container && ! livox_driver_running; then
+  lpy="$(find_python socket 2>/dev/null || true)"
+  if [ -n "${lpy}" ]; then
+    lrc=0
+    "${lpy}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 6 >/dev/null 2>&1 || lrc=$?
+    if [ "${lrc}" = "0" ]; then
+      ok "LiDAR: scanning"
+    elif [ "${lrc}" = "2" ]; then
+      step "LiDAR: in standby, starting the scan motor"
+      "${UGV_REPO}/scripts/run/module/lidar.sh" --spin >/dev/null 2>&1 || warn "LiDAR: the motor did not start"
+      sleep 6
+    else
+      warn "LiDAR: a fault or no answer: rebooting its firmware (about a minute)"
+      "${UGV_REPO}/scripts/run/module/lidar.sh" --reboot >/dev/null 2>&1 || warn "LiDAR: the reboot was refused"
+      for _ in $(seq 30); do
+        "${lpy}" "${UGV_PROJECT}/tools/monitor/livox_status.py" --timeout 3 >/dev/null 2>&1 && break
+        sleep 3
+      done
+    fi
+  fi
 fi
 
 source_ros
@@ -133,7 +168,7 @@ check_pkg() {
 check_pkg ugv_lidar        "./scripts/setup/assets/vendor_livox.sh && ./scripts/ugv.sh build"
 check_pkg ugv_camera       "./scripts/ugv.sh build"
 check_pkg ugv_localization "./scripts/ugv.sh build"
-check_pkg fast_lio         "./scripts/setup/assets/vendor_fastlio.sh && ./scripts/ugv.sh build"
+[ "${FASTLIO}" = "1" ] && check_pkg fast_lio "./scripts/setup/assets/vendor_fastlio.sh && ./scripts/ugv.sh build"
 check_pkg ugv_semantics    "./scripts/ugv.sh build"
 check_pkg ugv_terrain      "./scripts/ugv.sh build"
 check_pkg ugv_navigation   "./scripts/ugv.sh build"
@@ -192,9 +227,13 @@ ensure_fcu || warn "no V6X: no GPS / heading — localization and missions canno
 # FAST-LIO2 names its frames camera_init -> body (hardcoded); everything else wants odom -> base_link. The two
 # static transforms between them come from the URDF (the MID-360 upside down on the rear hoop), as fastlio2.sh
 # does. Without them: "odom ... does not exist", "base_link <- body: not part of the same tree" (2026-12-10).
-if [ "${LOC}" = "1" ]; then
+# Only with FAST-LIO2 (--fastlio): without it, body -> base_link would give base_link a second parent next to
+# odom_node's odom -> base_link (2026-12-13: FAST-LIO2 off by default, "dont use fast lio2").
+if [ "${LOC}" = "1" ] && [ "${FASTLIO}" = "1" ]; then
   if start_lio_bridge; then ok "TF bridge: odom -> camera_init, body -> base_link (from the URDF)"
   else warn "no TF bridge: no odom -> base_link — the EKF, GPS, terrain map and Nav2 will not work"; fi
+elif [ "${LOC}" = "1" ]; then
+  ok "odometry: the V6X's speed along its compass heading (odom_node), no FAST-LIO2 (--fastlio for it)"
 fi
 UGV_SEMVIEW_PID=""
 trap 'kill ${UGV_FCU_PID:-} ${UGV_SEMVIEW_PID:-} 2>/dev/null || true; stop_lio_bridge' EXIT INT TERM

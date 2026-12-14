@@ -128,6 +128,16 @@ class MapConfig:
     # ("risk_seen") fused the same way gives the weight seen so far; risk / seen
     # is then the cell's average risk, and a cell counts once seen >= this.
     semantic_min_seen: float = 0.5
+    # The preferred surface (the VLM's "preferred", e.g. the road), as ROAM does it (Miki et al., "Bridging
+    # vision-language reasoning and learned control for legged navigation in the wild"): while the strip just
+    # ahead of the hull is preferred, every seen cell that is not costs at least unpreferred_cost. The vehicle
+    # keeps to the road where the route drawn from OSM and GPS runs a metre or two off it, onto the verge;
+    # off the road nothing is added, so it can always get back. Not lethal: round an obstacle it may leave it.
+    # 0 = off.
+    unpreferred_cost: float = 0.5
+    preferred_on_fraction: float = 0.5    # this much of the strip preferred: "on the preferred surface"
+    preferred_strip_m: Tuple[float, float] = (0.5, 5.0)   # ahead of the hull's front: the camera on the hoop
+                                          # cannot see the ground nearer than ~4 m (the deck); the map remembers
 
     # ── overhangs (ours) ─────────────────────────────────────────────────────
     # A return between a climbable step and the vehicle's height above its
@@ -165,6 +175,7 @@ def _import_emc():
 
 class SemanticElevationMap:
     CHANNELS = ("risk", "risk_seen")      # fused from the camera, by its image fusion
+    PREF_CHANNELS = ("preferred", "preferred_seen")   # the same way, when a preferred mask comes with it
     OVERHANG = "overhang"                  # written here, per scan
 
     def __init__(self, cfg: Optional[MapConfig] = None) -> None:
@@ -191,7 +202,7 @@ class SemanticElevationMap:
         p.update()
         self.param = p
         self.m = ElevationMap(p)
-        for ch in self.CHANNELS + (self.OVERHANG,):
+        for ch in self.CHANNELS + self.PREF_CHANNELS + (self.OVERHANG,):
             self.m.semantic_map.add_layer(ch)
         self.cells = int(self.m.cell_n)                 # with the one-cell border
         self.n = self.cells - 2                         # what is published
@@ -202,6 +213,7 @@ class SemanticElevationMap:
         self._dx = cp.broadcast_to(off[None, :], (c, c))
         self._dy = cp.broadcast_to(off[:, None], (c, c))
         self.scans = 0
+        self.on_preferred: Optional[float] = None    # set by layers(robot=...)
 
     # ── geometry ────────────────────────────────────────────────────────────
 
@@ -253,6 +265,44 @@ class SemanticElevationMap:
             em[1] = cp.where(new, cp.float32(self.cfg.initialized_variance), em[1])
             em[2] = cp.where(new, 1.0, em[2])
         return int(new.sum())
+
+    def clear_footprint(self, T_map_base: np.ndarray, lo_xy: Sequence[float], hi_xy: Sequence[float],
+                        ground_z: float, ring_m: float = 1.0):
+        """The ground under the vehicle NOW is ground: the vehicle is standing on it. The cells under the hull
+        get the height of the ground measured just around it (the median of a ring_m ring, so no step appears
+        at the hull's edge; ground_z if the ring is unseen), and lose any overhang mark and camera risk.
+        Neither sensor sees under the deck, so whatever a cell held when it was still ahead stayed there: a person
+        walking past, a rider's leg, a noisy return became an obstacle INSIDE the vehicle once it drove onto it,
+        and Smac refused to plan ("Start occupied", 2026-12-10).
+        All on the GPU, nothing read back: a mask assignment or a count waits for the GPU to finish the scan in
+        flight, and done that way every scan took 82 ms instead of 30. Returns the cells cleared, as a 0-d GPU
+        array (reading it is what waits)."""
+        cp = self.cp
+        T = np.linalg.inv(T_map_base)
+        cx, cy, cz = (float(v) for v in self.centre())
+        X = self._dx + cx
+        Y = self._dy + cy
+        bx = T[0, 0] * X + T[0, 1] * Y + T[0, 3]
+        by = T[1, 0] * X + T[1, 1] * Y + T[1, 3]
+        inner = cp.zeros(bx.shape, dtype=cp.bool_)
+        inner[1:-1, 1:-1] = True
+        foot = (bx >= lo_xy[0]) & (bx <= hi_xy[0]) & (by >= lo_xy[1]) & (by <= hi_xy[1]) & inner
+        near = (bx >= lo_xy[0] - ring_m) & (bx <= hi_xy[0] + ring_m) & (by >= lo_xy[1] - ring_m) & \
+               (by <= hi_xy[1] + ring_m)
+        clear = (bx >= lo_xy[0] - 0.2) & (bx <= hi_xy[0] + 0.2) & (by >= lo_xy[1] - 0.2) & (by <= hi_xy[1] + 0.2)
+        sm = self.m.semantic_map
+        with self.m.map_lock:
+            em = self.m.elevation_map
+            ring = near & ~clear & (em[2] > 0.5)
+            measured = cp.nanmedian(cp.where(ring, em[0], cp.float32(cp.nan)))
+            z = cp.where(ring.sum() >= 10, measured, cp.float32(ground_z - cz)).astype(cp.float32)
+            em[0] = cp.where(foot, z, em[0])
+            em[1] = cp.where(foot, cp.float32(self.cfg.initialized_variance), em[1])
+            em[2] = cp.where(foot, cp.float32(1.0), em[2])
+            for name in (self.OVERHANG,) + self.CHANNELS + self.PREF_CHANNELS:
+                i = sm.layer_names.index(name)
+                sm.semantic_map[i] = cp.where(foot, cp.float32(0.0), sm.semantic_map[i])
+        return foot.sum()
 
     # ── LiDAR ───────────────────────────────────────────────────────────────
 
@@ -393,10 +443,11 @@ class SemanticElevationMap:
         return uv.reshape(2, c, c), valid_corr.reshape(c, c)
 
     def input_risk(self, risk, K, model: str, D: Sequence[float], T_cam_map: np.ndarray,
-                   ground_z: Optional[float] = None, occluder=None) -> int:
+                   ground_z: Optional[float] = None, occluder=None, preferred=None) -> int:
         """The risk image (H x W, 0..1) into the semantic layers, through
         elevation_mapping_cupy's exponential image fusion. T_cam_map is map ->
-        camera OPTICAL frame. Returns how many cells were updated."""
+        camera OPTICAL frame. `preferred` (H x W, 1 = the preferred surface, 0 = not), from the same
+        frame, goes in with it. Returns how many cells were updated."""
         cp = self.cp
         r = cp.asarray(risk, dtype=cp.float32)
         h, w = r.shape
@@ -404,18 +455,44 @@ class SemanticElevationMap:
         n = int(valid.sum())
         if n == 0:
             return 0
-        image = cp.stack([r, cp.ones_like(r)])
+        ones = cp.ones_like(r)
+        channels = list(self.CHANNELS)
+        if preferred is not None and tuple(preferred.shape) == (h, w):
+            pf = (cp.asarray(preferred, dtype=cp.float32) >= 0.5).astype(cp.float32)
+            image = cp.stack([r, ones, pf, ones])
+            channels += list(self.PREF_CHANNELS)
+        else:
+            image = cp.stack([r, ones])
         with self.m.map_lock:
-            self.m.semantic_map.update_layers_image(image, list(self.CHANNELS), uv, valid,
+            self.m.semantic_map.update_layers_image(image, channels, uv, valid,
                                                     cp.float32(h), cp.float32(w))
         return n
 
     # ── layers ──────────────────────────────────────────────────────────────
 
-    def layers(self, on_gpu: bool = False) -> Dict[str, object]:
+    def _preferred_ahead(self, pref, pref_ok, T_map_base: np.ndarray, lo_xy: Sequence[float],
+                         hi_xy: Sequence[float]) -> Optional[float]:
+        """How much of the seen ground in the strip ahead of the hull (as wide as the hull, preferred_strip_m
+        beyond its front) is preferred; None when too little of it has been seen to say."""
+        cp, cfg = self.cp, self.cfg
+        T = np.linalg.inv(T_map_base)
+        cx, cy, _ = (float(v) for v in self.centre())
+        X = self._dx[1:-1, 1:-1] + cx
+        Y = self._dy[1:-1, 1:-1] + cy
+        bx = T[0, 0] * X + T[0, 1] * Y + T[0, 3]
+        by = T[1, 0] * X + T[1, 1] * Y + T[1, 3]
+        a, b = cfg.preferred_strip_m
+        strip = (bx >= hi_xy[0] + a) & (bx <= hi_xy[0] + b) & (by >= lo_xy[1]) & (by <= hi_xy[1]) & pref_ok
+        n = int(strip.sum())
+        if n < 30:
+            return None
+        return float(cp.where(strip, pref >= 0.5, False).sum()) / n
+
+    def layers(self, on_gpu: bool = False, robot=None) -> Dict[str, object]:
         """Every layer of the published grid, [ix, iy], NaN = unknown:
-        elevation, variance, risk, slope, step, roughness, geometric_cost,
-        overhang (0/1), cost."""
+        elevation, variance, risk, preferred (0..1), slope, step, roughness, geometric_cost,
+        overhang (0/1), cost. robot = (T_map_base, hull lo_xy, hull hi_xy): with it, the preferred-surface
+        cost (MapConfig.unpreferred_cost); self.on_preferred says how much of the strip ahead was."""
         cp, cfg = self.cp, self.cfg
         sm = self.m.semantic_map
         with self.m.map_lock:
@@ -424,6 +501,8 @@ class SemanticElevationMap:
             risk_sum = sm.semantic_map[sm.layer_names.index("risk"), 1:-1, 1:-1].copy()
             seen = sm.semantic_map[sm.layer_names.index("risk_seen"), 1:-1, 1:-1].copy()
             ov = sm.semantic_map[sm.layer_names.index(self.OVERHANG), 1:-1, 1:-1].copy()
+            pref_sum = sm.semantic_map[sm.layer_names.index("preferred"), 1:-1, 1:-1].copy()
+            pref_seen = sm.semantic_map[sm.layer_names.index("preferred_seen"), 1:-1, 1:-1].copy()
         valid = em[2] > 0.5
         nan = cp.float32(np.nan)
         elev = cp.where(valid, em[0] + cz, nan)
@@ -433,8 +512,16 @@ class SemanticElevationMap:
         cost = fuse(geo["geometric_cost"], valid, cp.nan_to_num(risk, nan=0.0), risk_ok, cfg.limits)
         overhang = ov >= cfg.overhang_min
         cost = cp.where(overhang, cp.float32(1.0), cost)
-        out = {"elevation": elev, "variance": cp.where(valid, em[1], nan), "risk": risk, **geo,
-               "overhang": overhang.astype(cp.float32), "cost": cost}
+        pref_ok = pref_seen >= cfg.semantic_min_seen
+        pref = cp.where(pref_ok, pref_sum / cp.maximum(pref_seen, 1e-6), nan)
+        self.on_preferred = None
+        if robot is not None and cfg.unpreferred_cost > 0:
+            self.on_preferred = self._preferred_ahead(pref, pref_ok, *robot)
+            if self.on_preferred is not None and self.on_preferred >= cfg.preferred_on_fraction:
+                off_it = valid & pref_ok & (pref < 0.5)
+                cost = cp.where(off_it, cp.maximum(cost, cp.float32(cfg.unpreferred_cost)), cost)
+        out = {"elevation": elev, "variance": cp.where(valid, em[1], nan), "risk": risk, "preferred": pref,
+               **geo, "overhang": overhang.astype(cp.float32), "cost": cost}
         if on_gpu:
             return {k: v.T for k, v in out.items()}
         return {k: cp.asnumpy(v.T) for k, v in out.items()}

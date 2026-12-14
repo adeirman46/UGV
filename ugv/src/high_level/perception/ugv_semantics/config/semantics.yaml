@@ -23,7 +23,9 @@ vlm_node:
 
     # Ask on scene change only (ugv_semantics/novelty.py).
     novelty_threshold: 0.12             # 1 - cosine; 0.05 asks often, 0.25 rarely
-    min_period_s: 1.0
+    # 4 s between answers at least (was 1): Cosmos and SAM 3.1 share the GPU, and a VLM asked again the
+    # moment it answered (6-20 s each) doubled SAM's backbone, 200 -> 400 ms (2026-12-13).
+    min_period_s: 4.0
     max_period_s: 15.0
     stale_after_s: 20.0                 # older than this -> re-published stale=true
 
@@ -35,6 +37,11 @@ risk_segmentation_node:
     camera_info_topic: ""                # empty = beside image_topic (.../camera_info)
     terrain_topic: /ugv/semantics/terrain
 
+    # san: ROAM's segmenter (CLIP ViT-B/16 + side adapter): every pixel one of the VLM's labels or "other", so
+    # the ground is always labelled (2026-12-14, 59 live frames: 97 % of the LiDAR's ground drivable vs SAM 3.1's
+    # 69 %; 142 ms vs ~1 s). sam3: SAM 3.1 below. SAN failing to load falls back to SAM 3.1 by itself.
+    # SAN's packages live outside the image: outputs/san/build.sh -> outputs/san/pyuser.
+    segmenter: san
     sam3_version: sam3.1                # falls back to sam3 if the 3.1 detector does not load cleanly
     checkpoint: ""                      # a local .pt instead of the Hugging Face cache
     device: cuda
@@ -44,6 +51,7 @@ risk_segmentation_node:
     process_width: 640                  # SAM sees 1008x1008 anyway; masks come back at this size
     max_rate_hz: 10.0
     unlabelled_risk: 0.5                # "unknown, not free" — only ever ADDS cost in the map
+    max_prompts: 5                      # labels per frame (0 = all): ~80 ms each; the preferred + the most telling
     publish_overlay: true
 
     # Overrides the image's frame_id. The camera driver stamps cam_front_link,

@@ -35,7 +35,7 @@ from ugv_msgs.msg import TerrainAssessment, TerrainRegion
 
 from ugv_semantics.image_utils import compressed_msg_to_rgb, image_msg_to_rgb, resize_rgb
 from ugv_semantics.novelty import NoveltyGate
-from ugv_semantics.terrain_schema import DEFAULT_VEHICLE, Assessment
+from ugv_semantics.terrain_schema import DEFAULT_VEHICLE, Assessment, LabelMemory
 from ugv_semantics.vlm_client import make_client
 
 
@@ -50,6 +50,8 @@ class VlmNode(Node):
         # `context` property, and assigning to it kills the node at startup.
         self.mission_context = p("mission_context", "").value
         self.stale_after = p("stale_after_s", 20.0).value
+        # Each label's risk averaged over the last label_memory answers (ROAM): one odd answer cannot flip it.
+        self.memory = LabelMemory(p("label_memory", 3).value)
         self.image_width = p("image_width", 640).value
         self.gate = NoveltyGate(threshold=p("novelty_threshold", 0.12).value,
                                 min_period_s=p("min_period_s", 1.0).value,
@@ -130,15 +132,15 @@ class VlmNode(Node):
                 continue
             self.gate.mark(emb, now)
             result = self.client.assess(rgb, self.mission_context)
-            self._publish_debug(result, reason, dist)
+            used = self.memory.smooth(result.assessment) if result.ok else None
+            self._publish_debug(result, reason, dist, used)
             if result.ok:
                 self._answers += 1
-                self._publish(result.assessment, header, result.latency_s)
+                self._publish(used, header, result.latency_s)
                 self.get_logger().info(
                     f"[{reason}, d={dist:.2f}] {result.latency_s:.1f}s  "
-                    f"{result.assessment.scene!r}: " + ", ".join(
-                        f"{r.label}={r.risk:.1f}{'*' if r.preferred else ''}"
-                        for r in result.assessment.regions))
+                    f"{used.scene!r}: " + ", ".join(
+                        f"{r.label}={r.risk:.1f}{'*' if r.preferred else ''}" for r in used.regions))
             else:
                 self._failures += 1
                 self.get_logger().warn(f"VLM: {result.error} — keeping the last table",
@@ -158,9 +160,11 @@ class VlmNode(Node):
         self._last_good, self._last_good_t = m, time.monotonic()
         self.pub.publish(m)
 
-    def _publish_debug(self, result, reason: str, dist: float) -> None:
+    def _publish_debug(self, result, reason: str, dist: float, used: Assessment | None = None) -> None:
+        """The exchange for the operator: the answer as the model gave it, and the table as it is USED
+        (solid things at 1.0, each label averaged with the last answers)."""
         answer = (result.raw or "").strip()
-        a = result.assessment
+        a = used or result.assessment
         msg = {
             "t": time.time(), "ok": result.ok, "error": result.error, "latency_s": round(result.latency_s, 2),
             "why_asked": f"{reason}, d={dist:.2f}", "model": self.model_name,

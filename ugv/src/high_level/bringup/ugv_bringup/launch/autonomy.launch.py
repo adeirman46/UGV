@@ -35,10 +35,10 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, GroupAction,
-                            IncludeLaunchDescription)
+                            IncludeLaunchDescription, TimerAction)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import AnyLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -55,6 +55,8 @@ def generate_launch_description():
         DeclareLaunchArgument("lidar", default_value="true"),
         DeclareLaunchArgument("camera", default_value="true"),
         DeclareLaunchArgument("localization", default_value="true"),
+        # odom from FAST-LIO2 (true) or from the V6X's speed + compass (false, since 2026-12-13).
+        DeclareLaunchArgument("fastlio", default_value="false"),
         DeclareLaunchArgument("semantics", default_value="true",
                               description="VLM + SAM 3.1 risk, and the terrain map"),
         DeclareLaunchArgument("use_vlm", default_value="true",
@@ -86,8 +88,17 @@ def generate_launch_description():
             get_package_share_directory("ugv_bringup"), "config", "autonomy.rviz")),
     ]
 
-    return LaunchDescription(args + [
-        # The transform tree FIRST. Everything below resolves frames against it,
+    lidar = _include("ugv_lidar", "lidar.launch.py",
+                     IfCondition(LaunchConfiguration("lidar")),
+                     {"rviz": "false",
+                      "xfer_format": PythonExpression(["'1' if '", LaunchConfiguration("fastlio"),
+                                                       "' == 'true' else '0'"])})
+    # The LiDAR driver FIRST, alone: it binds fixed UDP ports 56100-56501 (MID360_config.json), and the kernel
+    # hands the same numbers out as random ports (32768-60999) to whoever asks first. 2026-12-14 Nav2's
+    # behavior_server got 56101 at start-up, the driver said "bind failed" and the stack ran without the LiDAR.
+    # The transform tree 1.5 s later, the rest 4 s later. (For good: net.ipv4.ip_local_reserved_ports, restart.sh.)
+    return LaunchDescription(args + [lidar, TimerAction(period=1.5, actions=[
+        # The transform tree next. Everything below resolves frames against it,
         # and a node that starts before it exists spends its first seconds
         # logging transform failures that are not the real problem.
         #
@@ -105,33 +116,35 @@ def generate_launch_description():
                     "urdf", "ugv.urdf.xacro"),
                     " use_meshes:=", LaunchConfiguration("use_meshes")]),
                 value_type=str)}],
-        ),
-
-        # xfer_format 1 (Livox CustomMsg): FAST-LIO2 (lidar_type 1) reads ONLY that. With the driver's default
-        # PointCloud2 it subscribes, says nothing and never publishes /Odometry: no odom frame, and the EKF,
-        # navsat_transform, the terrain map and rviz all fail on it (2026-12-10).
-        _include("ugv_lidar", "lidar.launch.py",
-                 IfCondition(LaunchConfiguration("lidar")),
-                 {"rviz": "false", "xfer_format": "1"}),
+        )]), TimerAction(period=4.0, actions=[
+        # (the LiDAR above) xfer_format 1 (Livox CustomMsg): FAST-LIO2 (lidar_type 1) reads ONLY that. With the
+        # driver's default PointCloud2 it subscribes, says nothing and never publishes /Odometry (2026-12-10).
+        # Without FAST-LIO2 the driver publishes PointCloud2 (xfer_format 0) for the terrain map.
 
         # names: front, the topic the semantic nodes read.
+        # The Arducam B0627 on USB 3 offers ONE mode: YUYV (raw) 2064x1552 at 30/15/10/5 fps, no MJPG
+        # (2026-12-13, VIDIOC_ENUM_FMT). Asked for MJPG 640x360 it fell back to raw 2064x1552 at 30 fps,
+        # ~190 MB/s, gave one frame and stalled. 10 fps is 64 MB/s, and more than SAM 3.1 (1-4 Hz) and the
+        # VLM use. On a USB 2.0 port or hub it is ~1 fps whatever this says: plug it straight into USB 3.
         _include("ugv_camera", "cameras.launch.py",
                  IfCondition(LaunchConfiguration("camera")),
                  {"devices": LaunchConfiguration("camera_device"), "names": "front",
-                  "width": "640", "height": "360"}),
+                  "width": "2064", "height": "1552", "fps": "10.0", "fourcc": "YUYV"}),
 
         _include("ugv_localization", "localization.launch.py",
-                 IfCondition(LaunchConfiguration("localization"))),
+                 IfCondition(LaunchConfiguration("localization")),
+                 {"fastlio": LaunchConfiguration("fastlio")}),
 
         _include("ugv_semantics", "semantics.launch.py",
                  IfCondition(LaunchConfiguration("semantics")),
                  {"use_vlm": LaunchConfiguration("use_vlm")}),
 
-        # The terrain map reads FAST-LIO2's deskewed scan, which localization
-        # brings up; geometry alone still works with semantics:=false, because
-        # it is the risk image, not the map, that the flag turns off.
+        # The terrain map reads the LiDAR's own scan (FAST-LIO2's deskewed one with fastlio:=true): the
+        # LiDAR is for obstacles and steps; geometry alone still works with semantics:=false.
         _include("ugv_terrain", "terrain.launch.py",
-                 IfCondition(LaunchConfiguration("terrain"))),
+                 IfCondition(LaunchConfiguration("terrain")),
+                 {"cloud_topic": PythonExpression(["'/cloud_registered_body' if '", LaunchConfiguration("fastlio"),
+                                                   "' == 'true' else '/livox/lidar'"])}),
 
         _include("ugv_navigation", "navigation.launch.py",
                  IfCondition(LaunchConfiguration("navigation"))),
@@ -164,4 +177,4 @@ def generate_launch_description():
         Node(package="rviz2", executable="rviz2", name="rviz2", output="log",
              arguments=["-d", LaunchConfiguration("rviz_config")],
              condition=IfCondition(LaunchConfiguration("rviz"))),
-    ])
+    ])])

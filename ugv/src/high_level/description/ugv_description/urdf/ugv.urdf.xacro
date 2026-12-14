@@ -64,7 +64,8 @@
        wraps it and the hull sits above. -->
   <xacro:property name="hull_z" value="${sprocket_diameter/2}"/>
 
-  <material name="hull_grey"><color rgba="0.62 0.66 0.70 1.0"/></material>
+  <!-- Safety orange: the grey hull vanished among rviz's blue / teal costmaps (2026-12-10). -->
+  <material name="hull_orange"><color rgba="1.0 0.50 0.0 1.0"/></material>
   <material name="track_dark"><color rgba="0.16 0.17 0.19 1.0"/></material>
   <material name="sensor_blue"><color rgba="0.23 0.51 0.96 1.0"/></material>
 
@@ -102,14 +103,14 @@
           <mesh filename="package://ugv_description/meshes/base_link.stl"
                 scale="0.001 0.001 0.001"/>
         </geometry>
-        <material name="hull_grey"/>
+        <material name="hull_orange"/>
       </visual>
     </xacro:if>
     <xacro:unless value="${use_meshes}">
       <visual>
         <origin xyz="0 0 ${(hull_height - hull_z)/2}"/>
         <geometry><box size="${hull_length} ${hull_width} ${hull_height + hull_z}"/></geometry>
-        <material name="hull_grey"/>
+        <material name="hull_orange"/>
       </visual>
     </xacro:unless>
 
@@ -224,7 +225,12 @@
   <xacro:property name="lidar_trim_pitch_deg" value="0.0"/>
   <xacro:property name="camera_above_lidar" value="0.03"/>
   <xacro:property name="camera_ahead_of_lidar" value="0.0"/>
-  <xacro:property name="camera_pitch_deg"   value="20.0"/>      <!-- down from level -->
+  <!-- camera_pitch_deg MEASURED 2026-12-10, not guessed: the LiDAR's ground points and tall points projected
+       into the camera at each candidate pitch, scored against the camera's own labels (the concrete yard, the
+       parked vehicles and trees). At 20 (the old placeholder) 3 % of the ground landed on ground labels, so the
+       camera painted "tree" and "vehicle" onto open road 8-14 m ahead; at 5-6, 98-99 %. Yaw could not be told
+       apart from 0 (+3 and -4 in two runs): left at 0. -->
+  <xacro:property name="camera_pitch_deg"   value="5.5"/>       <!-- down from level -->
   <xacro:property name="cctv_below_lidar"   value="0.15"/>
   <xacro:property name="cctv_ahead_of_lidar" value="0.0"/>
   <xacro:property name="cctv_pitch_deg"     value="20.0"/>

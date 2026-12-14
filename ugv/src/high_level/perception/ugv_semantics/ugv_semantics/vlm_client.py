@@ -135,7 +135,16 @@ class OpenAICompatClient:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]
             return VlmResult(None, "", time.monotonic() - t0, f"HTTP {exc.code}: {detail}")
-        except Exception as exc:  # connection refused, timeout, bad JSON envelope
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, ConnectionRefusedError):
+                # Nothing listening yet: after a boot vLLM loads the model for several minutes (2026-12-13:
+                # the raw "Connection refused" read as a broken VLM).
+                return VlmResult(None, "", time.monotonic() - t0,
+                                 f"the VLM server is not up yet at {self.base_url} (after a boot it loads the model "
+                                 "for a few minutes; SAM 3.1 keeps the fixed labels meanwhile). "
+                                 "Log: ~/.cache/ugv/vlm_serve.log")
+            return VlmResult(None, "", time.monotonic() - t0, f"{type(exc).__name__}: {exc}")
+        except Exception as exc:  # timeout, bad JSON envelope
             return VlmResult(None, "", time.monotonic() - t0, f"{type(exc).__name__}: {exc}")
         latency = time.monotonic() - t0
         try:

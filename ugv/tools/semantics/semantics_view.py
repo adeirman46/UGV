@@ -5,6 +5,11 @@ VLM's latest exchange: its scene, its notes and risk table, its whole answer, an
     python3 ugv/tools/semantics/semantics_view.py          (autonomy.sh opens it, with a display; --no-gui: not)
 
     in  /ugv/semantics/overlay/compressed   risk_segmentation_node: each region tinted by its risk
+        /ugv/vision/overlay/compressed      vision_path_node: the same with the planned path (yellow) and the
+                                            LiDAR's obstacles on the ground (red dots); shown instead when fresh
+        /ugv/vision/bev/compressed          vision_path_node: the path planning from above (bottom right)
+        /ugv/semantics/regions              risk_segmentation_node: the labels as used, with their LiDAR
+                                            heights (a roof above the vehicle: "overhead 2.6 m", grey)
         /ugv/semantics/vlm_debug            vlm_node: {system, user, answer, scene, notes, regions, latency_s, ...}
 
 q or Esc closes the window.
@@ -62,12 +67,34 @@ class View:
         self.times = []
         self.vlm = None
         self.vlm_t = 0.0
+        self.vimg = None                 # the overlay with the path (vision_path_node)
+        self.vimg_t = 0.0
+        self.bev = None
+        self.bev_t = 0.0
+        self.used = None                 # /ugv/semantics/regions
+        self.used_t = 0.0
 
     def on_overlay(self, msg) -> None:
         img = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
         if img is not None:
             self.img, self.img_t = img, time.monotonic()
             self.times = (self.times + [self.img_t])[-20:]
+
+    def on_vision_overlay(self, msg) -> None:
+        img = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
+        if img is not None:
+            self.vimg, self.vimg_t = img, time.monotonic()
+
+    def on_bev(self, msg) -> None:
+        img = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
+        if img is not None:
+            self.bev, self.bev_t = img, time.monotonic()
+
+    def on_regions(self, msg) -> None:
+        try:
+            self.used, self.used_t = json.loads(msg.data).get("regions"), time.monotonic()
+        except (ValueError, AttributeError):
+            pass
 
     def on_vlm(self, msg) -> None:
         try:
@@ -97,43 +124,65 @@ class View:
 
     def draw(self) -> np.ndarray:
         c = np.full((H, W, 3), (24, 18, 14), np.uint8)
-        # left: the overlay, as big as fits
-        if self.img is not None:
-            h, w = self.img.shape[:2]
+        # left: the overlay, as big as fits; with the planned path on it when vision_path_node draws it
+        with_path = self.vimg is not None and time.monotonic() - self.vimg_t < 3.0
+        shown = self.vimg if with_path else self.img
+        if shown is not None:
+            h, w = shown.shape[:2]
             s = min(IMG_W / w, (H - 140) / h)
-            big = cv2.resize(self.img, (int(w * s), int(h * s)), interpolation=cv2.INTER_LINEAR)
+            big = cv2.resize(shown, (int(w * s), int(h * s)), interpolation=cv2.INTER_LINEAR)
             c[20:20 + big.shape[0], 20:20 + big.shape[1]] = big
             t = self.times
             hz = (len(t) - 1) / (t[-1] - t[0]) if len(t) > 1 and t[-1] > t[0] else 0.0
             age = time.monotonic() - self.img_t
-            self.text(c, f"SAM 3.1 risk overlay   {hz:.1f} Hz   last frame {age:.1f} s ago", 20, 20 + big.shape[0] + 30,
+            what = ("segmentation risk (SAN / SAM) + planned path + LiDAR obstacles (red)" if with_path
+                    else "segmentation risk overlay (SAN / SAM)")
+            self.text(c, f"{what}   {hz:.1f} Hz   last frame {age:.1f} s ago", 20, 20 + big.shape[0] + 30,
                       0.6, WHITE if age < 2 else AMBER)
             yb = 20 + big.shape[0] + 80
         else:
             self.text(c, "waiting for /ugv/semantics/overlay/compressed (risk_segmentation_node) ...", 30, 300, 0.7, GREY)
             yb = 360
-        # under the overlay: the risk table
+        # under the overlay: the risk table, as SAM used it (with the LiDAR's heights) when that is fresh
         v = self.vlm or {}
         x = 20
-        for r in v.get("regions", [])[:8]:
-            label = f"{r['label']} {r['risk']:.1f}{' *' if r.get('preferred') else ''}"
+        fresh = self.used is not None and time.monotonic() - self.used_t < 10.0
+        for r in (self.used if fresh else v.get("regions", []))[:8]:
+            if r.get("risk") is None:                  # overhead: not ground, not an obstacle
+                label, colour = f"{r['label']}: {r.get('note') or 'overhead'}", (150, 150, 150)
+            else:
+                label = f"{r['label']} {r['risk']:.1f}{' *' if r.get('preferred') else ''}"
+                if r.get("note"):
+                    label += f" ({r['note']})"
+                colour = risk_colour(r["risk"])
             tw = cv2.getTextSize(label, FONT, 0.55, 1)[0][0] + 20
             if x + tw > IMG_W + 20:
                 break
-            cv2.rectangle(c, (x, yb - 22), (x + tw, yb + 8), risk_colour(r["risk"]), -1)
+            cv2.rectangle(c, (x, yb - 22), (x + tw, yb + 8), colour, -1)
             self.text(c, label, x + 10, yb, 0.55, (20, 20, 20), 1)
             x += tw + 8
-        if v.get("regions"):
-            self.text(c, "risk 0 = drive on it .. 1 = keep off;  * = preferred", 20, yb + 34, 0.45, DIM)
+        if v.get("regions") or fresh:
+            self.text(c, "risk 0 = drive on it .. 1 = keep off;  * = preferred;  grey = overhead "
+                      "(above the vehicle, by the LiDAR's height)", 20, yb + 34, 0.45, DIM)
 
-        # right: the VLM
+        # right, bottom: the path planning from above (vision_path_node)
         px, pw = IMG_W + 50, W - IMG_W - 70
+        ymax = H - 30
+        if self.bev is not None and time.monotonic() - self.bev_t < 5.0:
+            bh, bw = self.bev.shape[:2]
+            k = min(pw / bw, 0.5 * H / bh)
+            small = cv2.resize(self.bev, (int(bw * k), int(bh * k)), interpolation=cv2.INTER_AREA)
+            y0 = H - 20 - small.shape[0]
+            c[y0:y0 + small.shape[0], px:px + small.shape[1]] = small
+            self.text(c, "PATH PLANNING (from above, the vehicle pointing up)", px, y0 - 10, 0.5, ACCENT, 1)
+            ymax = y0 - 40
+        # right: the VLM
         cv2.line(c, (px - 20, 20), (px - 20, H - 20), (60, 60, 60), 1)
         if not v:
             self.text(c, "VLM: no answer yet", px, 50, 0.7, AMBER)
             self.block(c, "WHY", "vlm_node publishes /ugv/semantics/vlm_debug after each request. No VLM server "
                        "(./scripts/run/module/vlm.sh) = SAM 3.1 runs on its fixed labels and this stays empty.",
-                       px, 90, pw, H - 30)
+                       px, 90, pw, ymax)
             return c
         age = time.time() - float(v.get("t", 0))
         head = (f"VLM {v.get('model', '')}  {'OK' if v.get('ok') else 'FAILED'}  {v.get('latency_s', 0):.1f} s  "
@@ -142,13 +191,13 @@ class View:
         self.text(c, f"asked because: {v.get('why_asked', '')}", px, 70, 0.45, DIM)
         y = 105
         if v.get("error"):
-            y = self.block(c, "ERROR", v["error"], px, y, pw, H - 30, colour=RED, max_lines=4)
-        y = self.block(c, "SCENE", f'"{v.get("scene", "")}"', px, y, pw, H - 30, 0.62, WHITE, max_lines=4)
-        y = self.block(c, "NOTES", v.get("notes", "") or "-", px, y, pw, H - 30, 0.55, WHITE, max_lines=6)
-        y = self.block(c, "ANSWER (as the model gave it)", v.get("answer", ""), px, y, pw, H - 200, 0.42, GREY,
+            y = self.block(c, "ERROR", v["error"], px, y, pw, ymax, colour=RED, max_lines=4)
+        y = self.block(c, "SCENE", f'"{v.get("scene", "")}"', px, y, pw, ymax, 0.62, WHITE, max_lines=4)
+        y = self.block(c, "NOTES", v.get("notes", "") or "-", px, y, pw, ymax, 0.55, WHITE, max_lines=6)
+        y = self.block(c, "ANSWER (as the model gave it)", v.get("answer", ""), px, y, pw, ymax, 0.42, GREY,
                        max_lines=10)
-        y = self.block(c, "PROMPT (user)", v.get("user", ""), px, y, pw, H - 30, 0.42, GREY, max_lines=10)
-        self.block(c, "PROMPT (system)", v.get("system", ""), px, y, pw, H - 20, 0.4, DIM, max_lines=6)
+        y = self.block(c, "PROMPT (user)", v.get("user", ""), px, y, pw, ymax, 0.42, GREY, max_lines=10)
+        self.block(c, "PROMPT (system)", v.get("system", ""), px, y, pw, ymax, 0.4, DIM, max_lines=6)
         return c
 
 
@@ -158,9 +207,13 @@ def main() -> int:
     view = View()
     node.create_subscription(CompressedImage, "/ugv/semantics/overlay/compressed", view.on_overlay,
                              qos_profile_sensor_data)
+    node.create_subscription(CompressedImage, "/ugv/vision/overlay/compressed", view.on_vision_overlay,
+                             qos_profile_sensor_data)
+    node.create_subscription(CompressedImage, "/ugv/vision/bev/compressed", view.on_bev, qos_profile_sensor_data)
+    node.create_subscription(String, "/ugv/semantics/regions", view.on_regions, 2)
     latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     node.create_subscription(String, "/ugv/semantics/vlm_debug", view.on_vlm, latched)
-    title = "UGV semantics: SAM 3.1 + VLM"
+    title = "UGV semantics: SAN + VLM"
     cv2.namedWindow(title, cv2.WINDOW_NORMAL | cv2.WINDOW_GUI_NORMAL)
     cv2.resizeWindow(title, W, H)
     next_draw = 0.0
