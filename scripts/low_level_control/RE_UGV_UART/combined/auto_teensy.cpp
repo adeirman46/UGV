@@ -68,7 +68,7 @@ constexpr int ROT_SPEED_MAX_PCT = 30;          // P: rotation speed, at most thi
 constexpr int ROTATE_MAX_PCT = 100;            // P: the rotate channel, at most this % of its travel
 // The gains: pid_teensy.cpp's, tuned on blocks first (KI 0, raise KP until the speed nears the target without
 // swinging, then add KI).
-constexpr float KP = 1.0f;                     // throttle % per km/h of error
+constexpr float KP = 1.5f;                     // throttle % per km/h of error (1.0 -> 1.5 on 2026-12-14: "motor not reactive enough")
 constexpr float KI = 1.0f;                     // throttle % per km/h of error, per second
 constexpr float KD = 0.0f;                     // throttle % per km/h/s the speed changes
 constexpr float KFF = 0.0f;                    // throttle % per km/h of target, at once (feed-forward)

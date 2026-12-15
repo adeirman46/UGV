@@ -15,4 +15,10 @@ docker exec -u ugv -e FASTRTPS_DEFAULT_PROFILES_FILE=/workspace/docker/dds/fastd
    ros2 topic pub --once -w 1 /ugv/fcu/mag_cal_yaw std_msgs/msg/Float64 '{data: ${yaw}}' >/dev/null"
 echo "sent: calibrate the compass to ${yaw} deg. The V6X's answer:"
 sleep 3
-docker logs --since 10s "${c}" 2>&1 | grep -E "compass|V6X says" | tail -5 || true
+# ugv_fcu runs in its own detached `ros2 launch` (fcu.sh): its words are in ITS log file, not the stack's output
+docker exec -u ugv "${c}" bash -c '
+  pid=$(pgrep -f "[f]cu_node.py" | head -1)
+  f=$(ls -t ~/.ros/log/python3_${pid}_*.log 2>/dev/null | head -1)
+  [ -n "$f" ] && grep -E "compass calibration|V6X says" "$f" | tail -3 | sed -E "s/^\[[A-Z]+\] \[[0-9.]+\] \[fcu_node\]: /  /"
+' || true
+echo "Check: point the vehicle somewhere else and compare the app's heading with a phone compass a few metres away."

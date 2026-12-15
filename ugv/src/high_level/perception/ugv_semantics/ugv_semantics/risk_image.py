@@ -98,3 +98,71 @@ def overlay(rgb: np.ndarray, risk: np.ndarray, owner: np.ndarray, alpha: float =
     m = owner >= 0
     out[m] = (1 - alpha) * out[m] + alpha * risk_colormap(risk)[m].astype(np.float32)
     return out.astype(np.uint8)
+
+
+# A quiet, distinct palette (RGB); a label keeps its colour from frame to frame (by its name).
+LABEL_PALETTE = [(78, 121, 167), (242, 142, 43), (225, 87, 89), (118, 183, 178), (89, 161, 79), (237, 201, 72),
+                 (176, 122, 161), (255, 157, 167), (156, 117, 95), (186, 176, 172), (31, 119, 180), (174, 199, 232),
+                 (152, 223, 138), (197, 176, 213), (196, 156, 148), (219, 219, 141), (158, 218, 229), (255, 187, 120)]
+FIXED_COLOURS = {"sky": (135, 190, 235), "tree": (34, 120, 50), "trees": (34, 120, 50), "building": (150, 150, 160),
+                 "water": (40, 90, 200), "other": (90, 90, 90), "person": (240, 60, 200), "car": (230, 60, 60),
+                 "truck": (200, 40, 40), "grass": (120, 200, 70)}
+
+
+# by what a label is about, whatever the VLM's wording ("parked military vehicle" is a vehicle: red)
+KIND_COLOURS = [(("vehicle", "car", "truck", "tank", "bus", "motor", "bike", "bicycle"), (225, 70, 70)),
+                (("person", "people", "pedestrian", "human", "man", "woman"), (240, 60, 200)),
+                (("water", "puddle", "pond", "flood", "river", "stream"), (40, 110, 220)),
+                (("road", "asphalt", "concrete", "paved", "pavement", "street", "tarmac", "path", "lane",
+                  "driveway", "track"), (110, 150, 185)),
+                (("dirt", "gravel", "mud", "soil", "sand", "trail"), (176, 130, 80)),
+                (("grass", "lawn", "meadow", "turf", "shoulder", "verge"), (130, 205, 80)),
+                (("tree", "foliage", "bush", "shrub", "hedge", "forest", "leaves", "vegetation"), (34, 120, 50)),
+                (("building", "wall", "house", "roof", "door", "window", "fence", "gate"), (150, 150, 165)),
+                (("sky", "cloud"), (135, 190, 235)),
+                (("pole", "post", "sign", "rock", "stone", "log", "curb", "barrier"), (240, 170, 50))]
+
+
+def label_colour(label: str):
+    if label in FIXED_COLOURS:
+        return FIXED_COLOURS[label]
+    low = label.lower()
+    for words, colour in KIND_COLOURS:
+        if any(w in low for w in words):
+            return colour
+    h = 0
+    for ch in label:
+        h = (h * 131 + ord(ch)) & 0xFFFFFFFF
+    return LABEL_PALETTE[h % len(LABEL_PALETTE)]
+
+
+def label_view(rgb: np.ndarray, label_map: np.ndarray, vocab, alpha: float = 0.55, min_share: float = 0.005):
+    """Every pixel coloured by its label (SAN's argmax), its name written on its biggest piece:
+    -> (RGB image, [{"label", "rgb", "share"}] largest first). 2026-12-14: "jalanin SAN yang semua label,
+    jangan cuma hijau dan merah aja" (the risk overlay shows only how safe, not what it is)."""
+    import cv2
+    h, w = label_map.shape
+    colours = np.array([label_colour(v) for v in vocab], np.uint8)
+    tint = colours[np.clip(label_map, 0, len(vocab) - 1)]
+    out = (rgb.astype(np.float32) * (1 - alpha) + tint.astype(np.float32) * alpha).astype(np.uint8)
+    legend = []
+    shares = np.bincount(label_map.ravel(), minlength=len(vocab)) / float(label_map.size)
+    for i in np.argsort(-shares):
+        if shares[i] < min_share:
+            continue
+        legend.append({"label": vocab[i], "rgb": [int(c) for c in colours[i]], "share": round(float(shares[i]), 3)})
+        m = (label_map == i).astype(np.uint8)
+        n, lab, stats, cent = cv2.connectedComponentsWithStats(m, connectivity=8)
+        if n <= 1:
+            continue
+        k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        if stats[k, cv2.CC_STAT_AREA] < 0.01 * label_map.size:
+            continue
+        cx, cy = int(cent[k][0]), int(cent[k][1])
+        text = vocab[i]
+        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        x0, y0 = max(2, min(w - tw - 8, cx - tw // 2)), max(th + 6, min(h - 4, cy))
+        cv2.rectangle(out, (x0 - 4, y0 - th - 5), (x0 + tw + 4, y0 + 4), (20, 20, 20), -1)
+        cv2.rectangle(out, (x0 - 4, y0 - th - 5), (x0 + tw + 4, y0 + 4), tuple(int(c) for c in colours[i]), 1)
+        cv2.putText(out, text, (x0, y0), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (245, 245, 245), 1, cv2.LINE_AA)
+    return out, legend

@@ -21,6 +21,7 @@
 #      ipcams                 the driver / rear IP cameras, as JPEG for the console
 #      rosbridge :9090        for the operator console (ugv/tools/gcs)
 #      ugv_fcu                the CUAV V6X (+ NEO 3 Pro): GPS and IMU heading, started if not running
+#      drone link :9092       the drones (UAV) for the console's DRONE mode, on the host (drone_link.sh)
 #
 #   ./scripts/run/system/autonomy.sh --no-drive       everything but the tracks
 #   ./scripts/run/system/autonomy.sh --fastlio        odom from FAST-LIO2 instead of the V6X (off since 2026-12-13)
@@ -28,7 +29,7 @@
 #
 # Each stage turns off alone: --no-lidar --no-camera --no-localization --no-semantics
 # --no-vlm --no-terrain --no-navigation --no-drive --no-mission --no-rosbridge
-# --no-vehicle-bus --no-ipcams
+# --no-vehicle-bus --no-ipcams --no-drones
 # --bus-port X picks the RS485 adapter (default: the only /dev/ttyUSB*)
 # --device X picks the front camera (an index or a path; default: the first one,
 # by its /dev/v4l/by-id name, which survives a replug)
@@ -57,7 +58,7 @@ _ugv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
 source "${_ugv_lib}" || { echo "ugv: cannot load ${_ugv_lib}" >&2; exit 1; }
 command -v die >/dev/null 2>&1 || { echo "ugv: ${_ugv_lib} loaded but is not ours" >&2; exit 1; }
 
-CHECK=0; CAMERA=1; BUS=1; BUS_PORT=""; DEV=""; GUI=1; VLM=1; LOC=1; SEM=1; IPCAMS=1; LIDAR=1; FASTLIO=0
+DRONES=1; CHECK=0; CAMERA=1; BUS=1; BUS_PORT=""; DEV=""; GUI=1; VLM=1; LOC=1; SEM=1; IPCAMS=1; LIDAR=1; FASTLIO=0
 ARGS=(lidar:=true camera:=true localization:=true semantics:=true navigation:=true)
 while [ $# -gt 0 ]; do
   case "${1}" in
@@ -75,6 +76,7 @@ while [ $# -gt 0 ]; do
     --no-rosbridge)    ARGS+=(rosbridge:=false) ;;
     --no-vehicle-bus)  ARGS+=(vehicle_bus:=false); BUS=0 ;;
     --no-ipcams)       ARGS+=(ipcams:=false); IPCAMS=0 ;;
+    --no-drones)       DRONES=0 ;;
     --bus-port)        [ $# -ge 2 ] || die "--bus-port needs a value"; BUS_PORT="${2}"; ARGS+=(vehicle_bus_port:="${2}"); shift ;;
     --check)           CHECK=1 ;;
     --no-gui)          GUI=0 ;;
@@ -109,6 +111,15 @@ fi
 # script (it opens a camera only while a phone watches it); --stop there stops it. The desktop console keeps the JPEG.
 if [ "${IPCAMS}" = "1" ] && [ "${CHECK}" = "0" ] && ! in_container; then
   "${UGV_REPO}/scripts/run/module/video_relay.sh" --background || warn "video relay (H.264 for the phone): not started"
+fi
+
+# The drones (UAV) beside the UGV: the drone link (./scripts/run/module/drone_link.sh) holds the drones' USB bridges
+# (ESP32-P4, 192.168.50.2 and .4) and serves the console's DRONE mode on ws://<DGX>:9092, on the host, in the
+# background, unless --no-drones. Started again by itself if it ends; while it runs, the desktop drone window
+# (run-gui.sh) cannot have the same drone (drone_link.sh --stop first). The boot service starts it too (2026-12-15:
+# "run it the same as autostart.sh, so UGV and UAV run at the same time").
+if [ "${DRONES}" = "1" ] && [ "${CHECK}" = "0" ] && ! in_container; then
+  "${UGV_REPO}/scripts/run/module/drone_link.sh" --background || warn "drone link (the console's DRONE mode): not started"
 fi
 
 # The MID-360 before its driver takes the ports: the driver connects to whatever state the sensor is in, and a

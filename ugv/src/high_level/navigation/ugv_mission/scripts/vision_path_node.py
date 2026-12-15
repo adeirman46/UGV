@@ -52,10 +52,13 @@ from sensor_msgs.msg import CameraInfo, CompressedImage, Image, PointCloud2
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from ugv_mission.subgoal import blend_onto
 from ugv_mission.vision_path import (GroundProjector, ImagePlanner, ObstacleGrid, PathParams, RoadColorModel,
                                      RoadMemory, _grow, _outline_hits, _resample, centerline, corridors,
                                      drivable_mask, free_way, goal_along, ground_to_pixel, lidar_ground_split,
-                                     points_to_pixel, render_bev, scan_obstacles, straight_path, above_horizon)
+                                     points_to_pixel, render_bev, scan_obstacles, straight_path, above_horizon,
+                                     route_direction_goal, vegetation_mask, road_is_paved, height_cost,
+                                     PathArbiter, ShareWatch, band_share, path_length, trim_to_vehicle)
 
 YELLOW, RED, ORANGE, BLUE, WHITE = (0, 220, 255), (40, 40, 220), (0, 140, 255), (255, 160, 40), (235, 235, 235)
 ROAM_RED = (30, 30, 235)                                               # BGR: the path planned in the image
@@ -85,6 +88,8 @@ class VisionPathNode(Node):
         self.x_max = float(p("x_max_m", 16.0))
         self.block_risk = float(p("block_risk", 0.9))
         self.goal_ahead = float(p("goal_ahead_m", 15.0))
+        self.goal_mode = p("goal_mode", "direction")       # direction: the route's own; point: to a GPS point
+        self.goal_deadband = float(p("goal_deadband_deg", 15.0))
         self.max_mask_age = float(p("max_mask_age_s", 3.0))
         # The URDF's front_camera_optical_frame is x-forward despite its name (ugv_terrain/projection.py):
         # "auto" tells from the transform (the frame's x or its z pointing ahead), "body" / "optical" force it.
@@ -105,8 +110,10 @@ class VisionPathNode(Node):
         # "costmap" = the terrain costmap's lethal cells (as before).
         self.obstacle_source = p("obstacle_source", "scan")
         self.scan_window = float(p("scan_window_s", 0.3))
-        self.obs_min_h = float(p("obstacle_min_h_m", 0.3))
-        self.obs_max_h = float(p("obstacle_max_h_m", 2.4))
+        self.obs_min_h = float(p("obstacle_min_h_m", 0.22))     # it climbs ~0.2 m (the VLM prompt): higher is a step
+        self.obs_max_h = float(p("obstacle_max_h_m", 2.05))
+        self.side_pad = float(p("hull_side_pad_m", 0.35))
+        self.max_slope = float(p("max_slope", 0.47))          # rise / run it cannot climb (25 deg): hard; below, the height cost
         # A LiDAR obstacle counts only if the camera does not see low-risk ground there, or it is tall
         # (_camera_vetted; "LiDAR only for what matters": grass on the verge, wet-road noise, road edges are not).
         self.confirm = bool(p("lidar_confirm_by_camera", True))
@@ -128,6 +135,20 @@ class VisionPathNode(Node):
         self.free_seen = float(p("free_min_seen", 0.6))
         self.pivot_deg = float(p("pivot_deg", 35.0))
         self.prev_free = None            # the LiDAR way chosen last (odom yaw): kept while it holds
+        # Through a bad moment the camera's road is kept (2026-12-14: 22 switches camera <-> GPS route in 10 min,
+        # each a brake and a jump): no usable camera path this tick -> its last usable one, from where the vehicle
+        # is, cut at the LiDAR's obstacles now, for camera_hold_s; the GPS route / the LiDAR's way out only after
+        # fallback_after_s without one, and back to the camera after camera_return_s of usable ones (PathArbiter).
+        self.arb = PathArbiter(hold_s=float(p("camera_hold_s", 3.0)),
+                               fallback_after_s=float(p("fallback_after_s", 2.0)),
+                               return_s=float(p("camera_return_s", 0.6)))
+        self.hold_off = float(p("hold_max_off_m", 1.5))
+        # A frame / mask whose road suddenly shrinks below bad_frame_drop x the usual share ahead is left out
+        # (road memory, lessons, plan); bad_frame_max_skip in a row at most (then it is the scene: ShareWatch).
+        drop, skip = float(p("bad_frame_drop", 0.4)), int(p("bad_frame_max_skip", 2))
+        self.fast_watch = ShareWatch(drop=drop, max_skip=skip)
+        self.mask_watch = ShareWatch(drop=drop, max_skip=skip)
+        self.masks_empty = 0
         self.mem = RoadMemory(res=float(p("res_m", 0.25)), size_m=float(p("memory_m", 60.0)),
                               alpha=float(p("alpha", 0.6)))
         # The road in every camera frame (SAM teaches, a colour model follows) and the path planned in the image.
@@ -139,6 +160,7 @@ class VisionPathNode(Node):
         self.plan_period = 1.0 / float(p("plan_rate_hz", 5.0))
         self.overlay_period = 1.0 / float(p("overlay_rate_hz", 5.0))
         self.overlay_w = int(p("overlay_width", 960))
+        self.overlay_text = bool(p("overlay_text", False))
         self.far_m = float(p("far_m", 14.0))
         self.w_pref = float(p("w_pref", 4.0))
         self.w_risk = float(p("w_risk", 4.0))
@@ -160,7 +182,28 @@ class VisionPathNode(Node):
         # corridor in 1 of 5 frames. Either way the LiDAR stops the path at what is in the vehicle's way (the tick)
         # and finds the way out when the camera's path is blocked.
         self.lidar_in_path = bool(p("lidar_in_path", False))
+        self.lidar_obstacles_in_path = bool(p("lidar_obstacles_in_path", True))
         self.drive_risk = float(p("drivable_risk", 0.4))
+        # What "road" is: preferred = the surface the VLM / SAN name as the one to keep to (the paved road), and
+        # every other labelled region (grass, trees, ...) is NOT road; low_risk = anything of low risk (grass
+        # too: 2026-12-14 the lawn read green and the vehicle left the road, "tidak dapat membedakan lajur").
+        self.road_from = p("road_from", "preferred")
+        self.prior_risk = float(p("unlabelled_risk", 0.5))     # = risk_segmentation_node's: unlabelled pixels
+        self.way_out_on_road = float(p("way_out_min_road", 0.6))
+        # The vehicle's own level first (2026-12-15, LoNG's height grid): how far the ground is off the vehicle's
+        # contour, a smooth cost for the corridors (w_flat), the image path (w_height_image) and the way out.
+        self.w_flat = float(p("w_flat", 0.6))
+        self.flat_scale = float(p("flat_scale_m", 0.35))
+        self.flat_deadband = float(p("flat_deadband_m", 0.03))
+        self.w_height_img = float(p("w_height_image", 30.0))
+        self.w_turn = float(p("w_turn", 0.12))
+        self.flat_look = float(p("flat_look_m", 10.0))
+        self.flat_margin = float(p("flat_margin_m", 0.8))
+        # On a paved road, saturated green is never road (grass verges SAN calls "paved road" too); off when the
+        # preferred surface is itself grass. /ugv/semantics/regions says which labels are preferred.
+        self.veg_rule = bool(p("vegetation_not_road", True))
+        self.pref_labels = []
+        self.create_subscription(String, p("regions_topic", "/ugv/semantics/regions"), self._on_regions, 2)
         self.hazard_risk = float(p("hazard_risk", 0.7))
         self.w_prefer = float(p("w_prefer", 3.0))
         self.pending = {}                # stamp ns -> {"mask": ..., "risk": ...}: SAM's pair for a lesson
@@ -219,6 +262,10 @@ class VisionPathNode(Node):
         self.pub_road = self.create_publisher(OccupancyGrid, "/ugv/vision/road", 1)
         self.pub_status = self.create_publisher(String, "/ugv/vision/status", 2)
         self.pub_overlay = self.create_publisher(CompressedImage, "/ugv/vision/overlay/compressed", 2)
+        # The semantics view's thumbnails, on their own (2026-12-14: no more insets and text burnt into the
+        # camera picture: the window sets them in proper type; overlay_text: true puts them back in the image).
+        self.pub_drivable = self.create_publisher(CompressedImage, "/ugv/vision/drivable/compressed", 2)
+        self.pub_cost = self.create_publisher(CompressedImage, "/ugv/vision/cost/compressed", 2)
         self.pub_bev = self.create_publisher(CompressedImage, "/ugv/vision/bev/compressed", 2)
         self.create_timer(1.0 / float(p("rate_hz", 10.0)), self._tick)
         self.create_timer(1.0, self._publish_road)
@@ -304,7 +351,8 @@ class VisionPathNode(Node):
             pts = self._camera_vetted(np.vstack([p for _, p in self.scans]), pose)
             return scan_obstacles(pts, pose, min_h=self.obs_min_h, max_h=self.obs_max_h,
                                   half_length=self.prm.half_length_m, half_width=self.prm.half_width_m,
-                                  margin_m=self.margin, ground_z=self.ground_z)
+                                  margin_m=self.margin, ground_z=self.ground_z, side_pad=self.side_pad,
+                                  max_slope=self.max_slope)
         if self.obstacles is not None and time.monotonic() - self.t_costmap <= self.max_costmap_age:
             return self.obstacles
         return None
@@ -328,8 +376,10 @@ class VisionPathNode(Node):
         c, s_ = math.cos(yaw), math.sin(yaw)
         dx, dy = P[:, 0] - x0, P[:, 1] - y0
         G = np.column_stack([dx * c + dy * s_, -dx * s_ + dy * c, P[:, 2] - self.ground_z])
-        _, obstacle, hgt = lidar_ground_split(G, min_h=self.obs_min_h, max_h=self.obs_max_h, heights=True)
-        cand = obstacle & (hgt < self.confirm_tall)
+        _, obstacle, hgt, surf = lidar_ground_split(G, min_h=self.obs_min_h, max_h=self.obs_max_h, heights=True)
+        # only points standing on ground-level cells (tufts, blades): a raised SURFACE is a bank or a step, grass
+        # on it or not (2026-12-14: a grass bank beside the road was dismissed as "grass")
+        cand = obstacle & (hgt < self.confirm_tall) & (surf < self.obs_min_h)
         if not cand.any():
             return P
         uv, front = points_to_pixel(G[cand], fx, fy, cx, cy, R, t)
@@ -337,6 +387,22 @@ class VisionPathNode(Node):
         inside = front & (u >= 0) & (u < rw) & (v >= 0) & (v < rh)
         low = np.zeros(len(u), bool)
         low[inside] = np.nan_to_num(risk[v[inside], u[inside]], nan=1.0) < self.confirm_risk
+        # ... and only on VEGETATION (grass tufts, a verge): on concrete / asphalt a low LiDAR obstacle is a real
+        # step (2026-12-14: a raised concrete slab's edge was dismissed and the path went onto the slab)
+        if self.frames:
+            hsv = self.frames[-1][1]
+            fh, fw = hsv.shape[:2]
+            gf = self._geometry(self.cam_frame, fh, fw)
+            if gf is None:
+                return P
+            uvf, ff = points_to_pixel(G[cand], gf[0], gf[1], gf[2], gf[3], gf[4], gf[5])
+            uf, vf = uvf[:, 0].astype(int), uvf[:, 1].astype(int)
+            inf = ff & (uf >= 0) & (uf < fw) & (vf >= 0) & (vf < fh)
+            veg = np.zeros(len(uf), bool)
+            veg[inf] = vegetation_mask(hsv)[vf[inf], uf[inf]]
+            low &= veg
+        else:
+            return P
         drop = np.zeros(len(P), bool)
         drop[np.flatnonzero(cand)[low]] = True
         self.vetted = int(drop.sum())
@@ -440,9 +506,15 @@ class VisionPathNode(Node):
             prob = self.model.prob(hsv)
             if self.lidar_in_path and self.occ is not None and self.occ.shape == prob.shape:
                 prob = np.where(self.occ, 0.0, prob).astype(np.float32)
+            veg = self._veg(hsv)
+            if veg is not None:          # every frame too, not only once learnt
+                prob = np.where(veg, 0.0, prob).astype(np.float32)
             drv = drivable_mask(prob, self.fast_thr)
+            # a frame whose road suddenly shrank (a shadow, the sun, a colour slip): not into the road memory,
+            # no new plan from it (the last good plan stays, then the arbiter's held path)
+            good_frame = self.fast_watch.ok(band_share(drv))
             key = (msg.header.frame_id, h, w)
-            if pose is not None:
+            if pose is not None and good_frame:
                 # the road memory (the BEV, the ground planner) learns from every frame too, more lightly
                 if key not in self.fast_proj:
                     self.fast_proj[key] = GroundProjector(fx, fy, cx, cy, (h, w), R, t,
@@ -474,21 +546,24 @@ class VisionPathNode(Node):
         if self.risk is not None and self.t_risk and time.monotonic() - self.t_risk <= self.sam_risk_age:
             risk = pl.resize(self.risk[1])
         lethal = None
-        obs = self.obstacles_used if self.lidar_in_path else None     # (the tick still cuts at the LiDAR's)
+        # The LiDAR's obstacles and steps (camera-vetted: grass dismissed) shape the path when lidar_obstacles_in_path
+        # (2026-12-14: the path went onto a raised slab, only the final cut stopped it at the edge); its free ground
+        # and its points drawn into the image only with lidar_in_path.
+        obs = self.obstacles_used if (self.lidar_in_path or self.lidar_obstacles_in_path) else None
         if obs is not None:              # the LiDAR's obstacles, grown by half the vehicle: where its middle can't go
             k = max(1, int(round((self.prm.half_width_m + self.margin) / obs.res)))
             grown = _grow(obs.hit, k)
             gx, gy = np.nan_to_num(pl.gx), np.nan_to_num(pl.gy)
             lethal = obs._look(grown, x0 + gx * c - gy * s_, y0 + gx * s_ + gy * c) & pl.ground
         goal = None
-        g_odom = goal_along(self.route, (x0, y0), self.goal_ahead) if self.route else None
+        g_odom = self._goal((x0, y0))
         if g_odom is not None:
             dx, dy = g_odom[0] - x0, g_odom[1] - y0
             goal = (dx * c + dy * s_, -dx * s_ + dy * c)
         pref = pl.resize(drv.astype(np.float32))
         occ = pl.resize(self.occ.astype(np.float32)) > 0.05 \
             if (self.lidar_in_path and self.occ is not None) else None
-        if obs is not None:              # where the LiDAR sees free ground it is drivable, whatever the colour,
+        if obs is not None and self.lidar_in_path:   # LiDAR free ground drivable, whatever the colour,
             gx, gy = np.nan_to_num(pl.gx), np.nan_to_num(pl.gy)       # if the camera sees that ground there
             free = obs._look(obs.free, x0 + gx * c - gy * s_, y0 + gx * s_ + gy * c) & pl.ground
             if occ is not None:
@@ -515,20 +590,39 @@ class VisionPathNode(Node):
             if obs is not None:
                 r = np.where(obs._look(obs.free, ox_, oy_), 1.0, r)
             return r
+        hobs = self.obstacles_used       # the LiDAR's ground heights (even with lidar_in_path off: a preference)
+
+        def height(q):                   # the ground off the vehicle's own level (dz), NaN unknown
+            if hobs is None or getattr(hobs, "dz", None) is None:
+                return np.full(len(q), np.nan)
+            return hobs.dz_at(x0 + q[:, 0] * c - q[:, 1] * s_, y0 + q[:, 0] * s_ + q[:, 1] * c)
         cors = corridors(pl, pref, lethal=no_go, goal=goal, blocked=blocked, half_m=self.corr_half, far_m=self.far_m,
-                         ground_road=ground_road,
+                         ground_road=ground_road, height=height if self.w_flat > 0 else None, w_flat=self.w_flat,
+                         flat_scale_m=self.flat_scale, flat_look_m=self.flat_look, flat_margin_m=self.flat_margin,
+                         flat_deadband_m=self.flat_deadband, w_turn=self.w_turn,
                          min_m=self.corr_min, min_turn_radius_m=self.prm.min_turn_radius_m, road_min=self.corr_road,
-                         prev_heading_deg=self.prev_heading, inner_m=self.prm.half_width_m + 0.05)
+                         prev_heading_deg=(None if self.prev_heading is None else math.degrees(math.atan2(
+                             math.sin(self.prev_heading - yaw), math.cos(self.prev_heading - yaw)))),
+                         inner_m=self.prm.half_width_m + 0.05,
+                         goal_deadband_deg=self.goal_deadband)
         best = cors[0] if cors and cors[0].length_m >= self.corr_min else None
         plan = None
         if best is not None:
             g, end, kind = _resample(best.centre, self.prm.step_m), best.end, "corridor"
-            self.prev_heading = best.heading_deg
+            # the direction kept is one on the GROUND (odom), not "n deg off whatever the vehicle points at now":
+            # that turned it on and on while straight on was as good (2026-12-14 "kenapa ga lurus aja")
+            self.prev_heading = yaw + math.radians(best.heading_deg)
         else:
+            hgrid = None
+            if hobs is not None and getattr(hobs, "dz", None) is not None and self.w_height_img > 0:
+                gx_, gy_ = np.nan_to_num(pl.gx), np.nan_to_num(pl.gy)
+                dzg = hobs.dz_at(x0 + gx_ * c - gy_ * s_, y0 + gx_ * s_ + gy_ * c)
+                hgrid = np.where(pl.ground, height_cost(dzg, self.flat_deadband, self.flat_scale), np.nan)
             plan = pl.plan(pref, risk=risk, lethal=lethal, goal=goal, far_m=self.far_m, w_pref=self.w_pref,
                            w_risk=self.w_risk, lethal_risk=self.block_risk, step_m=self.prm.step_m,
-                           clear_m=self.corr_half - 0.1, prefer=prefer, w_prefer=self.w_prefer)
-            g, end, kind = plan.ground, plan.end, "image A*"
+                           clear_m=self.corr_half - 0.1, prefer=prefer, w_prefer=self.w_prefer,
+                           height=hgrid, w_height=self.w_height_img)
+            g, end, kind = plan.ground, plan.end, "image path"
             self.prev_heading = None
         pts = []
         for i in range(len(g)):
@@ -541,6 +635,12 @@ class VisionPathNode(Node):
     def _on_mask(self, msg: Image) -> None:
         if msg.encoding != "mono8":
             return
+        road_px = _image(msg, np.uint8) >= 128
+        if road_px.mean() < 0.01:    # no road surface named at all in this frame: no information, not "no road"
+            self.masks_empty += 1    # (2026-12-14 09:05, parked: 13 of 59 masks came empty between 35-45 % ones;
+            return                   # each wrote "not road" over the whole view into the memory: the GPS route)
+        if not self.mask_watch.ok(band_share(road_px)):
+            return                   # the segmentation suddenly lost the road ahead: no lesson, no memory from it
         self._pair(msg, "mask", _image(msg, np.uint8).copy())   # needs no geometry: before anything can stop it
         self.pref_img = (time.monotonic(), _image(msg, np.uint8).copy())
         proj = self._projector(msg)
@@ -573,6 +673,19 @@ class VisionPathNode(Node):
         self.t_mask = time.monotonic()
         self.masks += 1
 
+    def _on_regions(self, msg: String) -> None:
+        try:
+            self.pref_labels = [r.get("label", "") for r in json.loads(msg.data).get("regions", [])
+                                if r.get("preferred")]
+        except (ValueError, AttributeError):
+            pass
+
+    def _veg(self, hsv: np.ndarray):
+        """Pixels that are vegetation and therefore not the (paved) road, or None when the rule is off."""
+        if not self.veg_rule or not road_is_paved(self.pref_labels):
+            return None
+        return vegetation_mask(hsv)
+
     def _pair(self, msg: Image, kind: str, arr: np.ndarray) -> None:
         ns = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
         d = self.pending.setdefault(ns, {})
@@ -598,9 +711,18 @@ class VisionPathNode(Node):
         road = cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST) >= 128
         other = np.zeros(road.shape, bool)
         if risk is not None and risk.shape == mask.shape:
-            r = cv2.resize(np.nan_to_num(risk, nan=0.5), size, interpolation=cv2.INTER_NEAREST)
-            road |= r <= self.drive_risk
-            other = (r >= self.hazard_risk) & ~road
+            r = cv2.resize(np.nan_to_num(risk, nan=self.prior_risk), size, interpolation=cv2.INTER_NEAREST)
+            if self.road_from == "low_risk":
+                road |= r <= self.drive_risk
+                other = (r >= self.hazard_risk) & ~road
+            else:                        # labelled but not the road (grass, trees, buildings): not road
+                other = (np.abs(r - self.prior_risk) > 1e-3) & ~road
+        veg = self._veg(hsv)
+        if veg is not None:              # grass the segmentation called road: not road
+            other = other | (veg & road)
+            road = road & ~veg
+        if road.mean() < 0.01:           # no road named in this frame: no lesson (all labels would say "not")
+            return
         self.model.learn(hsv, road, other)
 
     def _teach_lidar(self, hsv: np.ndarray, geo, pose) -> None:
@@ -625,7 +747,20 @@ class VisionPathNode(Node):
         key = ("above", h, w)
         if key not in self.geo:
             self.geo[key] = above_horizon(fx, fy, cx, cy, (h, w), R)
-        self.model.learn_pixels(hsv, uv[inside & ground], uv[inside & obstacle], keep=self.lidar_keep,
+        pos = uv[inside & ground]
+        if self.road_from == "preferred":   # the LiDAR's ground is road only where the segmentation says road
+            pm = None                       # (grass is ground to a LiDAR too)
+            if self.pref_img is not None and time.monotonic() - self.pref_img[0] <= self.sam_risk_age:
+                pm = cv2.resize(self.pref_img[1], (w, h), interpolation=cv2.INTER_NEAREST) >= 128
+            if pm is None:
+                pos = pos[:0]
+            else:
+                veg = self._veg(hsv)
+                if veg is not None:
+                    pm = pm & ~veg
+                q = pos.astype(int)
+                pos = pos[pm[np.clip(q[:, 1], 0, h - 1), np.clip(q[:, 0], 0, w - 1)]]
+        self.model.learn_pixels(hsv, pos, uv[inside & obstacle], keep=self.lidar_keep,
                                 other_mask=self.geo[key])
         # where the LiDAR's obstacles are IN THE IMAGE (a person, a truck, a wall): those pixels are not ground,
         # whatever the ground behind them is (2026-12-14: the path was drawn through a person standing in front)
@@ -652,7 +787,7 @@ class VisionPathNode(Node):
         self.ground_z = t.transform.translation.z          # the vehicle's ground (base_footprint) in odom
         if self.route and time.monotonic() - self.t_route > 5.0:
             self.route = None            # the mission stopped publishing it (ended / unloaded)
-        goal = goal_along(self.route, here, self.goal_ahead) if self.route else None
+        goal = self._goal(here)
         obstacles = self._obstacles_now((here[0], here[1], yaw))
         if obstacles is not None:          # the hull's own cells are not something to hit (without_hull)
             obstacles = obstacles.without_hull((here[0], here[1], yaw), self.prm.half_length_m, self.prm.half_width_m)
@@ -678,25 +813,65 @@ class VisionPathNode(Node):
             vp = centerline(self.mem, (here[0], here[1], yaw), goal, self.prm, obstacles=obstacles)
             vp_end, pts, seen = vp.end, vp.points, vp.seen_m
         src = "camera"
-        cam_len = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+        cam_len = path_length(pts)
         away = self._off_goal(pts, goal)
-        if obstacles is not None and (cam_len < self.min_path or (away is not None and away > self.away)):
-            fw = free_way(obstacles, (here[0], here[1], yaw), goal, self.prm, prev_yaw=self.prev_free,
-                          min_m=self.free_min, max_m=self.free_max, min_seen=self.free_seen,
-                          pivot_deg=self.pivot_deg)
-            better = fw is not None and (cam_len < self.min_path or goal is None or abs(math.atan2(
-                math.sin(fw.yaw - math.atan2(goal[1] - here[1], goal[0] - here[0])),
-                math.cos(fw.yaw - math.atan2(goal[1] - here[1], goal[0] - here[0])))) + math.radians(30) < away)
-            if better:
-                turn = math.degrees(fw.turn)
-                how = "turn on the spot first" if abs(turn) > self.pivot_deg else "ahead"
-                vp_end = f"LiDAR way out {turn:+.0f} deg ({how}), {fw.length_m:.0f} m clear; camera: {vp_end}"
-                pts, seen, src = straight_path((here[0], here[1], yaw), fw.yaw, fw.length_m), 0.0, "lidar"
-                self.prev_free = fw.yaw
-            elif fw is None:
+        usable = cam_len >= self.min_path and not (away is not None and away > self.away)
+        fresh_img = planner != "centerline" and ip is not None
+        decision = self.arb.step(now, usable, (ip["pts"] if fresh_img else pts) if usable else None,
+                                 ip["t"] if fresh_img else now)
+        held_s = None
+        if decision == "held":           # a moment without the camera's road: its last one, from here on
+            held = trim_to_vehicle(self.arb.good[1], (here[0], here[1], yaw), self.hold_off)
+            hit = False
+            if held is not None:
+                held, hit = self._cut_at_obstacles(held, obstacles)
+            if held is not None and path_length(held) >= self.min_path:
+                held_s = now - self.arb.good[0]
+                vp_end = (f"camera road kept {held_s:.1f} s" + (", obstacle (LiDAR)" if hit else "")
+                          + f"; now: {vp_end}")
+                pts, seen = held, 0.0
+            else:
+                decision = self.arb.held_failed(now)
+        if decision == "fallback":
+            # no usable camera path for fallback_after_s: the GPS route itself, from where the vehicle is, cut at
+            # the LiDAR's obstacles (the mission stays on this one controller: its own fallback went through the
+            # terrain costmap, "collision ahead", stop-go, 2026-12-14); blocked: the LiDAR's way out
+            stay = self.arb.src                      # what went out (while the camera comes back: still that)
+            want_route = bool(self.route) and (cam_len < self.min_path or stay == "route")
+            rp = self._route_path(here, yaw, obstacles) if want_route else None
+            rp_len = path_length(rp) if rp else 0.0
+            if rp and rp_len >= self.min_path:
+                vp_end, pts, seen, src = f"GPS route ({rp_len:.0f} m clear); camera: {vp_end}", rp, 0.0, "route"
+                self.prev_free = None
+            elif obstacles is not None and (cam_len < self.min_path or stay == "lidar"
+                                            or (away is not None and away > self.away)):
+                fw = free_way(obstacles, (here[0], here[1], yaw), goal, self.prm, prev_yaw=self.prev_free,
+                              min_m=self.free_min, max_m=self.free_max, min_seen=self.free_seen,
+                              pivot_deg=self.pivot_deg)
+                better = fw is not None and (cam_len < self.min_path or goal is None or stay == "lidar" or abs(
+                    math.atan2(math.sin(fw.yaw - math.atan2(goal[1] - here[1], goal[0] - here[0])),
+                               math.cos(fw.yaw - math.atan2(goal[1] - here[1], goal[0] - here[0]))))
+                    + math.radians(30) < away)
+                if better and not self._on_road(straight_path((here[0], here[1], yaw), fw.yaw, fw.length_m)):
+                    better = False           # it would leave the road the camera knows (onto the lawn): not that
+                    vp_end = f"{vp_end}; LiDAR way out {math.degrees(fw.turn):+.0f} deg leaves the road: waiting"
+                if better:
+                    turn = math.degrees(fw.turn)
+                    how = "turn on the spot first" if abs(turn) > self.pivot_deg else "ahead"
+                    vp_end = f"LiDAR way out {turn:+.0f} deg ({how}), {fw.length_m:.0f} m clear; camera: {vp_end}"
+                    pts, seen, src = straight_path((here[0], here[1], yaw), fw.yaw, fw.length_m), 0.0, "lidar"
+                    self.prev_free = fw.yaw
+                elif fw is None:
+                    self.prev_free = None
+            else:
                 self.prev_free = None
         else:
             self.prev_free = None
+            if decision == "wait":           # the camera's short path (cut before something) or none: stop, wait
+                vp_end = (f"waiting for the camera's road ({self.arb.without_camera_s(now):.1f} s of "
+                          f"{self.arb.fallback_after_s:.0f} s); {vp_end}")
+        self.arb.src = src if src != "camera" else ("held" if held_s is not None else
+                                                    ("camera" if decision == "camera" else "wait"))
         self.path_pts, self.pose, self.goal = pts, (here[0], here[1], yaw), goal
         for x, y, h in pts:
             ps = PoseStamped()
@@ -709,6 +884,21 @@ class VisionPathNode(Node):
         self.last = {"end": vp_end, "length_m": round(length, 1), "road_seen_m": round(seen, 1),
                      "mask_age_s": round(age, 1) if math.isfinite(age) else None, "masks": self.masks,
                      "goal": goal is not None, "source": src, "planner": planner,
+                     "held_s": round(held_s, 1) if held_s is not None else None,
+                     "without_camera_s": (round(self.arb.without_camera_s(now), 1)
+                                          if math.isfinite(self.arb.without_camera_s(now)) else None),
+                     "frames_ignored": {"camera": self.fast_watch.ignored, "segmentation": self.mask_watch.ignored,
+                                        "segmentation_empty": self.masks_empty},
+                     "goal_deg": (round(math.degrees(math.atan2(math.sin(math.atan2(goal[1] - here[1], goal[0] - here[0])
+                                                                         - yaw),
+                                                                math.cos(math.atan2(goal[1] - here[1], goal[0] - here[0])
+                                                                         - yaw))), 1) if goal is not None else None),
+                     "lidar_age_s": (round(now - self.scans[-1][0], 1) if self.scans else None),
+                     "lidar_arriving": bool(self.t_scan_rx and now - self.t_scan_rx < 1.0),
+                     "segmentation_age_s": (round(now - self.t_mask, 1) if self.t_mask else None),
+                     "rough_m": (round(ip["corridor"].rough_m, 2) if ip and ip.get("corridor") is not None
+                                 and ip.get("kind") == "corridor" else None),
+                     "fast_road_age_s": (round(fast_age, 2) if math.isfinite(fast_age) else None),
                      "camera": {"fps": round(self.fps, 1), "age_s": round(cam_age, 1) if math.isfinite(cam_age)
                                 else None, "frames": self.n_frames},
                      "colour_model": {"lessons": self.model.lessons, "road_age_s": round(fast_age, 2)
@@ -718,6 +908,62 @@ class VisionPathNode(Node):
                                if obstacles is not None else f"no fresh {self.obstacle_source}: the path ignores "
                                                              "the LiDAR")}
         self.pub_status.publish(String(data=json.dumps(self.last)))
+
+    def _goal(self, here):
+        """The heading the route gives (route_direction_goal: its direction, the vehicle's GPS offset from the
+        line ignored); goal_mode "point": the old bearing to the route point goal_ahead_m on."""
+        if not self.route:
+            return None
+        if self.goal_mode == "point":
+            return goal_along(self.route, here, self.goal_ahead)
+        return route_direction_goal(self.route, here, self.goal_ahead)
+
+    def _route_path(self, here, yaw, obstacles, length_m: float = 14.0):
+        """The GPS route ahead as a path from the vehicle: joined gently (subgoal.blend_onto), cut where the
+        vehicle's outline would touch one of the LiDAR's obstacles. None without a route."""
+        r = self.route
+        if not r or len(r) < 2:
+            return None
+        d = [math.hypot(p[0] - here[0], p[1] - here[1]) for p in r]
+        i = max(0, int(np.argmin(d)) - 1)
+        win, run = [], 0.0
+        for k in range(i, len(r)):
+            if k > i:
+                run += math.hypot(r[k][0] - r[k - 1][0], r[k][1] - r[k - 1][1])
+            nxt = r[min(k + 1, len(r) - 1)]
+            yaw_k = math.atan2(nxt[1] - r[k][1], nxt[0] - r[k][0]) if k + 1 < len(r) else (win[-1][2] if win else yaw)
+            win.append((r[k][0], r[k][1], yaw_k))
+            if run > length_m + 4.0:
+                break
+        if len(win) < 2:
+            return None
+        win = blend_onto(win, here, converge_m=8.0)
+        xy = _resample(np.array([(p[0], p[1]) for p in win]), self.prm.step_m)
+        pts = []
+        for j in range(len(xy)):
+            a, b = xy[max(j - 1, 0)], xy[min(j + 1, len(xy) - 1)]
+            pts.append((float(xy[j, 0]), float(xy[j, 1]), math.atan2(b[1] - a[1], b[0] - a[0]) if j else yaw))
+        along, out = 0.0, [pts[0]]
+        for q in pts[1:]:
+            along += math.hypot(q[0] - out[-1][0], q[1] - out[-1][1])
+            if along > length_m:
+                break
+            out.append(q)
+        cut, _ = self._cut_at_obstacles(out, obstacles)
+        return cut
+
+    def _on_road(self, pts) -> bool:
+        """Whether a path keeps to the road where the road memory knows it (unknown ground: no objection)."""
+        if self.way_out_on_road <= 0 or len(pts) < 2:
+            return True
+        xy = np.array([(q[0], q[1]) for q in pts[2:]], float)
+        if not len(xy):
+            return True
+        r, _ = self.mem.sample(xy[:, 0], xy[:, 1])
+        known = np.isfinite(r)
+        if known.sum() < 4:
+            return True
+        return float((r[known] >= 0.5).mean()) >= self.way_out_on_road
 
     def _cut_at_obstacles(self, pts, obstacles, near_m: float = 3.0):
         """The path up to where the vehicle's outline would first touch one of the LiDAR's obstacles now. The
@@ -732,7 +978,10 @@ class VisionPathNode(Node):
         for i, (x, y, h) in enumerate(pts):
             if i:
                 along += math.hypot(x - pts[i - 1][0], y - pts[i - 1][1])
-            if _outline_hits(raw if along < near_m else obstacles, x, y, h, self.prm):
+            # driving forward the rear only sweeps where the vehicle is / has been: not checked in the first two
+            # lengths (someone walking behind it, a rider, cut the path ahead: 2026-12-14 "ga continuous")
+            if _outline_hits(raw if along < near_m else obstacles, x, y, h, self.prm,
+                             rear=along >= 2 * self.prm.half_length_m):
                 return list(pts[:i]), True
         return list(pts), False
 
@@ -783,6 +1032,8 @@ class VisionPathNode(Node):
             fx, fy, cx, cy, R, t, _ = geo
             K = (fx * k, fy * k, cx * k, cy * k)
             obs = self.obstacles_used
+            if obs is not None and getattr(obs, "height", None) is not None:   # the terrain's height contours
+                self._draw_contours(view, obs, K, R, t)
             if obs is not None:                            # the LiDAR's obstacles on the ground
                 jj, ii = np.nonzero(obs.hit)
                 g = self._odom_to_ground(np.column_stack([obs.ox + (ii + 0.5) * obs.res, obs.oy + (jj + 0.5) * obs.res]))
@@ -815,7 +1066,7 @@ class VisionPathNode(Node):
                     p0, p1 = (tuple(int(v) for v in q) for q in auv)
                     cv2.arrowedLine(view, p0, p1, (0, 0, 0), 9, cv2.LINE_AA, tipLength=0.12)
                     cv2.arrowedLine(view, p0, p1, BLUE, 4, cv2.LINE_AA, tipLength=0.12)
-            if self.last.get("planner") == "image A*" and len(self.path_pts) >= 2:   # the path it drives (cut
+            if self.last.get("planner") == "image path" and len(self.path_pts) >= 2:   # the path it drives (cut
                 uv, front = ground_to_pixel(self._odom_to_ground([(q[0], q[1]) for q in self.path_pts]), *K, R, t)
                 line = uv[front].astype(np.int32)                                   # by the LiDAR), ROAM red
                 if len(line) >= 2:
@@ -828,6 +1079,18 @@ class VisionPathNode(Node):
                     gu, gv = int(pl.u[ti, tj] * k), int(pl.v[ti, tj] * k)
                     cv2.circle(view, (gu, gv), 9, (0, 0, 0), 4, cv2.LINE_AA)
                     cv2.circle(view, (gu, gv), 9, BLUE, 2, cv2.LINE_AA)
+            if self.last.get("held_s") is not None and len(self.path_pts) >= 2:  # the camera's road, kept
+                uv, front = ground_to_pixel(self._odom_to_ground([(q[0], q[1]) for q in self.path_pts]), *K, R, t)
+                line = uv[front].astype(np.int32)
+                if len(line) >= 2:
+                    cv2.polylines(view, [line], False, (0, 0, 0), 11, cv2.LINE_AA)
+                    cv2.polylines(view, [line], False, CYAN, 6, cv2.LINE_AA)
+            if self.last.get("source") == "route" and len(self.path_pts) >= 2:   # the GPS route, no road seen
+                uv, front = ground_to_pixel(self._odom_to_ground([(q[0], q[1]) for q in self.path_pts]), *K, R, t)
+                line = uv[front].astype(np.int32)
+                if len(line) >= 2:
+                    cv2.polylines(view, [line], False, (0, 0, 0), 11, cv2.LINE_AA)
+                    cv2.polylines(view, [line], False, BLUE, 6, cv2.LINE_AA)
             if self.last.get("source") == "lidar" and len(self.path_pts) >= 2:   # the LiDAR's way out instead
                 uv, front = ground_to_pixel(self._odom_to_ground([(q[0], q[1]) for q in self.path_pts]), *K, R, t)
                 line = uv[front].astype(np.int32)
@@ -844,7 +1107,47 @@ class VisionPathNode(Node):
                     a, b = (tuple(int(v) for v in q) for q in euv)
                     cv2.line(view, a, b, (0, 0, 0), 9, cv2.LINE_AA)
                     cv2.line(view, a, b, WHITE if full else YELLOW, 4, cv2.LINE_AA)
-        self._insets(view, prob, plan)
+        self._publish_tiles(msg.header, prob, plan)
+        if self.overlay_text:
+            self._insets(view, prob, plan)
+            self._text_on(view)
+        ok, jpg = cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if ok:
+            self.last_view = view
+            self.pub_overlay.publish(CompressedImage(header=msg.header, format="jpeg", data=jpg.tobytes()))
+
+    def _tiles(self, prob, plan):
+        """(drivable P, cost -> A*) as small BGR images, either None."""
+        drive = cost = None
+        if prob is not None:
+            drive = cv2.applyColorMap((np.clip(prob, 0, 1) * 255).astype(np.uint8), cv2.COLORMAP_VIRIDIS)
+        if plan is not None:
+            c = plan.cost
+            fin = np.isfinite(c)
+            g = np.zeros(c.shape, np.uint8)
+            if fin.any():
+                g[fin] = np.clip(255 * (c[fin] - 1.0) / max(self.w_pref + self.w_risk, 1e-6), 0, 255).astype(np.uint8)
+            cost = cv2.applyColorMap(255 - g, cv2.COLORMAP_BONE)
+            cost[~fin] = (20, 20, 90)
+            for i, j in plan.cells:
+                cost[i, j] = ROAM_RED
+            cost = cv2.resize(cost, (cost.shape[1] * 4, cost.shape[0] * 4), interpolation=cv2.INTER_NEAREST)
+        return drive, cost
+
+    def _publish_tiles(self, header, prob, plan) -> None:
+        want_d, want_c = self.pub_drivable.get_subscription_count(), self.pub_cost.get_subscription_count()
+        if not (want_d or want_c):
+            return
+        drive, cost = self._tiles(prob, plan)
+        for want, img, pub in ((want_d, drive, self.pub_drivable), (want_c, cost, self.pub_cost)):
+            if want and img is not None:
+                ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                if ok:
+                    pub.publish(CompressedImage(header=header, format="jpeg", data=jpg.tobytes()))
+
+    def _text_on(self, view: np.ndarray) -> None:
+        """overlay_text: the old status lines and legend, burnt into the picture."""
+        H = view.shape[0]
         sam_age = time.monotonic() - self.t_mask if self.t_mask else None
         self._label(view, f"{self.last.get('planner', '')}: {self.last.get('length_m', 0):.1f} m, "
                           f"ends: {self.last.get('end', '')}", 12, 30, 0.75)
@@ -868,10 +1171,49 @@ class VisionPathNode(Node):
         self._label(view, "green drivable  |  cyan corridor taken (vehicle + margin)  |  blue arrow GPS waypoint  |  "
                           "red: ROAM path (narrow road)  |  orange LiDAR obstacle  |  magenta LiDAR way out",
                     12, H - 14, 0.45)
-        ok, jpg = cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        if ok:
-            self.last_view = view
-            self.pub_overlay.publish(CompressedImage(header=msg.header, format="jpeg", data=jpg.tobytes()))
+
+    def _draw_contours(self, view, obs, K, R, t, step: float = 0.10) -> None:
+        """The LiDAR's ground in 10 cm steps of height OFF THE VEHICLE'S OWN LEVEL, drawn where it is (3D):
+        grey at its level, green the higher, blue the lower (LoNG's height grid, 2026-12-15); close together on a
+        bank or a ramp, few on level road; too steep to climb in brown."""
+        DZ = getattr(obs, "dz", None)
+        if DZ is None:
+            return
+        H = obs.height
+        lv = np.floor(DZ / step)
+        edge = np.zeros(DZ.shape, bool)
+        with np.errstate(invalid="ignore"):
+            edge[:, 1:] |= (lv[:, 1:] != lv[:, :-1]) & np.isfinite(lv[:, 1:]) & np.isfinite(lv[:, :-1])
+            edge[1:, :] |= (lv[1:, :] != lv[:-1, :]) & np.isfinite(lv[1:, :]) & np.isfinite(lv[:-1, :])
+        layers = [(edge, None, 2)]
+        if getattr(obs, "steep", None) is not None:
+            layers.append((obs.steep, (40, 95, 170), 3))
+        for mask, colour, r in layers:
+            if mask is None or not mask.any():
+                continue
+            jj, ii = np.nonzero(mask)
+            xs, ys = obs.ox + (ii + 0.5) * obs.res, obs.oy + (jj + 0.5) * obs.res
+            g = self._odom_to_ground(np.column_stack([xs, ys]))
+            near = (g[:, 0] > 1.5) & (g[:, 0] < 15.0) & (np.abs(g[:, 1]) < 8.0)
+            if not near.any():
+                continue
+            zc = H[jj, ii][near]
+            dzc = DZ[jj, ii][near]
+            zc = np.where(np.isfinite(zc), zc, self.ground_z)
+            G = np.column_stack([g[near], zc - self.ground_z])
+            stride = max(1, len(G) // 1500)
+            G, dzc = G[::stride], dzc[::stride]
+            uv, front = points_to_pixel(G, *K, R, t)
+            for (u, v), d in zip(uv[front].astype(int), dzc[front]):
+                if colour is not None:
+                    col = colour
+                elif d >= 0.04:
+                    col = (90, 200, 120)          # BGR: green, higher than the vehicle
+                elif d <= -0.04:
+                    col = (230, 160, 70)          # blue: lower
+                else:
+                    col = (200, 200, 200)         # grey: its own level
+                cv2.circle(view, (int(u), int(v)), r, col, -1, cv2.LINE_AA)
 
     def _insets(self, view: np.ndarray, prob, plan) -> None:
         """ROAM's panels, top right: SAM (the teacher), preferred (the road in this frame), cost -> A*."""
@@ -918,10 +1260,12 @@ class VisionPathNode(Node):
         H = int(round(W * 0.75))
         card = (self.last_view * 0.35).astype(np.uint8) if self.last_view is not None else np.zeros((H, W, 3), np.uint8)
         H = card.shape[0]
-        self._label(card, "CAMERA: " + (f"no frame for {age:.0f} s" if age is not None else "no frame yet"),
-                    30, H // 2 - 20, 1.2)
-        self._label(card, "USB cable / port? (the kernel log shows the camera disconnecting)", 30, H // 2 + 22, 0.7)
-        self._label(card, f"the vehicle uses the LiDAR's way out only: {self.last.get('end', '')}", 30, H // 2 + 56, 0.6)
+        if self.overlay_text:            # else the semantics view says it, from /ugv/vision/status
+            self._label(card, "CAMERA: " + (f"no frame for {age:.0f} s" if age is not None else "no frame yet"),
+                        30, H // 2 - 20, 1.2)
+            self._label(card, "USB cable / port? (the kernel log shows the camera disconnecting)", 30, H // 2 + 22, 0.7)
+            self._label(card, f"the vehicle uses the LiDAR's way out only: {self.last.get('end', '')}",
+                        30, H // 2 + 56, 0.6)
         ok, jpg = cv2.imencode(".jpg", card, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:
             m = CompressedImage(format="jpeg", data=jpg.tobytes())
@@ -935,7 +1279,8 @@ class VisionPathNode(Node):
 
     def _publish_bev(self) -> None:
         """From above, the vehicle pointing up: what the path was planned on, and the path."""
-        if self.pose is None or self.mem.ox is None or not self.pub_bev.get_subscription_count():
+        if self.pose is None or not self.pub_bev.get_subscription_count() or \
+                (self.mem.ox is None and self._fresh_obstacles() is None):   # the height grid needs no camera
             return
         rgb, to_px = render_bev(self.mem, self._fresh_obstacles(), self.pose)
         img = np.ascontiguousarray(rgb[..., ::-1])
@@ -952,15 +1297,17 @@ class VisionPathNode(Node):
             cv2.arrowedLine(img, (int(cu), int(cv_)), (int(gu), int(gv)), BLUE, 1, cv2.LINE_AA, tipLength=0.04)
         if len(self.path_pts) >= 2:
             line = np.array([to_px(p[0], p[1]) for p in self.path_pts], np.int32)
-            col = MAGENTA if self.last.get("source") == "lidar" else CYAN
+            col = {"lidar": MAGENTA, "route": BLUE}.get(self.last.get("source"), CYAN)
             cv2.polylines(img, [line], False, (0, 0, 0), 6, cv2.LINE_AA)
             cv2.polylines(img, [line], False, col, 3, cv2.LINE_AA)
         h = img.shape[0]
         end = self.last.get("end", "")
         for i, part in enumerate(end.split("; ") if self.last.get("source") == "lidar" else [f"ends: {end}"]):
             self._label(img, part, 8, 22 + 20 * i, 0.5)
-        self._label(img, "path: cyan camera, magenta LiDAR way out | green road (camera), teal free (LiDAR), "
-                    "red obstacle (LiDAR scan), orange SAM blocked, blue GPS goal", 8, h - 10, 0.34)
+        self._label(img, "path: cyan camera, magenta LiDAR way out, blue GPS route", 8, h - 42, 0.34)
+        self._label(img, "white outline: the camera's road (hatched where the LiDAR has no height)", 8, h - 26, 0.34)
+        self._label(img, "ground vs the vehicle's level: grey same, green higher, blue lower | red object, brown too steep",
+                    8, h - 10, 0.34)
         ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if ok:
             m = CompressedImage(format="jpeg", data=jpg.tobytes())

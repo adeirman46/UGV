@@ -24,6 +24,8 @@ Commands (/ugv/mission/command, std_msgs/String, JSON):
      "from_vehicle": true}                       route preview -> READY
     {"cmd": "plan", "kml": "<kml ...>", ...}     the same, the stops from a KML file's points (osm.parse_kml)
     {"cmd": "start"} {"cmd": "pause"} {"cmd": "resume"} {"cmd": "abort"}
+    {"cmd": "override"}                          the operator took the sticks (the console asked for MANUAL
+                                                 itself): paused, without asking for HOLD; "resume" goes on
     {"cmd": "rth"}                               back along the breadcrumb trail
     {"cmd": "set_home"} {"cmd": "clear"}
     {"cmd": "fetch_osm", "center": [lat, lon], "radius_m": 3000}   cache roads for offline use
@@ -60,7 +62,7 @@ from ugv_mission import osm
 from ugv_mission.geo import GeoFrame, LatLon, densify, haversine, offset, simplify_ll
 from ugv_mission.grid_planner import TerrainMemory, astar
 from ugv_mission.subgoal import (Costmap, RouteTracker, SmoothAnchor, StuckDetector, TrackAligner,
-                                 pivot_clear, route_window, select)
+                                 blend_onto, pivot_clear, route_window, select)
 
 try:
     from nav2_msgs.action import FollowPath, NavigateToPose
@@ -77,6 +79,14 @@ XY = Tuple[float, float]
 
 def yaw_of(q) -> float:
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+
+# What the mission says when the vision node's path changes kind (its own hysteresis decides when: PathArbiter).
+VISION_SAYS = {
+    "camera": "following the road the camera sees",
+    "route": "the camera has seen no road for a while: following the GPS route (vision path)",
+    "lidar": "the way ahead is blocked: the LiDAR's way out",
+}
 
 
 class Tf2D:
@@ -166,11 +176,15 @@ class MissionNode(Node):
         # flickering: every switch was a new goal for another controller and a brake). On the camera: a fresh
         # but short path (cut before something) is still followed; the route only after vision_grace_s without a
         # usable one. Back to the camera after vision_return_s of good ones.
-        self.vision_grace_s = p("vision_grace_s", 2.0).value
+        self.vision_grace_s = p("vision_grace_s", 5.0).value
+        # The GPS route to the controller starts at the vehicle and joins the route line over route_blend_m
+        # (subgoal.blend_onto): the line is a few metres off the real road, steering at it went into the verge.
+        self.route_blend_m = p("route_blend_m", 20.0).value
         self.vision_return_s = p("vision_return_s", 1.0).value
         self.vision_short_min_m = p("vision_short_min_m", 0.5).value
         self.vision_bad_since = None
         self.vision_good_since = None
+        self.vision_stalled = False                # one stall on the camera's road already waited out
         self.vision_path: Optional[Path] = None
         self.vision_t = 0.0
         self.follow_src = ""                       # what went to the controller last: "vision" / "route"
@@ -270,6 +284,11 @@ class MissionNode(Node):
         # The exact path handed to the controller (rviz "Route followed"; what to look at when it will not go).
         self.pub_follow = self.create_publisher(Path, "/ugv/mission/follow_path", 2)
         self.create_subscription(Path, p("vision_path_topic", "/ugv/vision/path").value, self._on_vision_path, 2)
+        # what the vision node's path is (camera road / GPS route / LiDAR way out): only for what the mission says
+        self.vision_source = "camera"
+        self.said_source = None
+        self.create_subscription(String, p("vision_status_topic", "/ugv/vision/status").value,
+                                 self._on_vision_status, 2)
         self.create_timer(0.1, self._pivot_tick)
         self.create_timer(0.5, self._publish_status)
         self.create_timer(0.5, self._publish_route_ahead)
@@ -585,6 +604,18 @@ class MissionNode(Node):
         self._request_mode("HOLD")
         self._say("paused")
 
+    def _cmd_override(self, _c: dict) -> None:
+        """The operator took the sticks during the mission (the console, AUTONOMOUS) and asked for MANUAL itself.
+        Paused like "pause", but WITHOUT asking for HOLD: sent after the console's MANUAL, a HOLD would take the drive
+        back from the operator's sticks. "resume" goes on from where the operator left the vehicle (the stuck timer
+        restarts there; the route tracker finds its place again)."""
+        if self.state not in ("RUNNING", "STARTING"):
+            return
+        self.state = "PAUSED"
+        self._stop_pivot()
+        self._cancel_nav()
+        self._say("paused: the operator took over (the console drives); Resume gives the drive back to the mission")
+
     def _cmd_resume(self, _c: dict) -> None:
         self.learn_from = None
         if self.state != "PAUSED" or not self.route_xy and not self.path_xy:
@@ -861,8 +892,11 @@ class MissionNode(Node):
                 self._changed()
                 return
             if self.stuck.update(now, remaining):
+                self._remaining_at_stall = remaining
                 self._on_stuck(robot)
                 return
+            if self.vision_stalled and remaining < getattr(self, "_remaining_at_stall", math.inf) - 5.0:
+                self.vision_stalled = False          # it moved 5 m on: the next stall waits again
             if self.drive_by == "follow":
                 if self.heading_source == "track" and self.track_anchor.value is None:
                     self._learn_heading()
@@ -940,6 +974,11 @@ class MissionNode(Node):
             return
         changed = self.route_xy is not self.sent_route
         vision = self._vision_choice(now)
+        if isinstance(vision, str):           # "HOLD": stopped, waiting on the camera's road
+            if self.nav_active:
+                self._cancel_nav()
+                self.message = "waiting: the way ahead is blocked (camera road)"
+            return
         resend = self.vision_resend_s if vision is not None else self.follow_resend_s
         if self.nav_active and not changed and now - self.sent_at < resend \
                 and (vision is not None) == (self.follow_src == "vision"):
@@ -952,6 +991,9 @@ class MissionNode(Node):
         win = route_window(self.tracker, self.follow_window)
         if len(win) < 2:
             return
+        rob = self._robot()
+        if rob is not None and self.route_blend_m > 0:   # start where the vehicle is, join the line gently
+            win = blend_onto(win, (rob[0], rob[1]), self.route_blend_m)
         end_map = (win[-1][0], win[-1][1])
         self.subgoal = win[-1]                     # in map, for the status and the console
         a = self._anchor_tf()
@@ -972,13 +1014,16 @@ class MissionNode(Node):
         if vision is not None:
             vision.header.stamp = path.header.stamp
             goal.path = vision
-            if self.follow_src != "vision":
-                self._say("following the road the camera sees")
+            if self.follow_src != "vision" or self.vision_source != self.said_source:
+                self._say(VISION_SAYS.get(self.vision_source, "following the road the camera sees"))
+                self.said_source = self.vision_source
             self.follow_src = "vision"
         else:
             goal.path = path
             if self.follow_src == "vision":
-                self._say("no road seen ahead: following the GPS route")
+                self._say("no usable vision path for %.0f s: following the GPS route (Nav2 FollowPath)"
+                          % self.vision_grace_s)
+                self.said_source = None
             self.follow_src = "route"
         goal.controller_id = self.vision_controller if self.follow_src == "vision" else self.follow_controller
         end = end_map
@@ -988,6 +1033,12 @@ class MissionNode(Node):
 
     def _on_vision_path(self, msg: Path) -> None:
         self.vision_path, self.vision_t = msg, time.monotonic()
+
+    def _on_vision_status(self, msg: String) -> None:
+        try:
+            self.vision_source = str(json.loads(msg.data).get("source") or "camera")
+        except (ValueError, AttributeError):
+            pass
 
     def _vision_ok(self, now: float, min_m: Optional[float] = None) -> Optional[Path]:
         """The vision path, if following it now: follow_source vision, fresh, long enough, in a frame Nav2 has."""
@@ -1012,9 +1063,12 @@ class MissionNode(Node):
             if self.vision_bad_since is None:
                 self.vision_bad_since = now
             short = self._vision_ok(now, self.vision_short_min_m)
-            if short is not None and now - self.vision_bad_since < self.vision_grace_s:
+            within = now - self.vision_bad_since < self.vision_grace_s
+            if short is not None and within:
                 return short                  # the camera's road, cut short: it ends where it has to
-            return None
+            if within:                        # blocked right ahead / a moment without a path: stop and WAIT for
+                return "HOLD"                 # the way out, not the GPS route on the terrain costmap (2026-12-14:
+            return None                       # "collision ahead", patience exceeded, abort: stop-go every few s)
         if good is None:
             self.vision_good_since = None
             return None
@@ -1091,6 +1145,17 @@ class MissionNode(Node):
 
     def _on_stuck(self, robot) -> None:
         """No progress: what is in front is a dead end. Remember it as blocked and plan around it."""
+        if self.follow_src == "vision" and not self.vision_stalled:
+            # On the camera's road a stall is first something in the way of THAT path (someone walking past, the
+            # LiDAR's cut): wait, the vision node finds the way out; a detour on the terrain map (low branches and
+            # the ring round the hull marked blocked) went round nothing (2026-12-14 "padahal bisa dilewati").
+            # Only a second stall in a row detours.
+            self.vision_stalled = True
+            self.stuck.reset(time.monotonic(), math.inf)
+            self.sent_route = None
+            self._say("no progress on the camera's road: waiting for the way to clear (no detour yet)", warn=True)
+            return
+        self.vision_stalled = False
         if self.drive_by == "follow" and self._kind() != "offroad" and self.tracker:
             ahead = self.route_xy[self.tracker.i:self.tracker.i + 15]
             if ahead and not self.memory.path_blocked(ahead, inflate_m=0.5):

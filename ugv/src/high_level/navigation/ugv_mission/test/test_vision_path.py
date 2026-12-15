@@ -178,7 +178,8 @@ def test_the_top_down_picture_puts_things_where_they_are():
     assert tuple(img[int(round(v)), int(round(u))]) == (210, 40, 40)       # the post: red, ahead, centred
     u2, v2 = to_px(4.0, 1.0)
     assert u2 < u and v2 > v                                               # left is left, nearer is lower
-    assert tuple(img[int(round(v2)), int(round(u2))]) == (60, 150, 70)    # road: green
+    from ugv_mission.vision_path import ROAD_NO_HEIGHT
+    assert tuple(img[int(round(v2)), int(round(u2))]) in ROAD_NO_HEIGHT   # the camera's road, no heights: hatched grey
 
 
 def _carport(unknown=None, res=0.1, ox=-10.0, oy=-10.0, w=200, h=200, margin=0.25):
@@ -462,9 +463,9 @@ def test_the_corridor_keeps_its_heading_unless_another_is_clearly_better():
     assert again.heading_deg == first.heading_deg
 
 
-def test_camera_vets_lidar_obstacles_grass_goes_a_pole_and_unseen_ones_stay():
-    """2026-12-14: tall grass on the verge cut the camera's road; a LiDAR obstacle now counts only if it is tall,
-    or the camera does not see low-risk ground there, or the camera cannot see it at all."""
+def test_camera_vets_lidar_obstacles_grass_goes_a_concrete_step_and_a_pole_stay():
+    """2026-12-14: tall grass on the verge cut the camera's road (dismissed when the camera sees low-risk ground);
+    then a raised concrete slab's edge was dismissed too and the path went onto it: only GRASS is dismissed."""
     import importlib.util
     import types
     path = os.path.join(os.path.dirname(__file__), "..", "scripts", "vision_path_node.py")
@@ -473,20 +474,379 @@ def test_camera_vets_lidar_obstacles_grass_goes_a_pole_and_unseen_ones_stay():
     spec.loader.exec_module(mod)
     R = _cam(5.5)
     geo = (395.0, 395.0, 320.0, 240.5, R, (-0.85, 0.0, 2.03), False)
+    hsv = np.zeros((481, 640, 3), np.uint8)
+    hsv[:] = (20, 20, 120)                                   # grey concrete everywhere ...
+    hsv[:, :320] = (60, 160, 120)                            # ... but grass on the left half of the image
     node = types.SimpleNamespace(
         confirm=True, risk=(0, np.full((481, 640), 0.2, np.float32)), t_risk=mod.time.monotonic(), sam_risk_age=1.5,
-        cam_frame="cam", ground_z=0.0, obs_min_h=0.3, obs_max_h=2.4, confirm_risk=0.5, confirm_tall=1.2, vetted=0,
-        _geometry=lambda f, h, w: geo)
-    xs, ys = np.meshgrid(np.arange(3.0, 12.0, 0.2), np.arange(-4.0, 4.0, 0.2))
+        cam_frame="cam", ground_z=0.0, obs_min_h=0.22, obs_max_h=2.05, confirm_risk=0.5, confirm_tall=1.2, vetted=0,
+        frames=[(0, hsv)], _geometry=lambda f, h, w: geo)
+    xs, ys = np.meshgrid(np.arange(3.0, 12.0, 0.05), np.arange(-4.0, 4.0, 0.05))
     ground = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(xs.size)])
-    grass = np.array([[6.0 + a, 2.0 + b, 0.5] for a in (0, 0.1, 0.2) for b in (0, 0.1, 0.2)])     # 0.5 m tall
-    pole = np.array([[7.0, -1.0, z] for z in np.arange(0.4, 2.0, 0.1)])                          # to 1.9 m
-    behind = np.array([[-5.0, 0.0, 0.6], [-5.0, 0.1, 0.7]])                                         # out of view
-    P = np.vstack([ground, grass, pole, behind])
-    out = mod.VisionPathNode._camera_vetted(node, P, (0.0, 0.0, 0.0))
-    kept = {tuple(np.round(p, 2)) for p in out}
-    assert not any(tuple(np.round(g, 2)) in kept for g in grass)                     # grass on low-risk ground
+    grass = np.array([[6.0 + a, 2.0 + b, 0.4] for a in (0, 0.3, 0.6) for b in (0, 0.3, 0.6)])     # left: tufts
+    step = np.array([[6.0 + a, -2.0 + b, 0.3] for a in (0, 0.1, 0.2) for b in (0, 0.1, 0.2)])     # right: concrete
+    pole = np.array([[7.0, 1.0, z] for z in np.arange(0.4, 2.0, 0.1)])
+    behind = np.array([[-5.0, 0.0, 0.6], [-5.0, 0.1, 0.7]])
+    bx, by = np.meshgrid(np.arange(9.0, 10.5, 0.05), np.arange(1.5, 3.5, 0.05))           # a grass BANK (left)
+    bank = np.column_stack([bx.ravel(), by.ravel(), 0.5 * (by.ravel() - 1.5)])
+    P = np.vstack([ground, grass, step, pole, behind, bank])
+    kept = {tuple(np.round(p, 2)) for p in mod.VisionPathNode._camera_vetted(node, P, (0.0, 0.0, 0.0))}
+    assert not any(tuple(np.round(g, 2)) in kept for g in grass)                     # grass tufts: dismissed
+    assert all(tuple(np.round(q, 2)) in kept for q in step)                            # a concrete step: kept
     assert all(tuple(np.round(q, 2)) in kept for q in pole if q[2] >= 1.2)             # tall: always
     assert all(tuple(np.round(q, 2)) in kept for q in behind)                          # the camera can't see it
-    node.risk = (0, np.full((481, 640), 1.0, np.float32))                              # a hazard there: all stay
-    assert len(mod.VisionPathNode._camera_vetted(node, P, (0.0, 0.0, 0.0))) == len(P)
+    high_bank = bank[bank[:, 2] > 0.4]
+    assert np.mean([tuple(np.round(q, 2)) in kept for q in high_bank]) > 0.9           # a grass bank: kept
+
+
+def test_route_direction_ignores_a_sideways_gps_offset_but_turns_before_a_junction():
+    """2026-12-14: the bearing from the raw GPS fix to a route point 15 m on said 15-24 deg left on a straight
+    road; the route's own direction says straight on."""
+    from ugv_mission.vision_path import goal_along, route_direction_goal
+    straight = [(float(x), 0.0) for x in range(-10, 60, 5)]
+    here = (0.0, -4.0)                                                   # 4 m to the right of the line
+    old = goal_along(straight, here, 15.0)
+    assert math.degrees(math.atan2(old[1] - here[1], old[0] - here[0])) > 10     # the old: off to the left
+    g = route_direction_goal(straight, here, 15.0)
+    assert abs(math.degrees(math.atan2(g[1] - here[1], g[0] - here[0]))) < 0.5  # the new: straight on
+    turn = [(float(x), 0.0) for x in range(-10, 11, 5)] + [(10.0, float(y)) for y in range(5, 40, 5)]
+    g2 = route_direction_goal(turn, (0.0, -3.0), 15.0)
+    b2 = math.degrees(math.atan2(g2[1] + 3.0, g2[0]))
+    assert 15 < b2 < 40                                                  # a junction ahead: towards it
+
+
+def test_corridor_keeps_to_the_road_inside_the_goal_deadband():
+    from ugv_mission.vision_path import corridors
+    pl, _ = _planner()
+    wide = _road_image(pl, lambda x, y: np.abs(y) < 10.0)
+    b = math.radians(12)
+    goal = (20 * math.cos(b), 20 * math.sin(b))
+    assert abs(corridors(pl, wide, goal=goal, goal_deadband_deg=15.0)[0].heading_deg) < 1e-6   # straight on
+    assert corridors(pl, wide, goal=goal, goal_deadband_deg=0.0)[0].heading_deg > 5              # without: turns
+
+
+def test_lidar_ignores_its_own_side_mount_and_branches_above_the_vehicle():
+    """2026-12-14: a dense return 0.9-1.1 m right of the middle every scan (mounted / a rider), and low branches
+    2.0-2.4 m up over a tree-lined road, both marked red; the LiDAR on the hoop is the top at ~1.85 m."""
+    xs, ys = np.meshgrid(np.arange(-6.0, 12.0, 0.15), np.arange(-6.0, 6.0, 0.15))
+    ground = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(xs.size)])
+    mount = np.array([[x, -1.0, z] for x in np.arange(-0.5, 0.8, 0.05) for z in np.arange(0.4, 1.4, 0.1)])
+    branch = np.array([[6.0 + a, b, 2.2] for a in np.arange(0, 1.0, 0.05) for b in np.arange(-1.0, 1.0, 0.05)])
+    post = np.array([[7.0, 2.5, z] for z in np.arange(0.3, 1.8, 0.05)])
+    P = np.vstack([ground, mount, branch, post])
+    old = scan_obstacles(P, (0.0, 0.0, 0.0), max_h=2.4)
+    new = scan_obstacles(P, (0.0, 0.0, 0.0), max_h=2.05, side_pad=0.35)
+    hit = lambda g, x, y: bool(g._look(g.hit, np.array([x]), np.array([y]))[0])   # noqa: E731
+    assert hit(old, 0.0, -1.0) and not hit(new, 0.0, -1.0)            # the side mount: self now
+    assert hit(old, 6.5, 0.0) and not hit(new, 6.5, 0.0)              # the branch over the road: above the vehicle
+    assert hit(new, 7.0, 2.5)                                          # a real post still is
+
+
+def test_the_road_is_the_preferred_surface_not_the_low_risk_lawn_beside_it():
+    """2026-12-14: grass (risk 0.2) read as road and the vehicle left the paved road ("tidak dapat membedakan
+    lajur"). Taught by SAN's preferred mask, the lawn is "not road" though its risk is low."""
+    import importlib.util
+    import types
+    path = os.path.join(os.path.dirname(__file__), "..", "scripts", "vision_path_node.py")
+    spec = importlib.util.spec_from_file_location("vision_path_node_teach", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from ugv_mission.vision_path import RoadColorModel
+    rng = np.random.default_rng(3)
+    hsv = np.zeros((120, 160, 3), np.uint8)
+    hsv[:40] = (100, 30, 230)                    # sky
+    hsv[40:] = (45, 140, 120)                    # the lawn
+    hsv[40:, 60:110] = (15, 25, 115)             # the paved road through it
+    hsv = np.clip(hsv.astype(int) + rng.integers(-5, 6, hsv.shape), 0, 255).astype(np.uint8)
+    pref = np.zeros((481, 640), np.uint8)
+    pref[160:, 240:440] = 255                    # SAN: the road (at its own size)
+    risk = np.full((481, 640), 0.5, np.float32)
+    risk[160:] = 0.2                             # grass: low risk, labelled
+    risk[160:, 240:440] = 0.0                    # road
+    risk[:150] = 1.0                             # trees / sky region labelled as a hazard
+    for road_from, lawn_is_road in (("preferred", False), ("low_risk", True)):
+        node = types.SimpleNamespace(frames=[(5, hsv)], teach_dt=0.2, prior_risk=0.5, road_from=road_from,
+                                     drive_risk=0.4, hazard_risk=0.7, model=RoadColorModel(),
+                                     _veg=lambda hsv_: None)
+        mod.VisionPathNode._teach(node, 5, pref, risk)
+        p = node.model.prob(hsv)
+        assert p[60:, 70:100].mean() > 0.8                                   # the road: road
+        assert (p[60:, 5:50].mean() > 0.5) == lawn_is_road                    # the lawn: only with low_risk
+
+
+def test_lidar_way_out_may_not_leave_the_road_the_camera_knows():
+    import importlib.util
+    import types
+    path = os.path.join(os.path.dirname(__file__), "..", "scripts", "vision_path_node.py")
+    spec = importlib.util.spec_from_file_location("vision_path_node_onroad", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from ugv_mission.vision_path import straight_path
+    mem = RoadMemory(res=0.25, size_m=40.0, alpha=1.0)
+    _paint(mem, lambda x, y: (np.where(np.abs(y) < 2.0, 1.0, 0.0), np.zeros_like(x)))   # a road, lawn beside it
+    node = types.SimpleNamespace(way_out_on_road=0.6, mem=mem)
+    along = straight_path((0.0, 0.0, 0.0), 0.0, 8.0)
+    onto_lawn = straight_path((0.0, 0.0, 0.0), math.radians(-60), 8.0)
+    assert mod.VisionPathNode._on_road(node, along)
+    assert not mod.VisionPathNode._on_road(node, onto_lawn)
+
+
+def test_without_a_route_the_corridor_follows_a_bending_road_not_straight_onto_the_verge():
+    from ugv_mission.vision_path import corridors
+    pl, _ = _planner()
+    bend = _road_image(pl, lambda x, y: np.abs(y - 0.02 * np.maximum(x - 3.0, 0.0) ** 2) < 2.0)   # bends left
+    best = corridors(pl, bend, goal=None)[0]
+    assert best.heading_deg > 5 and best.length_m >= 10           # along the bend, far
+
+
+def test_grass_is_not_the_paved_road_even_where_the_segmentation_says_so():
+    from ugv_mission.vision_path import road_is_paved, vegetation_mask
+    hsv = np.zeros((60, 80, 3), np.uint8)
+    hsv[:, :40] = (60, 160, 120)                 # grass verge: saturated green
+    hsv[:, 40:] = (40, 25, 110)                  # wet concrete with a green tint: low saturation
+    veg = vegetation_mask(hsv)
+    assert veg[:, :40].all() and not veg[:, 40:].any()
+    assert road_is_paved(["paved road"]) and road_is_paved(["dirt road"])
+    assert not road_is_paved(["grass field"]) and not road_is_paved([])
+
+
+def test_flat_first_the_corridor_avoids_a_berm_the_lidar_sees():
+    """2026-12-14 "naik-naik": the straight corridor put one track on a raised berm; the way at the vehicle's own
+    level wins (a smooth cost, not an obstacle)."""
+    from ugv_mission.vision_path import corridors
+    pl, _ = _planner()
+    wide = _road_image(pl, lambda x, y: np.abs(y) < 10.0)
+    berm = lambda q: np.where((q[:, 1] > 0.3) & (q[:, 1] < 2.5) & (q[:, 0] > 2.0), 0.3, 0.0)   # noqa: E731
+    flat = lambda q: np.zeros(len(q))                                                          # noqa: E731
+    on_flat = corridors(pl, wide, goal=None, height=flat)[0]
+    assert abs(on_flat.heading_deg) < 1e-6 and on_flat.rough_m < 0.01          # level ground: as before
+    cs = corridors(pl, wide, goal=None, height=berm)
+    best, straight = cs[0], [c for c in cs if abs(c.heading_deg) < 1e-6][0]
+    assert best.heading_deg < -1                                                # away from the berm, to the right
+    assert best.rough_m < straight.rough_m and straight.rough_m > 0.05          # the straight one runs over it
+
+
+def test_lidar_grid_keeps_the_ground_height_where_it_is_free():
+    xs, ys = np.meshgrid(np.arange(2.0, 10.0, 0.1), np.arange(-3.0, 3.0, 0.1))
+    z = np.where(ys.ravel() > 1.0, 0.25, 0.0)                                   # a 25 cm berm on the left
+    P = np.column_stack([xs.ravel(), ys.ravel(), z])
+    g = scan_obstacles(P, (0.0, 0.0, 0.0))
+    hl = g.height_at(np.array([5.0, 5.0, 30.0]), np.array([-1.0, 2.0, 0.0]))
+    assert abs(hl[0]) < 0.05 and abs(hl[1] - 0.25) < 0.05 and np.isnan(hl[2])
+
+
+def test_a_corridor_whose_track_rides_up_a_bank_moves_to_the_level_side():
+    """2026-12-14 "ini ada tanjakan, harusnya pilih ke kanan": the left of the corridor climbed a bank; a bank
+    that only starts beyond the vehicle's side is not in its way (it stays on its own level)."""
+    from ugv_mission.vision_path import corridors
+    pl, _ = _planner()
+    wide = _road_image(pl, lambda x, y: np.abs(y) < 10.0)
+    on_it = lambda q: np.where(q[:, 1] > 0.6, 0.35 * np.minimum((q[:, 1] - 0.6) / 1.0, 1.0), 0.0)    # noqa: E731
+    beyond = lambda q: np.where(q[:, 1] > 2.2, 0.35 * np.minimum((q[:, 1] - 2.2) / 1.0, 1.0), 0.0)   # noqa: E731
+    assert corridors(pl, wide, goal=None, height=on_it)[0].heading_deg < -1       # off the bank, right
+    assert abs(corridors(pl, wide, goal=None, height=beyond)[0].heading_deg) < 1e-6   # not in its way: straight
+
+
+def test_a_straight_road_with_small_bumps_stays_straight():
+    """2026-12-14 "kenapa ga lurus aja": a few cm of unevenness (noise, crown, grass) must not steer it off."""
+    from ugv_mission.vision_path import corridors
+    pl, _ = _planner()
+    road = _road_image(pl, lambda x, y: np.abs(y) < 4.0)
+    rng = np.random.default_rng(7)
+    bumpy = lambda q: 0.03 * np.sin(3.1 * q[:, 0]) + 0.02 * np.cos(4.7 * q[:, 1]) + rng.normal(0, 0.01, len(q))  # noqa
+    crown = lambda q: -0.03 * np.abs(q[:, 1])                                   # noqa: E731  a road's crown
+    for h in (bumpy, crown):
+        assert abs(corridors(pl, road, goal=None, height=h)[0].heading_deg) < 1e-6
+
+
+def test_lidar_reads_the_ground_as_height_off_the_vehicles_level():
+    """2026-12-15 LoNG's height grid ("bukan diskrit obstacle atau bukan"): a road climbing evenly is the
+    vehicle's own level; a bank beside it is terrain whose cost rises with its height (not an obstacle); only
+    what is steeper than the vehicle can climb is hard."""
+    from ugv_mission.vision_path import height_cost
+    xs, ys = np.meshgrid(np.arange(-6.0, 12.0, 0.1), np.arange(-6.0, 6.0, 0.1))
+    X, Y = xs.ravel(), ys.ravel()
+    Z = 0.10 * X + np.where(Y < -2.0, 0.24 * np.minimum(-2.0 - Y, 3.0), 0.0) \
+        + np.where(Y > 2.5, 0.60 * np.minimum(Y - 2.5, 2.0), 0.0)        # road +10 %; 24 % bank right; 60 % left
+    g = scan_obstacles(np.column_stack([X, Y, Z]), (0.0, 0.0, 0.0), max_h=2.05, min_h=0.22)
+    look = lambda grid, x, y: bool(g._look(grid, np.array([x]), np.array([y]))[0])   # noqa: E731
+    dz = lambda x, y: float(g.dz_at(np.array([x]), np.array([y]))[0])               # noqa: E731
+    assert abs(g.plane[1] - 0.10) < 0.02                       # the vehicle's contour: the road's own climb
+    assert abs(dz(8.0, 0.0)) < 0.03 and abs(dz(-4.0, 0.0)) < 0.03   # the climbing road: level for the vehicle
+    assert not look(g.hit, 6.0, -3.5) and dz(6.0, -3.5) > 0.25     # the gentle bank: terrain, well above
+    assert height_cost(dz(6.0, -4.5)) > height_cost(dz(6.0, -3.0)) > height_cost(dz(6.0, 0.0))   # rising
+    assert look(g.hit, 6.0, 3.5) and look(g.steep, 6.0, 3.5)       # steeper than it can climb: hard
+
+
+def test_height_contours_are_drawn_on_the_camera_picture_dense_on_a_bank():
+    import importlib.util
+    import types
+    path = os.path.join(os.path.dirname(__file__), "..", "scripts", "vision_path_node.py")
+    spec = importlib.util.spec_from_file_location("vision_path_node_contours", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    xs, ys = np.meshgrid(np.arange(-6.0, 14.0, 0.1), np.arange(-6.0, 6.0, 0.1))
+    X, Y = xs.ravel(), ys.ravel()
+    Z = np.where(Y > 2.0, 0.24 * np.minimum(Y - 2.0, 3.0), 0.0)                 # flat road, a bank on the left
+    g = scan_obstacles(np.column_stack([X, Y, Z]), (0.0, 0.0, 0.0), max_h=2.05, min_h=0.22)
+    node = types.SimpleNamespace(pose=(0.0, 0.0, 0.0), ground_z=0.0)
+    node._odom_to_ground = lambda xy: mod.VisionPathNode._odom_to_ground(node, xy)
+    view = np.zeros((481, 640, 3), np.uint8)
+    R = _cam(5.5)
+    mod.VisionPathNode._draw_contours(node, view, g, (395.0, 395.0, 320.0, 240.5), R, (-0.85, 0.0, 2.03))
+    drawn = view.any(axis=2)
+    assert drawn[:, :280].sum() > 20 * drawn[:, 360:].sum() + 50              # the bank (left): many lines
+
+
+def test_no_road_seen_the_gps_route_from_where_the_vehicle_is_cut_at_the_lidar():
+    """2026-12-14 "ga continuous": the mission's own route fallback went through the terrain costmap and aborted;
+    now the vision node gives the route itself, joined gently from the vehicle, cut at the LiDAR's obstacles."""
+    import importlib.util
+    import types
+    path = os.path.join(os.path.dirname(__file__), "..", "scripts", "vision_path_node.py")
+    spec = importlib.util.spec_from_file_location("vision_path_node_route", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    node = types.SimpleNamespace(route=[(float(x), 0.0) for x in range(-5, 40, 5)], prm=PathParams())
+    node._cut_at_obstacles = lambda pts, obs: mod.VisionPathNode._cut_at_obstacles(node, pts, obs)
+    pts = mod.VisionPathNode._route_path(node, (0.0, -2.0), 0.0, None)
+    assert abs(pts[0][0]) < 1e-6 and abs(pts[0][1] + 2.0) < 1e-6           # starts where the vehicle is
+    assert abs(pts[-1][1]) < 0.3 and 12 < pts[-1][0] < 15                   # on the route line by its end
+    wall = _lidar(lambda X, Y: (np.abs(X - 7.0) < 0.3) & (np.abs(Y) < 3.0))
+    cut = mod.VisionPathNode._route_path(node, (0.0, -2.0), 0.0, wall)
+    assert len(cut) < len(pts) and max(q[0] for q in cut) < 7.0             # stops before the wall
+
+
+def test_someone_behind_the_vehicle_does_not_cut_the_path_ahead():
+    import importlib.util
+    import types
+    path = os.path.join(os.path.dirname(__file__), "..", "scripts", "vision_path_node.py")
+    spec = importlib.util.spec_from_file_location("vision_path_node_rear", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    node = types.SimpleNamespace(prm=PathParams())
+    pts = [(0.5 * i, 0.0, 0.0) for i in range(29)]                          # 14 m straight ahead
+    behind = _lidar(lambda X, Y: (np.abs(X + 1.0) < 0.2) & (np.abs(Y) < 0.3))  # a person 1 m behind the centre
+    cut, hit = mod.VisionPathNode._cut_at_obstacles(node, pts, behind)
+    assert not hit and len(cut) == len(pts)
+    ahead = _lidar(lambda X, Y: (np.abs(X - 6.0) < 0.2) & (np.abs(Y) < 0.3))   # one 6 m ahead still cuts
+    cut, hit = mod.VisionPathNode._cut_at_obstacles(node, pts, ahead)
+    assert hit and max(q[0] for q in cut) < 6.0
+
+
+
+def test_objects_stay_hard_raised_ground_is_terrain():
+    """Something standing in a cell (a post, a step's face) is an object; a slab's top, a berm: terrain with its
+    height off the vehicle's level; branches over the road with no ground seen under them: neither."""
+    xs, ys = np.meshgrid(np.arange(-6.0, 12.0, 0.05), np.arange(-6.0, 6.0, 0.05))
+    X, Y = xs.ravel(), ys.ravel()
+    slab = (X > 5.0) & (X < 8.0) & (Y > 1.0) & (Y < 4.0)
+    Z = np.where(slab, 0.30, 0.0)
+    face = np.array([[5.0, y, z] for y in np.arange(1.0, 4.0, 0.05) for z in np.arange(0.0, 0.30, 0.03)])
+    post = np.array([[7.0, -2.0, z] for z in np.arange(0.0, 1.6, 0.05)] * 3)
+    canopy = np.array([[9.0 + a, -3.0 + b, 2.6] for a in np.arange(0, 1.0, 0.1) for b in np.arange(0, 1.0, 0.1)])
+    P = np.vstack([np.column_stack([X, Y, Z]), face, post, canopy])
+    P = P[~((np.abs(P[:, 0] - 9.5) < 0.6) & (np.abs(P[:, 1] + 2.5) < 0.6) & (P[:, 2] < 1.0))]   # canopy hides ground
+    g = scan_obstacles(P, (0.0, 0.0, 0.0), max_h=2.05, min_h=0.22)
+    look = lambda grid, x, y: bool(g._look(grid, np.array([x]), np.array([y]))[0])   # noqa: E731
+    dz = lambda x, y: float(g.dz_at(np.array([x]), np.array([y]))[0])               # noqa: E731
+    assert look(g.hit, 7.0, -2.0)                                  # the post: an object
+    assert look(g.hit, 5.0, 2.5)                                   # the slab's face: an object (a 30 cm step)
+    assert not look(g.hit, 6.5, 2.5) and abs(dz(6.5, 2.5) - 0.30) < 0.05   # its top: terrain, 30 cm up
+    assert not look(g.hit, 9.5, -2.5)                              # branches above: not in the way
+
+
+def test_the_top_down_picture_is_a_height_grid_grey_level_green_higher_blue_lower():
+    xs, ys = np.meshgrid(np.arange(-4.0, 16.0, 0.1), np.arange(-8.0, 8.0, 0.1))
+    X, Y = xs.ravel(), ys.ravel()
+    Z = np.where(Y > 3.0, 0.40, np.where(Y < -3.0, -0.40, 0.0))
+    g = scan_obstacles(np.column_stack([X, Y, Z]), (0.0, 0.0, 0.0), max_h=2.05, min_h=0.22, max_slope=0)
+    img, to_px = render_bev(RoadMemory(), g, (0.0, 0.0, 0.0))
+    px = lambda x, y: img[int(round(to_px(x, y)[1])), int(round(to_px(x, y)[0]))].astype(int)   # noqa: E731
+    lv, up, dn = px(8.0, 0.0), px(8.0, 5.0), px(8.0, -5.0)
+    assert abs(lv[0] - lv[1]) < 10 and abs(lv[1] - lv[2]) < 10          # level: grey
+    assert up[1] > up[0] + 40 and up[1] > up[2] + 40                     # higher: green
+    assert dn[2] > dn[0] + 40 and dn[2] > dn[1] + 20                     # lower: blue
+
+
+def test_the_lidar_way_out_keeps_to_the_vehicles_level():
+    """The way out (LiDAR only) does not go up a bank because nothing STANDS there any more."""
+    xs, ys = np.meshgrid(np.arange(-10.0, 10.0, 0.1), np.arange(-10.0, 10.0, 0.1))
+    X, Y = xs.ravel(), ys.ravel()
+    Z = np.where(X > 2.5, 0.45 * np.minimum(X - 2.5, 3.0), 0.0)                # a bank straight ahead
+    g = scan_obstacles(np.column_stack([X, Y, Z]), (0.0, 0.0, 0.0), max_h=2.05, min_h=0.22)
+    g = g.without_hull((0.0, 0.0, 0.0), 1.29, 0.79)
+    fw = free_way(g, (0.0, 0.0, 0.0), (20.0, 0.0), PathParams())
+    assert fw is not None and abs(math.degrees(fw.yaw)) > 30                  # not up the bank, though the goal is
+
+
+def test_the_image_path_keeps_to_the_vehicles_level_when_the_ground_rises():
+    pl, _ = _planner()
+    pref = _road_image(pl, lambda x, y: np.abs(y) < 5.0)
+    with np.errstate(invalid="ignore"):
+        rise = np.where(pl.ground & (np.nan_to_num(pl.gy) > -0.5), 1.0, 0.0)  # all ground left of -0.5 m: off level
+    plan = pl.plan(pref, goal=(20.0, 0.0), height=rise, w_height=30.0)
+    g = plan.ground
+    assert len(g) > 5 and np.mean(g[3:, 1] < -0.3) > 0.7                      # it keeps to the level (right) side
+
+
+# ── keeping to the camera's road through a bad moment (2026-12-15 "tidak tiba-tiba ganti ke GPS mode") ─────
+
+def test_a_bad_moment_keeps_the_cameras_road_and_the_route_comes_only_after_a_while():
+    from ugv_mission.vision_path import PathArbiter
+    arb = PathArbiter(hold_s=3.0, fallback_after_s=2.0, return_s=0.6)
+    road = [(float(x), 0.0, 0.0) for x in range(15)]
+    t = 0.0
+    while t < 1.0:                                   # the camera's road, every tick
+        assert arb.step(t, True, road, t) == "camera"
+        arb.src = "camera"
+        t += 0.1
+    # one bad frame, then a whole second of them: its last road is kept (no GPS route, no LiDAR way out)
+    for k in range(10):
+        assert arb.step(t, False) == "held"
+        arb.src = "held"
+        t += 0.1
+    # the kept road ends (cut short / the vehicle left it): wait, the route only fallback_after_s after the last
+    assert arb.held_failed(t) == "wait"
+    assert arb.held_failed(arb.t_ok + 2.05) == "fallback"
+    # past hold_s without the camera's road: the fallback (the GPS route)
+    t = arb.good[0] + 3.2
+    assert arb.step(t, False) == "fallback"
+    arb.src = "route"
+    # the road again: one good frame is not the way back; return_s of them in a row is
+    assert arb.step(t + 0.1, True, road, t + 0.1) == "fallback"
+    arb.src = "route"
+    assert arb.step(t + 0.2, False) == "fallback"        # the streak broke: the route still
+    arb.src = "route"
+    for k in range(6):
+        d = arb.step(t + 0.3 + 0.1 * k, True, road, t + 0.3 + 0.1 * k)
+        arb.src = "route" if d == "fallback" else "camera"
+    assert d == "fallback"                               # 0.5 s of road
+    assert arb.step(t + 0.95, True, road, t + 0.95) == "camera"
+
+
+def test_the_kept_road_starts_at_the_vehicle_and_is_dropped_once_it_left_it():
+    from ugv_mission.vision_path import trim_to_vehicle
+    road = [(0.5 * i, 0.0, 0.0) for i in range(29)]                    # 14 m straight on, odom
+    kept = trim_to_vehicle(road, (3.1, 0.2, 0.05))
+    assert kept is not None and abs(kept[0][0] - 3.0) < 1e-9 and kept[-1][0] == 14.0
+    assert trim_to_vehicle(road, (3.0, 2.0, 0.0)) is None                # 2 m beside it: took another way
+    assert trim_to_vehicle(road, (3.0, 0.0, math.radians(80))) is None   # turned on the spot
+    assert trim_to_vehicle(road, (14.2, 0.0, 0.0)) is None               # at its end: nothing left
+
+
+def test_a_frame_whose_road_suddenly_shrinks_is_left_out_but_a_lasting_change_is_taken():
+    from ugv_mission.vision_path import ShareWatch, band_share
+    m = np.zeros((60, 80), bool)
+    m[30:, 20:60] = True                                                 # the road ahead
+    usual = band_share(m)
+    assert usual > 0.7
+    w = ShareWatch(drop=0.4, max_skip=2)
+    for _ in range(5):
+        assert w.ok(usual)
+    assert not w.ok(0.1)                                                 # a shadow, the sun: one bad frame
+    assert w.ok(usual * 0.9)                                             # the road back: taken
+    assert w.ok(usual * 0.6)                                             # less road, gradually: the scene
+    assert not w.ok(0.05) and not w.ok(0.05)                             # it lasts...
+    assert w.ok(0.05) and w.ok(0.05)                                     # ...it is the scene (a turn): taken
+    assert w.ignored == 3

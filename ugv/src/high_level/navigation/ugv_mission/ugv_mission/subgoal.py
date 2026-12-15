@@ -334,3 +334,37 @@ def decimate(points: List[XY], min_step: float) -> List[XY]:
             out.append(p)
     out.append(points[-1])
     return out
+
+
+def blend_onto(win: List[Tuple[float, float, float]], here: Tuple[float, float], converge_m: float = 20.0,
+               max_offset_m: float = 8.0) -> List[Tuple[float, float, float]]:
+    """The route window the controller gets, starting where the vehicle IS and running parallel to the route,
+    the sideways offset fading to nothing over converge_m: the vehicle joins the route line gently instead of
+    steering at it. The line itself is a GPS / OSM estimate a few metres off the real road; steering hard at it
+    put the vehicle into the verge (2026-12-14 "jangan saklek sama koordinat gps"). Further off than
+    max_offset_m it is really off the route: the window as it is."""
+    if len(win) < 2:
+        return win
+    best = (float("inf"), 0, 0.0)
+    for k in range(len(win) - 1):
+        (ax, ay, _), (bx, by, _) = win[k], win[k + 1]
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        f = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((here[0] - ax) * dx + (here[1] - ay) * dy) / L2))
+        d = math.hypot(ax + f * dx - here[0], ay + f * dy - here[1])
+        if d < best[0]:
+            best = (d, k, f)
+    dist, k, f = best
+    if dist > max_offset_m:
+        return win
+    (ax, ay, ayaw), (bx, by, _) = win[k], win[k + 1]
+    p0 = (ax + f * (bx - ax), ay + f * (by - ay))
+    ox, oy = here[0] - p0[0], here[1] - p0[1]
+    out = [(here[0], here[1], ayaw)]
+    s, prev = 0.0, p0
+    for x, y, yaw in win[k + 1:]:
+        s += math.hypot(x - prev[0], y - prev[1])
+        prev = (x, y)
+        w = max(0.0, 1.0 - s / converge_m)
+        out.append((x + w * ox, y + w * oy, yaw))
+    return out

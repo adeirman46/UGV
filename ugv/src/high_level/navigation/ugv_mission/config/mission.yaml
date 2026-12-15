@@ -91,6 +91,8 @@ vision_path_node:
     blind_m: 4.0                         # the deck hides the ground this far: straight on through it
     aim_m: 2.5
     goal_weight: 1.0
+    obstacle_max_h_m: 2.05              # the LiDAR on the hoop is the top, ~1.85 m: higher (branches over the road) is not in the way
+    hull_side_pad_m: 0.35               # the "self" box 0.35 m wider each side: what is mounted there, riders' legs
     # The LiDAR, for what matters: the terrain costmap's lethal cells are where the path must not go
     # (drivable = the camera's road AND free; 2026-12-13 the path ran through a truck the LiDAR had mapped).
     obstacle_lethal: 100                 # /ugv/terrain/costmap value that is an obstacle (100 = lethal)
@@ -106,6 +108,16 @@ vision_path_node:
     # on the spot when it is more than pivot_deg off the heading), nearest the goal. The mission turns on the
     # spot to face it, then follows it (2026-12-13: a truck ahead, an empty road to the right).
     min_path_m: 4.0                      # = mission_node vision_min_m
+    # Not straight onto the GPS route / the LiDAR's way out at the first bad frame (2026-12-14: 22 switches
+    # camera <-> GPS route in 10 min, each a brake and a jump of the path). No usable camera path this tick: its
+    # last usable one, from where the vehicle is, cut at the LiDAR's obstacles now, for camera_hold_s; the route /
+    # the way out only after fallback_after_s without one; back to the camera after camera_return_s of usable ones.
+    camera_hold_s: 3.0
+    fallback_after_s: 2.0
+    camera_return_s: 0.6
+    hold_max_off_m: 1.5                  # the vehicle further off the kept path than this (or turned 60 deg): not kept
+    bad_frame_drop: 0.4                  # road ahead suddenly below 0.4 x its usual share: a bad frame / mask, left out
+    bad_frame_max_skip: 2                # at most this many in a row (then it is the scene: a turn, the road ends)
     away_deg: 100.0
     free_min_m: 5.0
     free_max_m: 8.0
@@ -156,3 +168,49 @@ vision_path_node:
     # LiDAR's obstacle points, free ground and hits steer the corridor / ROAM path (that made it jump). Either way
     # the LiDAR teaches the road model, cuts the path at what is in the vehicle's way, and finds the way out.
     lidar_in_path: false
+    # Where the corridor heads (2026-12-14 "jangan saklek sama koordinat gps"): direction = the route's own
+    # direction ahead, the vehicle projected onto it (a GPS / OSM line a few metres to the side changes nothing);
+    # point = the old bearing to the route point goal_ahead_m on (it said 15-24 deg off a straight road).
+    goal_mode: direction
+    goal_deadband_deg: 15.0              # the route that close to straight on: just follow the road
+    # What "road" is (2026-12-14: the lawn read green and the corridor left the paved road): preferred = only the
+    # surface the VLM / SAN name as the one to keep to; every other labelled region (grass, ...) is not road, and
+    # the LiDAR's ground counts as road only where the segmentation says road. low_risk = the old: anything low risk.
+    road_from: preferred
+    way_out_min_road: 0.6                # the LiDAR's way out must keep this share on the road the camera knows
+    # The vehicle's own level first (2026-12-15, LoNG's height grid: "bukan diskrit obstacle atau bukan"): the
+    # LiDAR's ground as height OFF THE VEHICLE'S CONTOUR (dz: a plane through the ground just ahead of and behind
+    # it, along its track), not obstacle-or-not. height_cost: 0 at its level, rising smoothly to 1 at flat_scale_m
+    # above or below (flat_deadband_m: noise, a road's crown). The corridors add up to w_flat of it (under the
+    # vehicle and flat_margin_m beside it, half weight, over flat_look_m), the image path w_height_image per cell,
+    # the LiDAR's way out too: of what fits, the way at its own contour wins; a ramp costs the more the higher.
+    # Hard stays only what is an OBJECT (something standing: a post, a wall, a person, a step's face) and what is
+    # steeper than it can climb (max_slope). The top-down view shows it: grey level, green higher, blue lower.
+    w_flat: 0.6
+    flat_scale_m: 0.35
+    flat_deadband_m: 0.03
+    w_turn: 0.12                       # what turning off straight on costs (per 60 deg): straight unless there is a reason
+    flat_look_m: 10.0
+    flat_margin_m: 0.8                 # the ground this far beside the vehicle counts too (half weight)
+    w_height_image: 30.0               # the image path's cost per cell for being fully off level (road: 1, off-road: 50)
+    # The LiDAR's obstacles and steps shape the path (camera-vetted: low points on grass dismissed, on concrete /
+    # asphalt kept: 2026-12-14 the path went onto a raised slab). Its free ground / image no-go: lidar_in_path.
+    lidar_obstacles_in_path: true
+    obstacle_min_h_m: 0.22               # it climbs ~0.2 m: a step higher than this is an obstacle
+    max_slope: 0.47                      # steeper than it can climb (25 deg, the VLM's own figure): hard; below it the height cost
+
+# Every time the operator takes the drive from AUTO (the console's sticks in AUTONOMOUS): what the autonomy saw and
+# planned, what the operator drove instead, and why -> out_dir/<time>_<id>/ and a row in out_dir/LOG.md.
+override_recorder_node:
+  ros__parameters:
+    out_dir: /workspace/outputs/overrides   # the repository's outputs/ (not in git); outside the container ~/.cache/ugv/overrides
+    sample_hz: 5.0                     # the operator's track: pose, GPS, speed, what went to the Teensy
+    preroll_s: 5.0                     # the vision overlay and the camera this long before the takeover, one a second
+    max_override_s: 900.0              # an override never ended (the console gone) is closed after this
+    drive_grace_s: 1.5                 # the drive AUTO -> MANUAL with no word from the console: an override after this
+    odom_topic: /odometry/filtered
+    fix_topic: /ugv/gnss/fix
+    camera_topic: /ugv/cam/front/image_raw/compressed
+    overlay_topic: /ugv/vision/overlay/compressed
+    bev_topic: /ugv/vision/bev/compressed
+    sam_topic: /ugv/semantics/overlay/compressed

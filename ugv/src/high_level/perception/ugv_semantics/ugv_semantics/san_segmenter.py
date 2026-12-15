@@ -42,7 +42,8 @@ def _hf_weights(name: str = "san_vit_b_16.pth") -> str:
 class SanSegmenter:
     def __init__(self, pythonpath: str = DEFAULT_PYTHONPATH, config: str = DEFAULT_CONFIG, weights: str = "",
                  device: str = "cuda",
-                 extra: List[str] = ("person", "car", "truck", "pole", "wall", "rock", "other"),
+                 extra: List[str] = ("sky", "tree", "building", "fence", "water", "person", "car", "truck",
+                                     "pole", "wall", "rock", "other"),
                  short_side: int = 640,
                  log: Callable[[str], None] = print) -> None:
         t0 = time.monotonic()
@@ -92,7 +93,10 @@ class SanSegmenter:
         out = SegResult(masks={}, scores={}, instances={})
         if not vocab:
             return out
-        full = vocab + [e for e in self.extra if e not in vocab]
+        # an extra the VLM already names in its own words ("tree" when it says "trees", "road" in "paved road")
+        # would split that region between two labels: left out for this frame
+        full = vocab + [e for e in self.extra
+                        if e not in vocab and not any(e in v or v in e for v in vocab)]
         s = self.short_side / float(min(h, w))
         x = cv2.resize(rgb, (int(round(w * s)), int(round(h * s))), interpolation=cv2.INTER_LINEAR)
         x = torch.from_numpy(np.ascontiguousarray(x)).float().permute(2, 0, 1)
@@ -103,6 +107,7 @@ class SanSegmenter:
             conf, lab = p.max(dim=0)
         lab, conf = lab.cpu().numpy(), conf.cpu().numpy()
         out.backbone_ms = (time.monotonic() - t0) * 1000.0
+        out.label_map, out.vocab, out.n_named = lab, full, len(keys)    # every label, for the label view
         for i, key in enumerate(keys):
             m = lab == i
             out.masks[key] = m

@@ -1,6 +1,7 @@
 % UGV autonomous navigation: what runs, in which steps, with which algorithms.
 % Build:  tectonic autonomy.tex      (or: latexmk -pdf autonomy.tex)
-% Figures: python3 make_figures.py --data data   (inside the stack container, which has matplotlib)
+% Figures: make_figures.py (13 Dec: dead reckoning) + screenshots of the semantics view (14 Dec) + a replay of the
+% 14 Dec 09:05 recording through the 15 Dec vision node (figures/replay_*, data/replay_20261214_0905_timeline.json).
 \documentclass[11pt,a4paper]{article}
 \usepackage[margin=2.2cm]{geometry}
 \usepackage[T1]{fontenc}
@@ -21,16 +22,21 @@
 \definecolor{loc}{HTML}{2ca02c}
 \definecolor{ctl}{HTML}{ff7f0e}
 \definecolor{opr}{HTML}{9467bd}
+\definecolor{yes}{HTML}{1a7f37}
+\definecolor{no}{HTML}{b42318}
 
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
 \setlist{nosep,leftmargin=1.4em}
 \captionsetup{font=small,labelfont=bf}
 
 \newcommand{\topic}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\YES}{\textcolor{yes}{\textbf{yes}}}
+\newcommand{\NO}{\textcolor{no}{\textbf{no}}}
 
 \title{\textbf{UGV Autonomous Navigation}\\[2pt]
 \large Steps, algorithms and the role of each sensor}
-\author{Software state of 13 December 2026}
+\author{Software state of 15 December 2026 (replaces the edition of 13 December)}
 \date{}
 
 \begin{document}
@@ -39,30 +45,66 @@
 
 \section{Summary}
 
-The UGV drives a mission of GPS waypoints that the operator sends from the phone app. Since
-13 December 2026 the navigation is \textbf{vision-led}:
+The UGV drives a mission of GPS waypoints that the operator sends from the phone app. The navigation is
+\textbf{vision-led}: the camera says where the road is, the GPS route says which way to go, the LiDAR says what
+must not be driven into and how the ground is shaped.
 
 \begin{itemize}
   \item \textbf{The camera decides where to drive.} A vision-language model (Cosmos-Reason2-8B) names what is
-        in front of the vehicle and how risky it is; SAM~3.1 segments those things in the image; the road
-        surface is projected onto the ground and the vehicle follows the middle of it.
-  \item \textbf{The GPS route decides which way to go}: which branch at a fork, which direction across an
-        open yard, when the goal is reached. It comes from OpenStreetMap roads, or a straight off-road
-        plan where there are none.
-  \item \textbf{The LiDAR keeps the vehicle safe}: it measures obstacles, steps and slopes; the vision path
-        goes round them or ends before them, and the controller stops for them. It no longer computes the
-        vehicle's position (FAST-LIO2 is off).
+        in front of the vehicle and how risky it is; SAN (an open-vocabulary segmenter, the one ROAM uses) labels
+        every pixel with those names, about 5 times a second; a colour model of the road, taught by SAN and by
+        the LiDAR, finds the road in \emph{every} camera frame. The path is chosen in the image itself:
+        vehicle-wide corridors towards the route's direction, or a cheapest path through the image where no
+        corridor fits.
+  \item \textbf{The GPS route decides which way to go}: its \emph{direction} (which branch at a fork, which way
+        across a yard), not the exact GPS point, which is 2--3\,m off. It comes from OpenStreetMap roads, or a
+        straight off-road plan where there are none.
+  \item \textbf{The LiDAR keeps the vehicle safe and level}: objects (people, vehicles, walls, trees) are hard
+        stops; the ground's height relative to the vehicle's own level is a soft cost, so the path keeps to
+        ground at the vehicle's level (a height grid, as in LoNG); it teaches the camera's road model which
+        pixels are ground; and it finds the way out when the camera's way is blocked.
   \item \textbf{The position} comes from the CUAV V6X: its speed along its compass heading (dead
-        reckoning), tied to the earth by its GPS.
+        reckoning), tied to the earth by its GPS. FAST-LIO2 is off.
+  \item \textbf{New on 15 December: no sudden switches.} One bad frame or an empty segmentation mask no longer
+        sends the vehicle onto the GPS route: the camera's last good path is kept for up to 3\,s, the GPS
+        route or the LiDAR's way out come only after 2\,s without any camera path, and bad masks are ignored
+        (Section~\ref{sec:arbiter}). On 14 December the path switched between camera and GPS route 22 times in
+        10 minutes.
 \end{itemize}
 
-\noindent\fcolorbox{lid}{lid!8}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{%
-\textbf{Is the LiDAR still used for navigation?} Yes, for safety only. It no longer says
-\emph{where the road is} (the camera does) nor \emph{where the vehicle is} (the V6X does). It says
-\emph{what the vehicle must not drive into}: obstacles, steps over 0.20\,m and slopes over 25\textdegree{} in
-the terrain map. The vision path counts only ground that is road to the camera \emph{and} free to the LiDAR, so
-it goes round them or ends before them; the controller checks them every cycle and stops for them; the mission
-plans round a blockage. Section~\ref{sec:lidar} lists its uses one by one.}}
+\subsection*{Three questions, short answers}
+
+\noindent\textbf{1. Is the LiDAR fused?} \YES, at the level of decisions, not as a weight in the camera's road mask.
+The LiDAR (a) stops the path at objects, (b) makes ground off the vehicle's level expensive, (c) teaches the
+colour model, (d) finds the way out, (e) feeds the terrain map that the fallback controller checks. It does
+\emph{not} say where the road is (\texttt{lidar\_in\_path: false}): on 14 December mixing its points into the
+road image made the path jump (Section~\ref{sec:lidar}).
+
+\noindent\textbf{2. What is the top-down picture (BEV)?} The LiDAR's ground as a height grid around the vehicle: grey =
+the vehicle's own level, green = higher, blue = lower, red = objects, brown = too steep; the white outline is the
+road the camera has seen (hatched where the LiDAR has no height); orange the vehicle; the line is the path being
+driven (Figure~\ref{fig:replay}, Section~\ref{sec:height}). Only red, brown and orange cells are no-go; green and
+blue are allowed but cost more, so a level way wins when there is one; and the path must stay on the camera's
+road.
+
+\noindent\textbf{3. Is A* or Hybrid A* used?} Several searches exist; only some of them drive the vehicle:
+
+\vspace{3pt}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}P{3.3cm} P{2.3cm} P{2.0cm} L@{}}
+\toprule
+Search & Where & Used? & What for \\
+\midrule
+A* on the road graph & mission node & \YES & once per mission: the route along OpenStreetMap roads \\
+Corridors (not a search) & vision path node & \YES, first choice & every camera frame: the vehicle-wide band towards the route's direction \\
+Dijkstra in the image (``image path'') & vision path node & \YES, fallback & when no corridor of 6\,m fits (narrow or winding road); ROAM's cost image. Dijkstra is A* without a heuristic; the window called it ``image A*'' until 15 Dec \\
+Grid A* on the terrain memory & mission node & only off-road & off-road legs (no road data, no road seen) and the detour after ``stuck'' \\
+Hybrid A* (Nav2 Smac) & planner\_server & \NO & loaded, but never asked: \texttt{drive\_by: follow} hands paths straight to the controller. Only \texttt{drive\_by: subgoal} would use it \\
+MPPI (Nav2) & controller\_server & \NO & loaded as \texttt{FollowPathMPPI}; Regulated Pure Pursuit drives \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \section{Vehicle and sensors}
 
@@ -73,9 +115,10 @@ plans round a blockage. Section~\ref{sec:lidar} lists its uses one by one.}}
 Item & What it is & Used for \\
 \midrule
 Vehicle & tracked UGV, 2.583\,$\times$\,1.570\,$\times$\,1.862\,m; speed + steering control, pivot in gear N & \\
-Front camera & Arducam B0627 (USB~3), 2064\,$\times$\,1552, wide lens, pitched 5.5\textdegree{} down, 2.03\,m up & VLM, SAM, vision path \\
-LiDAR & Livox MID-360, mounted upside down on the rear hoop, 10\,Hz & terrain map: obstacles, steps, slopes \\
+Front camera & Arducam B0627 (USB~3), 2064\,$\times$\,1552, wide lens, pitched 5.5\textdegree{} down, 2.03\,m up & VLM, SAN, vision path \\
+LiDAR & Livox MID-360, mounted upside down on the rear hoop, 10\,Hz & objects, height grid, terrain map \\
 CUAV V6X & flight controller: GNSS (NEO~3 Pro), IMU, compass; EKF2 velocity & position, heading, speed \\
+IP cameras & CCTV front (with IR), rear, zoom (PTZ) on the vehicle's network & operator only (phone app) \\
 Dashboard bus & the UGV's own RS485 display bus: speed (whole km/h), gear, battery, errors & standstill, app display \\
 Teensy 4.1 & \texttt{auto\_teensy\_safe.cpp}: the vehicle's remote-control frame, speed PID, gears, pivot & the drive \\
 DGX Spark & NVIDIA GB10, ROS~2 Jazzy in Docker (\texttt{ugv:dgx}); boots the stack as a systemd service & everything above \\
@@ -85,89 +128,98 @@ DGX Spark & NVIDIA GB10, ROS~2 Jazzy in Docker (\texttt{ugv:dgx}); boots the sta
 
 \section{Architecture}
 
-Two loops run side by side, as in the design plan: a \textbf{slow semantic loop} (the VLM, about every
-10\,s, and SAM, 1--2 times a second) decides what things are and how risky; a \textbf{fast loop} (the vision
-path at 10\,Hz, the controller at 20\,Hz, the drive at 25\,Hz) drives on what the slow loop and the LiDAR
-have put on the ground. A slow or wrong VLM answer can make the path worse; it can never remove an obstacle
-the LiDAR sees.
+Two loops run side by side: a \textbf{slow semantic loop} (the VLM, one answer every 6--20\,s) decides what
+things are and how risky; a \textbf{fast loop} (SAN at about 5\,Hz, the colour model and the image plan on every
+camera frame, the path at 10\,Hz, the controller at 20\,Hz, the drive at 25\,Hz) drives on it. A slow or wrong
+VLM answer can make the path worse; it can never remove an object the LiDAR sees.
 
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[
   font=\scriptsize,
-  box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, text width=24mm},
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, text width=25mm},
   arr/.style={-{Stealth[length=2mm]}, thick},
   lab/.style={font=\tiny, fill=white, inner sep=1pt}]
 % column 1: sensors
-\node[box, fill=vis!12] (cam)   at (0, 0)    {Front camera\\10 fps};
-\node[box, fill=lid!15] (lidar) at (0, -1.8) {LiDAR MID-360\\10 Hz};
-\node[box, fill=loc!12] (v6x)   at (0, -3.6) {CUAV V6X\\GPS, IMU, compass};
-\node[box, fill=loc!12] (dash)  at (0, -5.4) {Dashboard RS485\\speed, gear};
+\node[box, fill=vis!12] (cam)   at (0, 0)    {Front camera\\4--10 fps};
+\node[box, fill=lid!15] (lidar) at (0, -2.8) {LiDAR MID-360\\10 Hz};
+\node[box, fill=loc!12] (v6x)   at (0, -5.2) {CUAV V6X\\GPS, IMU, compass};
+\node[box, fill=loc!12] (dash)  at (0, -6.7) {Dashboard RS485\\speed, gear};
 % column 2: perception and state
-\node[box, fill=vis!12] (vlm)     at (3.6, 1.0)  {VLM\\Cosmos-Reason2-8B};
-\node[box, fill=vis!12] (sam)     at (3.6, -0.6) {SAM 3.1\\risk + road mask};
-\node[box, fill=lid!15] (terrain) at (3.6, -2.3) {Terrain map\\(elevation mapping)};
-\node[box, fill=loc!12] (odom)    at (3.6, -4.0) {odom\_node\\dead reckoning};
-\node[box, fill=loc!12] (ekf)     at (3.6, -5.7) {EKF + navsat\\map $\to$ odom};
+\node[box, fill=vis!12] (vlm)     at (3.8, 1.5)  {VLM\\Cosmos-Reason2-8B\\labels + risk};
+\node[box, fill=vis!12] (san)     at (3.8, 0)    {SAN segmentation\\all labels, $\sim$5 Hz};
+\node[box, fill=vis!12] (colour)  at (3.8, -1.4) {Colour road model\\every frame};
+\node[box, fill=lid!15] (height)  at (3.8, -2.8) {Height grid\\+ objects};
+\node[box, fill=lid!15] (terrain) at (3.8, -4.1) {Terrain map\\elevation mapping};
+\node[box, fill=loc!12] (odom)    at (3.8, -5.4) {odom\_node\\dead reckoning};
+\node[box, fill=loc!12] (ekf)     at (3.8, -6.7) {EKF + navsat\\map $\to$ odom};
 % column 3: what to follow
-\node[box, fill=vis!12] (vpath)   at (7.2, -0.6) {Vision path\\road centre line};
-\node[box, fill=opr!12] (mission) at (7.2, -3.6) {Mission node\\route; vision or route?};
-\node[box, fill=opr!12] (app)     at (7.2, -5.7) {Phone app\\waypoints, E-STOP};
+\node[box, fill=vis!12, text width=27mm] (vpath) at (7.7, -1.4) {Vision path node\\corridors / image path\\LiDAR cut, keep or fall back};
+\node[box, fill=opr!12] (mission) at (7.7, -4.1) {Mission node\\route (A* on OSM)\\vision, route or HOLD};
+\node[box, fill=opr!12] (app)     at (7.7, -6.7) {Phone app\\waypoints, E-STOP};
 % column 4: control
-\node[box, fill=ctl!15] (rpp)     at (10.8, -0.6) {Nav2 controller\\Pure Pursuit\\20 Hz};
-\node[box, fill=ctl!15] (drive)   at (10.8, -2.3) {drive\_node\\25 Hz};
-\node[box, fill=ctl!15] (teensy)  at (10.8, -4.0) {Teensy\\PID, gears};
-\node[box, fill=ctl!15] (ugv)     at (10.8, -5.7) {UGV controller\\tracks};
+\node[box, fill=ctl!15, text width=27mm] (rpp) at (11.6, -1.4) {Pure Pursuit (Nav2)\\20 Hz\\\texttt{FollowVision} /\\\texttt{FollowPath}\\+ costmap check};
+\node[box, fill=ctl!15] (drive)   at (11.6, -3.3) {drive\_node\\25 Hz};
+\node[box, fill=ctl!15] (teensy)  at (11.6, -5.0) {Teensy\\PID, gears};
+\node[box, fill=ctl!15] (ugv)     at (11.6, -6.7) {UGV controller\\tracks};
 % vision
-\draw[arr] (cam) -- (vlm);
-\draw[arr] (cam) -- (sam);
-\draw[arr] (vlm) -- node[lab, right]{labels} (sam);
-\draw[arr] (sam) -- node[lab, above]{road mask} (vpath);
-\draw[arr] (sam) -- node[lab, right]{risk} (terrain);
+\draw[arr] (cam) -- (vlm.west);
+\draw[arr] (cam) -- (san);
+\draw[arr] (vlm) -- node[lab, right]{labels} (san);
+\draw[arr] (cam.south east) -- node[lab, sloped, below, pos=0.55]{every frame} (colour.west);
+\draw[arr] (san) -- node[lab, right]{teaches} (colour);
+\draw[arr] (colour) -- node[lab, above]{drivable} (vpath);
+\draw[arr] (san.east) -- node[lab, sloped, above]{risk, road} (vpath.north west);
 % LiDAR
-\draw[arr] (lidar) -- (terrain);
+\draw[arr] (lidar) -- (height);
+\draw[arr] (lidar.north east) -- node[lab, sloped, above, pos=0.45]{ground pts} (colour.south west);
+\draw[arr] (lidar.south east) -- (terrain.west);
+\draw[arr] (height.east) -- node[lab, sloped, below, pos=0.4]{objects, $\Delta z$} ([yshift=2mm]vpath.south west);
 % localization
 \draw[arr] (v6x) -- (odom);
-\draw[arr] (dash) -- (odom);
+\draw[arr] (dash) -- (odom.south west);
 \draw[arr] (odom) -- (ekf);
-\draw[arr] (v6x.east) -- ++(0.45,0) |- (ekf.west);
+\draw[arr] (v6x.south east) -- (ekf.north west);
 % mission
-\draw[arr] (vpath) -- node[lab, right]{path} (mission);
-\draw[arr] (terrain) -- node[lab, sloped, above]{terrain memory} (mission);
-\draw[arr] (ekf) -- node[lab, sloped, above]{pose} (mission);
+\draw[arr] ([xshift=-5mm]vpath.south) -- node[lab, pos=0.4]{path} ([xshift=-5mm]mission.north);
+\draw[arr] ([xshift=5mm]mission.north) -- node[lab, pos=0.6]{route dir.} ([xshift=5mm]vpath.south);
+\draw[arr] (terrain) -- node[lab, above]{memory} (mission);
+\draw[arr] (ekf.east) -- node[lab, sloped, below]{pose} (mission.south west);
 \draw[arr] (app) -- (mission);
 % control
-\draw[arr] (mission.east) -- node[lab, sloped, below]{vision path or GPS route} (rpp.south west);
-\draw[arr] (terrain.east) -- node[lab, sloped, above, pos=0.3]{obstacles: collision stop} (rpp.west);
+\draw[arr] (mission.east) -- ++(0.85,0) |- node[lab, pos=0.25, align=center]{vision path\\/ route\\/ HOLD} ([yshift=-3mm]rpp.west);
 \draw[arr] (rpp) -- node[lab, right]{cmd\_vel} (drive);
 \draw[arr] (drive) -- node[lab, right]{USB serial} (teensy);
 \draw[arr] (teensy) -- node[lab, right]{UART frame} (ugv);
 \end{tikzpicture}
 \caption{Data flow. Blue: vision; grey: LiDAR; green: localization; purple: mission and operator; orange:
-control. The mission node hands the controller the vision path while the camera sees a road, the GPS route
-otherwise.}
+control. The vision path node computes the height grid itself from the LiDAR's last 0.3\,s of scans; the terrain
+map (elevation\_mapping\_cupy) is only for the fallback controller's collision check and the mission's terrain
+memory.}
 \label{fig:arch}
 \end{figure}
 
 \begin{table}[H]
 \centering\small
-\begin{tabularx}{\linewidth}{@{}lll L@{}}
+\begin{tabularx}{\linewidth}{@{}P{2.9cm} P{2.0cm} P{4.6cm} L@{}}
 \toprule
 Stage & Rate & Topic & Note \\
 \midrule
-Camera & 10 fps & \topic{/ugv/cam/front/image_raw} & raw YUYV, the only mode this camera has on USB~3 (configured; 6 fps measured before) \\
-VLM answer & 6--20\,s each, $\geq$4\,s apart & \topic{/ugv/semantics/terrain} & asked on scene change or every 15\,s \\
-SAM 3.1 & 1--2\,Hz & \topic{/ugv/semantics/risk}, \topic{preferred} & 0.2--0.4\,s backbone + 80\,ms per label \\
+Camera & 4\,fps measured & \topic{/ugv/cam/front/image_raw} (compressed) & 10 configured; the USB link drops frames \\
+VLM answer & 6--20\,s each & \topic{/ugv/semantics/terrain} & asked on scene change or every 15\,s \\
+SAN & 4.8--5.4\,Hz & \topic{/ugv/semantics/risk}, \topic{preferred}, \topic{labels} & 105--142\,ms a frame on the GB10 \\
+Colour model + image plan & every frame & (inside the vision node) & $\sim$5\,ms + $\sim$6\,ms, plans at most 5\,Hz \\
 LiDAR & 10\,Hz & \topic{/livox/lidar} & PointCloud2, \texttt{livox\_frame} \\
+Height grid & 10\,Hz & (inside the vision node) & last 0.3\,s of scans, 0.2\,m cells, 24\,m square, 2--3\,ms \\
 Terrain map & 5\,Hz out & \topic{/ugv/terrain/costmap} & 20\,$\times$\,20\,m, 0.10\,m cells \\
-Odometry & 50\,Hz & TF \texttt{odom}$\to$\texttt{base\_link}, \topic{/odometry/local} & V6X speed 9\,Hz, IMU 89\,Hz \\
-Vision path & 10\,Hz & \topic{/ugv/vision/path} & 14\,m ahead \\
-Mission & 2\,Hz & \topic{/ugv/mission/status} & sends the path to the controller every 0.5--1\,s \\
+Odometry & 50\,Hz & TF \texttt{odom}$\to$\texttt{base\_link} & V6X speed 9\,Hz, IMU 89\,Hz \\
+Vision path & 10\,Hz & \topic{/ugv/vision/path}, \topic{status} & 14\,m ahead; BEV 2\,Hz, overlay 5\,Hz \\
+Mission & 2\,Hz & \topic{/ugv/mission/status} & sends the path to the controller every 0.5\,s \\
 Controller & 20\,Hz & \topic{/cmd_vel} & Regulated Pure Pursuit \\
 Drive & 25\,Hz & USB serial to the Teensy & the Teensy stops after 0.5\,s without a command \\
 \bottomrule
 \end{tabularx}
-\caption{Rates measured on the vehicle (SAM, VLM, sensors) or configured (the rest).}
+\caption{Rates measured on the vehicle on 14 December (camera, SAN, VLM, sensors) or configured (the rest).}
 \end{table}
 
 \section{A mission, step by step}
@@ -175,33 +227,33 @@ Drive & 25\,Hz & USB serial to the Teensy & the Teensy stops after 0.5\,s withou
 
 \begin{enumerate}[label=\textbf{\arabic*.}, leftmargin=2em]
   \item \textbf{Waypoints.} The operator places waypoints on the map in the phone app and presses start
-        (rosbridge, port 9090). The app shows the drive mode, gear, speed, battery and the camera
-        (H.264 over WebRTC).
+        (rosbridge, port 9090). The app shows the drive mode, gear, speed, battery and the cameras.
   \item \textbf{Route.} The mission node plans a route through the waypoints: along OpenStreetMap roads
         where there are any (A* on the road graph), straight across where there are none, merging onto a road
         diagonally rather than at a right angle. The route is saved as KML.
   \item \textbf{Tying GPS to the map.} navsat\_transform and the EKF place the GPS fixes in the
         \texttt{map} frame; the mission converts the route into the \texttt{odom} frame the vehicle drives
-        in, through a slowly filtered \texttt{map}$\to$\texttt{odom} (time constant 60\,s, so GPS noise does
-        not shake the route).
+        in, through a slowly filtered \texttt{map}$\to$\texttt{odom} (time constant 60\,s).
   \item \textbf{Facing the route.} If the route's direction is more than 35\textdegree{} off the vehicle's
-        heading, the vehicle first turns on the spot (gear N, pivot), unless the compass and the GPS track
-        disagree by more than 30\textdegree.
-  \item \textbf{Seeing.} The VLM describes the scene as a table of labels with a risk (0 drive on it, 1 keep
-        off) and a ``preferred'' flag for the surface to keep to; SAM~3.1 finds those labels in each frame;
-        the risk goes into the terrain map with the LiDAR's geometry, the road mask into the vision path.
-  \item \textbf{The path.} Ten times a second the vision path node traces the middle of the road the
-        camera sees, about 14\,m ahead, steered towards the GPS route at forks and in open areas.
-  \item \textbf{Following.} The mission node sends that path to the Nav2 controller (Regulated Pure
-        Pursuit) while it is fresh and at least 4\,m long; otherwise (no road seen, camera or SAM down,
-        off-road) it sends the GPS route itself. The controller stops for anything the costmap marks
-        lethal within 1.5\,s ahead.
+        heading, the vehicle first turns on the spot (gear N, pivot).
+  \item \textbf{Seeing.} The VLM describes the scene as labels with a risk (0 drive on it, 1 keep off) and a
+        ``preferred'' flag for the surface to keep to; SAN labels every pixel with them; SAN's preferred surface
+        and the LiDAR's ground points teach a colour model of the road, which finds the road in every frame.
+  \item \textbf{The path.} In every camera frame the vision path node chooses the vehicle-wide corridor towards
+        the route's direction that stays on the road, at the vehicle's own level and clear of the LiDAR's
+        objects (or the image path where none fits), and cuts it where the vehicle's outline would touch an
+        object. Ten times a second it publishes a path of up to 14\,m: the camera's, the camera's last good one
+        kept, or, after 2\,s without either, the GPS route or the LiDAR's way out.
+  \item \textbf{Following.} The mission node sends that path to Regulated Pure Pursuit (\texttt{FollowVision})
+        every 0.5\,s. A path shorter than 4\,m is still followed to its end; no path at all: the vehicle stops
+        and waits (HOLD). Only after 5\,s without a usable vision path does the mission send the GPS route to the
+        other pure-pursuit instance (\texttt{FollowPath}), which stops for the terrain costmap's lethal cells.
   \item \textbf{Driving.} The drive node turns the controller's speed and turn rate into a speed (km/h) and a
         steering percentage for the Teensy, which runs the speed PID and the gears and writes the vehicle's
         control frame.
   \item \textbf{Progress.} The mission tracks progress along the route by GPS. No 1.5\,m of progress in 40\,s
-        is ``stuck'': on a clear road it only re-sends; with a real blockage it marks it and plans round it.
-        At the last waypoint (2.5\,m) it stops and sets the drive to HOLD.
+        is ``stuck'': on the camera's road the first stall is waited out, a second one is planned round (grid
+        A*). At the last waypoint (2.5\,m) it stops and sets the drive to HOLD.
 \end{enumerate}
 
 \section{Algorithms}
@@ -211,9 +263,8 @@ Drive & 25\,Hz & USB serial to the Teensy & the Teensy stops after 0.5\,s withou
 
 \paragraph{Odometry (\texttt{odom}$\to$\texttt{base\_link}): dead reckoning.} FAST-LIO2 (LiDAR-inertial
 odometry) is off since 13 December: that morning the LiDAR's scans came empty for two minutes, FAST-LIO2 ran on
-its IMU alone and its pose drifted more than 100\,km, taking the route, costmaps and vision path with it.
-\texttt{odom\_node} instead integrates the V6X's forward speed $v^{\mathrm{V6X}}$ (its EKF2 velocity in the
-vehicle frame) along the V6X's compass heading $\psi$, at 50\,Hz:
+its IMU alone and its pose drifted more than 100\,km. \texttt{odom\_node} instead integrates the V6X's forward
+speed $v^{\mathrm{V6X}}$ along the V6X's compass heading $\psi$, at 50\,Hz:
 \begin{align}
   v_k &= \begin{cases}
      0 & \text{not driven}\\
@@ -221,219 +272,301 @@ vehicle frame) along the V6X's compass heading $\psi$, at 50\,Hz:
   \end{cases}, \qquad \tau = 0.3\,\mathrm{s}\\
   x_{k} &= x_{k-1} + v_k \cos\psi_k\,\Delta t, \qquad y_{k} = y_{k-1} + v_k \sin\psi_k\,\Delta t
 \end{align}
-``Driven'' means the Teensy put out throttle in the last 1.5\,s, or the UGV's dashboard shows a speed. Parked,
-the V6X's velocity is GNSS noise (Figure~\ref{fig:dr}); without this rule the position would creep metres a
-minute. Sideways velocity is never used: tracks do not slide sideways on purpose. The odometry drifts slowly
-with distance (speed scale, compass error) and cannot jump. FAST-LIO2 remains available with
-\texttt{autonomy.sh -{}-fastlio}.
+``Driven'' means the Teensy put out throttle in the last 1.5\,s, or the dashboard shows a speed. Parked, the
+V6X's velocity is GNSS noise (Figure~\ref{fig:dr}). The compass is the NEO~3's (external, over CAN); its yaw
+offset is set with PX4's fixed-yaw calibration (\texttt{scripts/run/inspect/mag\_cal.sh}).
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth]{figures/dead_reckoning.pdf}
-\caption{Recorded on the vehicle, parked under the carport roof: the V6X reports between $-1.5$ and
-$+2.4$\,km/h forward and up to 1.6\,km/h sideways. Integrated as is, the position wanders up to 6.6\,m from
-where the vehicle stands within 28\,s; \texttt{odom\_node} stays at 0.000\,m.}
+\includegraphics[width=0.9\linewidth]{figures/dead_reckoning.pdf}
+\caption{Recorded parked under the carport roof: the V6X reports between $-1.5$ and $+2.4$\,km/h forward.
+Integrated as is, the position wanders up to 6.6\,m within 28\,s; \texttt{odom\_node} stays at 0.000\,m.}
 \label{fig:dr}
 \end{figure}
 
 \paragraph{Global position (\texttt{map}$\to$\texttt{odom}).} robot\_localization's EKF fuses the odometry's
-motion (as differences of consecutive poses), the GPS position (converted by navsat\_transform) and the V6X's
-heading, and publishes \texttt{map}$\to$\texttt{odom}; this removes the odometry's slow drift.
-
-\begin{figure}[H]
-\centering
-\begin{tikzpicture}[font=\scriptsize, f/.style={draw, rounded corners=2pt, fill=white, minimum width=22mm, minimum height=6mm},
-  e/.style={-{Stealth[length=2mm]}, thick}]
-\node[f] (map) {map};
-\node[f, right=22mm of map] (odom) {odom};
-\node[f, right=22mm of odom] (base) {base\_link};
-\node[f, right=16mm of base, yshift=10mm] (fp) {base\_footprint};
-\node[f, right=16mm of base] (lid) {livox\_frame};
-\node[f, right=16mm of base, yshift=-10mm] (cam) {front\_camera\_optical\_frame};
-\draw[e] (map) -- node[above]{EKF + GPS} (odom);
-\draw[e] (odom) -- node[above]{odom\_node} (base);
-\draw[e] (base) -- (fp);
-\draw[e] (base) -- node[above, sloped]{URDF} (lid);
-\draw[e] (base) -- (cam);
-\end{tikzpicture}
-\caption{The transform tree: one publisher per edge. The URDF's camera frame is x-forward despite its name;
-the vision path node detects this.}
-\end{figure}
+motion, the GPS position (through navsat\_transform) and the V6X's heading, and publishes
+\texttt{map}$\to$\texttt{odom}; this removes the odometry's slow drift. The vision path, its road memory and the
+height grid all live in \texttt{odom}, so GPS jumps do not move them.
 
 \subsection{Route planning: which way to go}
 
 \begin{itemize}
-  \item \textbf{Road data.} Every \texttt{highway=*} way around the mission from OpenStreetMap: from the
-        Overpass servers (overpass-api.de, overpass.openstreetmap.fr, kumi, private.coffee, mail.ru, in
-        turn) or, if none answers, the OpenStreetMap API itself in tiles. It is cached in
-        \texttt{outputs/osm}, so an area fetched once works without internet. On 13 December overpass-api.de
-        refused the 4G operator's shared address and two mirrors were down; the French mirror answered.
+  \item \textbf{Road data.} Every \texttt{highway=*} way around the mission from OpenStreetMap (Overpass mirrors
+        in turn, else the OSM API in tiles), cached in \texttt{outputs/osm}.
   \item \textbf{Road route.} A* on the road graph, cost = length $\times$ a factor per road type (tracks,
-        service and residential roads 1.0--1.1; primary 1.8; trunk 3.0; private roads excluded). A waypoint
-        far from a road ($>$60\,m) gets an off-road leg.
-  \item \textbf{Joining a road.} From a waypoint off the road, the route meets the road
-        $\max(8\,\mathrm{m}, 2.5\,d)$ further along it ($d$ = distance off the road) instead of perpendicular to
-        it: a perpendicular jog made the vehicle swerve.
-  \item \textbf{Off-road and detours.} A* on a grid over the terrain memory, which keeps what the terrain map
-        has seen (an obstacle counts after being seen twice); used for off-road legs (replanned every 10\,s) and
-        to plan round a blockage after ``stuck''.
+        service and residential 1.0--1.1; primary 1.8; trunk 3.0; private excluded). A waypoint more than 60\,m
+        from a road gets an off-road leg.
+  \item \textbf{Joining a road} $\max(8\,\mathrm{m}, 2.5\,d)$ further along it ($d$ = distance off the road),
+        not perpendicular to it.
+  \item \textbf{Off-road legs and detours.} Grid A* over the terrain memory (what the terrain map has seen,
+        1\,m cells; an obstacle counts after being seen twice).
+  \item \textbf{The direction for the camera.} The vision path node does not aim at a GPS point. It projects the
+        vehicle onto the route line and takes the route's own direction over the next 15\,m: a sideways GPS
+        error of 2--3\,m (or an OSM line a few metres off the real road) changes nothing on a straight road, and
+        before a junction the direction turns towards the right branch. On 14 December the old bearing to a GPS
+        point was 15--24\textdegree{} off a straight road and the path steered into the verge.
 \end{itemize}
 
 \subsection{Semantic perception: what the camera sees}
 
 \paragraph{VLM (Cosmos-Reason2-8B, vLLM on the DGX).} Asked about one frame (640\,px wide), it answers a JSON
-table: a scene description, notes, and regions, each \emph{label} (a noun phrase SAM can find), \emph{risk}
-in $[0,1]$ and \emph{preferred}. Rules applied to the answer: solid things (trees, buildings, vehicles,
-bicycles, people, \dots) are always risk 1.0; labels joined by ``and'' or commas are split; each label's risk
-is averaged over the last three answers. It is asked when the image changes (an embedding distance above
-0.12) or every 15\,s, at least 4\,s apart, because it shares the GPU with SAM.
+table: a scene description, notes, and regions, each \emph{label} (a noun phrase), \emph{risk} in $[0,1]$ and
+\emph{preferred}. Solid things (trees, buildings, vehicles, people, \dots) are always risk 1.0; each label's
+risk is averaged over the last three answers. It is asked when the image changes or every 15\,s.
 
-\paragraph{SAM 3.1 (open-vocabulary segmentation).} Each frame is segmented for the VLM's labels, at most
-5 per frame (each label costs about 80\,ms): the preferred surfaces first, then those whose risk is furthest
-from 0.5, the risk an unlabelled pixel gets anyway. Bfloat16, with the patch-embedding convolution in fp32
-(cuDNN's bf16 kernel is wrong on the GB10). Outputs: a risk image (each pixel the highest risk of the masks on
-it, unlabelled 0.5) and a mask of the preferred surface.
+\paragraph{SAN (Side Adapter Network, CLIP ViT-B/16; the checkpoint ROAM uses).} Since 14 December it
+replaces SAM~3.1 as the segmenter (SAM~3.1 remains as \texttt{segmenter: sam}). It labels \emph{every} pixel with
+one of the VLM's labels or a fixed extra word (sky, tree, building, fence, water, person, car, truck, pole, wall,
+rock, other), in 105--142\,ms a frame. On 59 recorded frames it put 97\,\% of the LiDAR's ground points on
+drivable labels, SAM~3.1 69\,\%: SAM often found no ground at all. Outputs: the risk image (unlabelled 0.5), the
+preferred-surface mask, and the label image shown in the window (Figure~\ref{fig:ui}).
 
-\paragraph{Overhead things, by their height.} A roof is neither ground nor an obstacle: the vehicle drives under
-it when it is high enough. Each label's height comes from the LiDAR points that land in its mask (their lowest
-10\,\%): a label all above 2.40\,m (the vehicle with its sensors is 2.25\,m) is \emph{overhead} and paints no
-ground; an overhead word (roof, ceiling, beam, awning, canopy, \dots) with points lower is 1.0. The LiDAR,
-upside down, sees at most about 7\textdegree{} above its own height, so it cannot see the roof right over the
-vehicle; then the camera's geometry: a mask wholly above the horizon is higher than the camera (2.0\,m). On
-13 December Cosmos rated the carport's ``metal roof structure'' 0.0 (drive on it); it is now ``overhead,
-above 2.0\,m''.
+\paragraph{Overhead things, by their height.} A roof is neither ground nor an obstacle: each label's height
+comes from the LiDAR points in its mask; a label all above 2.40\,m is \emph{overhead} and paints no ground.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.49\linewidth]{figures/live_camera.jpg}\hfill
-\includegraphics[width=0.49\linewidth]{figures/live_overlay.jpg}
-\caption{The front camera on 13 December (left) and SAM~3.1's result (right) for the VLM's labels: the pickup
-truck and the bicycles at risk 1.0 (red), the red concrete floor at 0.0 and preferred (green).}
-\label{fig:sam}
-\end{figure}
-
-\subsection{Terrain map: what must not be driven into}
-
-elevation\_mapping\_cupy (GPU) builds a 20\,$\times$\,20\,m height map around the vehicle at 0.10\,m from the
-LiDAR, and the risk image is projected onto it through the camera's pose. Each cell's cost is
-\begin{equation}
-  c = \max\left(c_{\mathrm{geom}},\, c_{\mathrm{sem}}\right), \qquad c_{\mathrm{sem}} = 0.75\, r^{1.5},
-\end{equation}
-where $c_{\mathrm{geom}}$ is lethal for a step over 0.20\,m or a slope over 25\textdegree{} and $r$ the camera's
-risk; on ground the LiDAR sees, the camera alone is capped at 0.8 (expensive, never a wall), so a mislabel
-cannot block a flat road. While the vehicle is on a preferred surface, every seen cell off it costs at least
-0.5. The cells under the vehicle are cleared as ground. The costmap goes to the controller (collision stop)
-and to the mission's terrain memory (off-road routes, detours).
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.75\linewidth]{figures/rviz_terrain.png}
-\caption{rviz: the LiDAR points (white), the terrain cost on the LiDAR's 3D surface (red = high, tall spikes
-are obstacles), the controller's local costmap (cyan to magenta, with the inflation round obstacles) and the
-vehicle (orange).}
+\includegraphics[width=\linewidth]{figures/ui_semantics_view.jpg}
+\caption{The semantics view on the vehicle, 14 December 14:32, brick pavement. Left: the camera with the
+drivable road (lime outline), the corridor taken (cyan band), the route's direction (blue arrow) and the path's
+end (white bar: full 14\,m); below it, SAN's labels with their risk (outline red = 1.0) and the legend. Right:
+the path card (length, why it ends, source, the route's direction, the road model's lessons, LiDAR object cells,
+points the camera dismissed), the BEV (at that time still the older colouring: green = the camera's road), the
+perception layers (SAN's labels, the colour model's road probability) and the VLM's answer.}
+\label{fig:ui}
 \end{figure}
 
 \subsection{Vision navigation: the road the camera sees becomes the path}
 \label{sec:vision}
 
-This follows the pattern of camera-only drivable-area navigation (segment the road in the image, put it
-on the ground, drive down the middle of it), with SAM~3.1's preferred-surface mask as the segmentation.
+This follows ROAM (leggedrobotics/roam): find the road in the image, choose the way in the image, put only the
+chosen path on the ground.
 
-\paragraph{1. Image to ground.} With the camera intrinsics $K$ and its pose $(R, t)$ in
-\texttt{base\_footprint} (on the ground), each pixel $(u, v)$ gives a ray, which meets the ground plane $z=0$:
+\paragraph{1. The road in every frame: a colour model.} SAN gives about 5 masks a second, the camera 4--10
+frames. A colour model of the road (a hue--saturation histogram of road and of not-road) is taught with the very
+frame each SAN mask came from: SAN's preferred surface is road, every other labelled region not road. The LiDAR
+teaches it too: its ground points that land on SAN's road are road, its object points not road (on grass the
+LiDAR also sees ground, so ground alone is not taken as road). Each lesson keeps 60\,\% of the model. In every
+frame the model gives $P(\mathrm{road})$ per pixel; the drivable mask is the part above 0.6 connected to the
+bottom of the image. On a paved road, saturated green (hue 30--95, $s\geq60$) is never road: SAN sometimes calls
+a grass verge ``paved road''.
+
+\paragraph{2. Image to ground.} With the camera intrinsics $K$ and its pose $(R, t)$ in
+\texttt{base\_footprint}, each pixel $(u, v)$ gives a ray that meets the ground plane $z=0$:
 \begin{equation}
   d = R\,K^{-1}\begin{bmatrix}u\\v\\1\end{bmatrix},\qquad p = t + \lambda d,\quad \lambda = -\frac{t_z}{d_z}
   \quad(d_z < 0).
 \end{equation}
-Only the camera's geometry is used (no LiDAR). It assumes flat ground; things that stand up are drawn
-stretched away from the camera, which does not matter, since only where the road is matters.
+The drivable mask of every frame (weight 0.3) and SAN's mask (weight 0.6) go on the ground into a road memory in
+\texttt{odom} (0.25\,m cells, 60\,m), $p \leftarrow p + \alpha\,(o - p)$: many frames together.
 
-\paragraph{2. Road memory.} The ground points of each mask go into a rolling grid in the \texttt{odom} frame
-(0.25\,m cells, 60\,m), each cell holding a road probability $p$ and a blocked probability (pixels at risk
-$\geq 0.9$ off the road: people, vehicles), updated as $p \leftarrow p + 0.6\,(o - p)$. SAM delivers 1--2 masks a
-second; the road stays fixed on the ground while the vehicle moves between them.
+\paragraph{3. Corridors (first choice).} Candidate ways ahead: 21 steady arcs from the tightest left to the
+tightest right turn ($R_{\min} = 3.4$\,m), and turns (at $2R_{\min}$) to a heading every 5\textdegree{} up to
+$\pm$60\textdegree{} followed by straight on (a trapezoid in the image). Each candidate is a band of
+$\pm$1.1\,m (half the vehicle and a margin), followed in 0.25\,m steps for as long as at least 85\,\% of its width
+is road (the road memory where it knows, the frame's drivable mask elsewhere), it meets no camera no-go cell
+(risk $\geq$ 0.9 off the road) and the vehicle's width touches no LiDAR object. Of the candidates, the lowest score
+\begin{multline}
+  S = \max\!\big(0,\ |\theta_{\mathrm{end}} - \theta_{\mathrm{route}}| - 15^\circ\big)
+      + 0.8\left(1 - \tfrac{L}{14\,\mathrm{m}}\right)
+      + 0.12\,\tfrac{|h_{\mathrm{end}}|}{60^\circ}
+      + 0.1\,\tfrac{|h_{\mathrm{end}} - h_{\mathrm{prev}}|}{60^\circ} \\
+      - 0.15\,[\text{same heading as before}]
+      + 10\,[L < 6\,\mathrm{m}]
+      + 0.6\left(0.6\,\overline{c} + 0.4\,c_{\max}\right)
+\end{multline}
+wins: the route's direction (within a 15\textdegree{} deadband the road alone decides), a long corridor, little
+turning, the way it was already on (kept in \texttt{odom}, so it does not drift while the vehicle turns), and the
+\emph{height term} of Section~\ref{sec:height}: $c$ is the height cost of the ground under the band and 0.8\,m
+beside it (half weight), per row over the first 10\,m, $\overline{c}$ its mean and $c_{\max}$ its worst row. Of
+the ways that fit, the one at the vehicle's own level wins; a ramp or a bank costs more the higher it is.
 
-\paragraph{3. The centre line.} From the vehicle's pose, in steps of 0.5\,m, looking $a = 2.5$\,m ahead of each
-step (as pure pursuit does):
-\begin{enumerate}
-  \item sample the memory across the direction of travel ($\pm$6\,m); split it into road segments
-        $[l_j, h_j]$ at least 1.9\,m wide (the vehicle is 1.57\,m), excluding cells SAM blocks and cells the
-        LiDAR's terrain costmap marks lethal, grown by 0.25\,m, here and along the next 5\,m (so a post ahead
-        moves the road's middle to its free side while there is room to swing round it);
-  \item for each segment choose an offset $o^\ast_j$: its middle if it is a road ($\leq$7\,m wide), or, in a
-        wider area (a yard), the point towards the GPS goal kept 1.1\,m from its edges;
-  \item pick the segment with the lowest $\mathrm{stay}_j + |o^\ast_j - o_{\mathrm{goal}}|/6$, where
-        $\mathrm{stay}_j$ is 0 for the segment the vehicle is in, and $o_{\mathrm{goal}}$ the lateral offset of the
-        GPS route point 15\,m ahead (this chooses the branch at a fork);
-  \item turn towards it, no tighter than the vehicle can: $\Delta h = \mathrm{clip}\!\left(\operatorname{atan2}(o^\ast, a),
-        \pm \Delta s/R_{\min}\right)$, $R_{\min} = 3.4$\,m; but first roll that turn out 5\,m (``tentacles'')
-        and check the vehicle's outline (rear, middle and front, across its width) against the LiDAR's
-        obstacles and its centre against the road; if it is not clear, take the nearest of 9 turns that is;
-        if none is, keep the turn as long as the next step is clear, so the path ends before the obstacle with
-        the vehicle's front short of it;
-  \item stop when 14\,m is reached, the road ends, the way is blocked (by SAM or the LiDAR), or nothing was
-        seen (the first 4\,m, hidden from the camera by the deck, are driven straight, round what the LiDAR
-        sees there).
-\end{enumerate}
+\paragraph{4. The image path (when no corridor of 6\,m fits).} On a $96\times72$ grid over the image, ROAM's
+cost per cell
+\begin{equation}
+  c = \Big(1 + 20\,r + 50\,(1 - p) + 3\,(1 - s) + 30\,h(\Delta z)\Big)\cdot \delta,
+\end{equation}
+with $r$ the camera's risk, $p$ the drivable mask (blurred, kept off its edges by the vehicle's half width), $s$
+SAN's preferred surface, $h(\Delta z)$ the height cost and $\delta$ the depth scale (cells far away cover more
+ground); no-go: off the ground, risk $\geq$ 0.9 off the road, LiDAR objects grown by half the vehicle. Dijkstra
+from the bottom of the image gives the cheapest way to every cell; the path goes to the reachable road cell nearest
+the route direction's pixel 14\,m ahead, smoothed, then put on the ground.
+
+\paragraph{5. The LiDAR's cut.} The chosen path, in \texttt{odom}, ends where the vehicle's outline (with a
+0.35\,m side margin) would first touch a LiDAR object. In the first 3\,m only the raw object cells count (what is
+already beside the vehicle is not in its way), and the rear of the outline is not checked in the first two vehicle
+lengths (someone walking behind it does not stop it).
+
+\paragraph{6. The LiDAR's way out.} When no camera path has been usable for 2\,s and the GPS route is blocked
+too, the path is the LiDAR's: every 10\textdegree{} round the vehicle, a straight corridor of the vehicle's width
+that stays clear of objects for at least 5\,m over ground the LiDAR saw free, with room to turn on the spot
+when it is more than 35\textdegree{} off the heading; of those, the one nearest the route's direction and at the
+vehicle's level, kept while it holds, never one that leaves the road the camera knows. The mission turns on the
+spot to face it first.
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\linewidth]{figures/vision_cases.png}
-\caption{The algorithm on four road memories (white road, dark not road, red blocked; the vehicle orange, the
-path yellow, the GPS goal direction dotted). These are the cases of its unit tests.}
+\includegraphics[width=0.325\linewidth]{figures/cam_straight.jpg}\hfill
+\includegraphics[width=0.325\linewidth]{figures/cam_bend.jpg}\hfill
+\includegraphics[width=0.325\linewidth]{figures/cam_lidar_way_out.jpg}
+\caption{Live, 14 December. Left: concrete road, no route loaded: the straight corridor, 14\,m. Middle: a bend
+under trees: the corridor follows it and ends at 9.5\,m where the LiDAR sees an object (orange dots: LiDAR
+object points). Right: a worn concrete road with the route 12\textdegree{} to the right: the corridor (cyan) was
+cut by the verge's LiDAR points at 5\,m (yellow bar), and the node switched at once to the LiDAR's way out
+(magenta), a 30\textdegree{} turn on the spot: one of the sudden switches that Section~\ref{sec:arbiter} now
+delays by 2\,s and covers with the camera's kept path.}
 \label{fig:cases}
 \end{figure}
 
+\subsection{The LiDAR's height grid and the BEV}
+\label{sec:height}
+
+Since 15 December the LiDAR does not decide ``obstacle or not'' by height alone. Following the height grid of
+LoNG, the ground is read \emph{relative to the vehicle's own level}, and only objects are hard:
+
+\begin{enumerate}
+  \item The last 0.3\,s of scans go into 0.2\,m cells over 24\,m. Per cell: its surface (25th percentile of the
+        heights), its median and its spread (90th $-$ 10th percentile). The local ground is the lowest median in
+        a window around the cell.
+  \item \textbf{Objects}: at least two points 0.22--2.05\,m above the local ground \emph{and} either a spread of
+        0.15\,m or more inside the cell (a person, a post, a bush) or a surface 0.9\,m or more above the local
+        ground (a wall, a vehicle). Objects are the only hard obstacles, plus slopes over 25\textdegree, which the
+        vehicle cannot climb (brown).
+  \item \textbf{The vehicle's contour}: a plane $z = z_0 + a\,x + b\,y$ fitted (least squares, outliers dropped)
+        to the terrain cells along the vehicle's track, 3.5\,m behind to 4.5\,m ahead and 1.6\,m to each side;
+        on a ramp, the ramp is ``level''.
+  \item Every terrain cell's height off that plane, $\Delta z$, and its cost
+        \begin{equation}
+          h(\Delta z) = \min\!\left(1,\ \frac{\max(0,\ |\Delta z| - 0.03\,\mathrm{m})}{0.35\,\mathrm{m}}\right),
+        \end{equation}
+        continuous, not a threshold: 3\,cm of noise is free, a 10\,cm hump costs 0.2, a kerb or bank of 0.35\,m
+        and more costs 1. Gaps between the LiDAR's rings are filled from their neighbours.
+\end{enumerate}
+
+The corridor score (its last term), the image path ($30\,h$ per cell) and the LiDAR's way out all use $h$: the
+vehicle chooses the ground at its own level the way LoNG's robot does, without a rule that a slope or a step is
+an obstacle. The \textbf{BEV} in the window shows exactly this grid (Figure~\ref{fig:replay}, right), the vehicle
+pointing up:
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Colour & Meaning \\
+\midrule
+grey & ground at the vehicle's own level ($|\Delta z| < 4$\,cm) \\
+light to dark green & ground higher than the vehicle's level (a ramp up, a raised slab, a bank) \\
+light to dark blue & ground lower (a ramp down, a ditch, the far side of a kerb) \\
+red & LiDAR objects (grown by the margin): \textbf{no-go}, the path never crosses them \\
+brown & steeper than 25\textdegree: \textbf{no-go} as well \\
+orange (cells) & blocked by the camera (risk $\geq$ 0.9 off the road: a vehicle, people): \textbf{no-go} \\
+white outline & the road the camera has seen (the road memory) \\
+hatched grey & road to the camera, but no height from the LiDAR: mostly the strip right in front of the bumper,
+which the hull hides from the LiDAR on the rear hoop. The vehicle's own body is never in the grid: points within
+its outline plus 0.15\,m (0.35\,m at the sides) are dropped \\
+orange rectangle & the vehicle \\
+line & the path driven: cyan camera road, magenta LiDAR way out, blue GPS route; thin blue arrow: the route's direction \\
+dark & not seen \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.62\linewidth]{figures/bev_live.pdf}
-\caption{One real SAM mask (Figure~\ref{fig:sam}) on the ground, seen from above. The floor (green) is open to
-the front right; the path heads into it and ends where the truck and the bicycles block the way, so the
-controller would stop there. The truck's points reach far back because it stands up (flat-ground
-projection).}
-\label{fig:bev}
+\includegraphics[width=0.56\linewidth]{figures/replay_overlay.jpg}\hfill
+\includegraphics[width=0.42\linewidth]{figures/replay_bev.jpg}
+\caption{The 15 December code on a recording of 14 December 09:05 (the vehicle parked in the yard, the route
+straight on), replayed in an isolated container. Left: the camera with the drivable road (lime outline), the
+14\,m corridor (cyan), the route's direction (blue arrow) and the LiDAR's height contours (dots: grey level,
+green higher, blue lower). Right: the BEV: the yard grey (level), the ground falling away to the left blue, the
+raised beds green, trees, the armoured vehicle and buildings red, the camera's road as the white outline;
+hatched just ahead of the bumper, where the hull hides the ground from the LiDAR (within 4\,m of the vehicle the
+LiDAR's points are all 0.02--0.25\,m high: ground, no object cells). The
+colour model also takes part of the beige wall on the left for road; the LiDAR's objects keep the path off it.}
+\label{fig:replay}
 \end{figure}
 
-\paragraph{The LiDAR's way out.} The camera looks ahead only; the LiDAR all round. When the camera's path is
-shorter than 4\,m (blocked ahead, no road seen, camera down) or heads more than 100\textdegree{} away from the
-GPS goal, the path is the LiDAR's: every 10\textdegree{} round the vehicle, a straight corridor the vehicle's
-width must stay clear of obstacles for at least 5\,m over ground the LiDAR saw free, with room to turn on the
-spot (the corners sweep a circle of 1.51\,m) when it is more than 35\textdegree{} off the heading; of those, the
-one nearest the goal's direction, else the smallest turn, kept while it holds. The mission node then turns on the
-spot to face it before following it. Cells inside the vehicle's own outline are ignored (the hull's edges, or a
-margin grown into it).
+\subsection{Choosing the path each tick: keep the camera's road through a bad moment}
+\label{sec:arbiter}
 
-\paragraph{4. Which path the controller gets.} The mission node gives the controller the vision path while it
-is less than 1\,s old and at least 4\,m long, every 0.5\,s; otherwise the next 25\,m of the GPS route, every
-1\,s. The status says which (\texttt{follow\_source}). With \texttt{follow\_source: route} the vision path is
-ignored.
+Before 15 December the node published the GPS route the instant the camera's path was shorter than 4\,m, and
+the LiDAR's way out the instant the corridor was cut: each switch a jump of the path and a brake. On 14 December
+(14:30--14:36) that happened 22 times in 10 minutes. The causes were single bad frames, the camera's USB link
+dropping frames, and the segmentation coming back empty for a frame or two. Now, 10 times a second:
+
+\begin{enumerate}
+  \item \textbf{Camera}: the camera's path, if it is at least 4\,m long and not more than 100\textdegree{} off the
+        route's direction.
+  \item \textbf{Kept}: otherwise its last usable path, if at most 3\,s old: trimmed to start where the vehicle
+        is (dropped if the vehicle is more than 1.5\,m off it or turned 60\textdegree{} away from it) and cut again
+        at the LiDAR's objects \emph{now}; if at least 4\,m remain, that is the path (``camera road, kept 1.2\,s'').
+  \item \textbf{Wait}: otherwise, until 2\,s have passed without a usable camera path, the camera's short path
+        (it ends before something) or none: the mission follows it to its end or stops (HOLD).
+  \item \textbf{Fallback}: after 2\,s, the GPS route from where the vehicle is, joined gently and cut at the
+        LiDAR's objects; if that is blocked too, the LiDAR's way out.
+  \item \textbf{Back}: to the camera only after 0.6\,s of usable camera paths in a row; one good frame is not the
+        road back.
+\end{enumerate}
+
+Bad input is filtered before it reaches the plan: a frame whose road in the band ahead suddenly drops below
+0.4$\times$ its usual share is not put into the road memory and gives no new plan (at most 2 in a row; a change
+that lasts is the scene, a turn, and is taken); an \emph{empty} segmentation mask is treated as no information,
+not as ``no road'': before, each one wrote ``not road'' over the whole view into the road memory. The mission
+adds its own hysteresis: it hands the controller the GPS route with \texttt{FollowPath} only after 5\,s without a
+usable vision path, and returns after 1\,s of good ones. It says which source it follows (``following the road
+the camera sees'', ``the camera has seen no road for a while: following the GPS route'', ``the LiDAR's way
+out'').
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/replay_timeline.pdf}
+\caption{The replay of Figure~\ref{fig:replay}: one recorded set a second, the vehicle parked. Top: the road in
+the segmentation's mask (SAM~3.1 that morning); 13 of the 59 recorded masks came back empty (red), between masks of
+35--45\,\%. Bottom: the path published, every tick: the camera's corridor, 14\,m, 391 of 391 ticks; no GPS route,
+no way out. The 26 empty masks that arrived were left out of the road memory.}
+\label{fig:timeline}
+\end{figure}
+
+\subsection{Terrain map (elevation\_mapping\_cupy)}
+
+The GPU elevation map still runs: 20\,$\times$\,20\,m at 0.10\,m from the LiDAR, with the camera's risk projected
+onto it; a step over 0.20\,m or a slope over 25\textdegree{} is lethal. It no longer shapes the vision path (the
+vision node's own height grid does, Section~\ref{sec:height}). It is used by the fallback controller
+\texttt{FollowPath} (collision check against its lethal cells) and by the mission's terrain memory (off-road grid
+A*, detours).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{figures/rviz_terrain.png}
+\caption{rviz: the LiDAR points (white), the terrain cost on the LiDAR's surface (red = high) and the controller's
+local costmap.}
+\end{figure}
 
 \subsection{Path tracking: Regulated Pure Pursuit}
 
-The controller (Nav2, 20\,Hz) takes the point on the path $L = 4$\,m ahead (the ``carrot''), at lateral
-offset $y_c$ in the vehicle's frame, and steers the arc through it:
+The controller (Nav2, 20\,Hz) takes the point on the path $L = 4$\,m ahead (3--6\,m), at lateral offset $y_c$
+in the vehicle's frame, and steers the arc through it:
 \begin{equation}
   \kappa = \frac{2\,y_c}{L^2}, \qquad \omega = v\,\kappa, \qquad
   v = v_{\mathrm{des}} \cdot \min\!\left(1, \frac{1/|\kappa|}{5\,\mathrm{m}}\right) \geq 0.35\,\mathrm{m/s},
 \end{equation}
-with $v_{\mathrm{des}} = 1.1$\,m/s (4\,km/h), slowing over the last 2\,m to the goal. Before each command it
-checks the vehicle's outline along the arc for 1.5\,s ahead against the costmap and stops if it would hit a
-lethal cell. It never reverses and never turns on the spot (the mission pivots). It replaced MPPI on 13
-December: MPPI samples 2000 random trajectories each cycle, and its steering wandered; MPPI remains configured
-(\texttt{follow\_controller\_id: FollowPathMPPI}). The velocity smoother after it limits acceleration and
-forbids reversing.
+with $v_{\mathrm{des}} = 1.1$\,m/s (4\,km/h). Two instances: \texttt{FollowVision} for the vision path, without
+the costmap's collision check (the path already ends before the LiDAR's objects) and slowing only over the last
+1\,m; \texttt{FollowPath} for the GPS route, which stops if the vehicle's outline would hit a lethal terrain cell
+within 1.5\,s. Neither reverses nor turns on the spot (the mission pivots). MPPI stays loaded as
+\texttt{FollowPathMPPI}, unused.
 
 \subsection{Drive and Teensy}
 
-The drive node maps the controller's $(v, \omega)$ to the Teensy's command \texttt{C <km/h> <steer\%>}:
+The drive node maps $(v, \omega)$ to the Teensy's command \texttt{C <km/h> <steer\%>}:
 \begin{equation}
   \text{km/h} = 3.6\,v\ (\geq 0.8 \text{ when moving}), \qquad
   \text{steer} = -100\,\frac{\omega}{v}\,R_{\mathrm{drive}},\quad R_{\mathrm{drive}} = 2.0\,\mathrm{m},
 \end{equation}
-and sends the measured speed (\texttt{M <km/h>}, from the odometry, below 0.15\,km/h as 0, so that the
-Teensy can change gear). The Teensy (\texttt{auto\_teensy\_safe.cpp}) runs a PID on that speed, ramps the
-throttle, changes gear only after 0.5\,s at a standstill, pivots only in gear N, and writes the vehicle's
-control frame. Turning on the spot is \texttt{P <speed\%> <rotate\%>} in gear N.
+and sends the measured speed. The Teensy (\texttt{auto\_teensy\_safe.cpp}) runs a PID on that speed
+($K_P = 1.5$ and a throttle rise of 15\,\% a second since 15 December, for a quicker answer), changes gear only after
+0.5\,s at a standstill, pivots only in gear N, and writes the vehicle's control frame.
 
 \section{The LiDAR's role now}
 \label{sec:lidar}
@@ -442,22 +575,32 @@ control frame. Turning on the spot is \texttt{P <speed\%> <rotate\%>} in gear N.
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lL@{}}
 \toprule
-\multicolumn{2}{@{}l}{\textbf{Still used for}} \\
+\multicolumn{2}{@{}l}{\textbf{Used for}} \\
 \midrule
-Obstacles & points above the ground become lethal cells in the terrain map; the vision path goes round them
-or ends before them, and the controller stops before them \\
-Steps and slopes & a step over 0.20\,m or a slope over 25\textdegree{} is lethal \\
-Detours & ``stuck'' at a real blockage: the off-road A* plans round what the LiDAR mapped \\
-Off-road legs & with no road data and no road seen, the route is planned over the terrain memory \\
-Checking the camera & on ground the LiDAR sees, the camera alone cannot make a wall (cap 0.8) \\
+Objects (hard) & the corridor ends at them, the image path may not enter them, every published path is cut where the
+vehicle's outline would touch one \\
+Ground shape (soft) & the height grid: ground off the vehicle's level costs more, continuously; only slopes over
+25\textdegree{} are hard \\
+Teaching the camera & its ground points on SAN's road teach the colour model ``road'', its object points ``not
+road'', in every planned frame \\
+The way out & a free direction all round when the camera's way and the GPS route are blocked \\
+Terrain map & collision check of the fallback controller (\texttt{FollowPath}); off-road A* and detours \\
+Overhead labels & a label whose points are all above 2.40\,m (a roof) paints no ground \\
+Liveness & no scan for 1.5\,s while driving: the mission stops (it is the only object check) \\
 \midrule
-\multicolumn{2}{@{}l}{\textbf{No longer used for}} \\
+\multicolumn{2}{@{}l}{\textbf{Not used for}} \\
 \midrule
-Position (odometry) & FAST-LIO2 is off; the V6X's speed and compass give \texttt{odom}$\to$\texttt{base\_link} \\
-Where the road is & the camera's road mask gives the path; the LiDAR's map only says what is in the way \\
+Where the road is & \texttt{lidar\_in\_path: false}: its free ground does not count as road and its points are not
+drawn into the road image. On 14 December that made the corridor jump: sparse points on branches and far vehicles
+ended it in 1 of 5 frames, and grass is ground to a LiDAR too \\
+Position & FAST-LIO2 is off; the V6X's speed and compass give \texttt{odom}$\to$\texttt{base\_link} \\
 \bottomrule
 \end{tabularx}
 \end{table}
+
+The camera also checks the LiDAR: low LiDAR points (below 1.2\,m, on ground-level cells) that land on vegetation
+the camera rates low risk are dismissed as grass on the verge, not objects. A concrete step or a raised slab is
+never dismissed.
 
 \section{Safety layers}
 
@@ -470,13 +613,14 @@ Layer & Where & Action \\
 E-STOP & phone app $\to$ drive & throttle 0 at once, steering straight, gear N \\
 Link watchdog & Teensy & no command from the DGX for 0.5\,s: stop \\
 Gear and pivot rules & Teensy & gear change only at a standstill; pivot only in N, never with throttle \\
-Collision stop & controller & the outline would hit a lethal cell within 1.5\,s: stop \\
-Path end & vision path & a blocked road ends the path before the obstacle \\
+Path cut & vision path & every path (camera, kept, route, way out) ends before the LiDAR's objects \\
+HOLD & mission & no usable vision path: stop and wait, up to 5\,s, before the GPS route \\
+LiDAR silence & mission & no scan for 1.5\,s: stop \\
+Collision stop & \texttt{FollowPath} & the outline would hit a lethal terrain cell within 1.5\,s: stop \\
 Odometry jump & mission & odometry faster than 6\,m/s: pause, drive to HOLD, say why \\
-Implausible speed & drive & odometry speed over 15\,km/h or stale: the V6X's speed for the PID \\
 Heading check & mission & compass and GPS track more than 30\textdegree{} apart: no pivot \\
-Semantic rule & VLM / map & the VLM can only add cost; solid things are always risk 1.0 \\
-Stuck & mission & no 1.5\,m in 40\,s: re-send, or plan round a real blockage \\
+Semantic rule & VLM & the VLM can only add cost; solid things are always risk 1.0 \\
+Stuck & mission & no 1.5\,m in 40\,s: wait once, then plan round the blockage \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -487,33 +631,31 @@ Stuck & mission & no 1.5\,m in 40\,s: re-send, or plan round a real blockage \\
 \centering\small
 \begin{tabularx}{\linewidth}{@{}lL@{}}
 \toprule
-Verified on the vehicle & teleoperation (gears F/R, pivot); OSM routing from the cache; VLM and SAM live;
-the ground projection on a live frame (Figure~\ref{fig:bev}); the odometry parked (0.000\,m in 10\,s);
-the Teensy firmware and its flashing \\
-Unit tests & mission 36, vision path 8 (Figure~\ref{fig:cases}), dead reckoning 6, drive 15, semantics 20 --
-all passing \\
-Not yet tested driving & the vision path end to end; Regulated Pure Pursuit on the vehicle; the odometry and
-the EKF in motion \\
+Driven on the vehicle (14 Dec) & the vision path on roads, brick pavement and under trees (corridors,
+Figures~\ref{fig:ui} and \ref{fig:cases}); Regulated Pure Pursuit; SAN live at 5\,Hz; the LiDAR's way out \\
+Not yet driven & the height grid (15 Dec), keeping the camera's road and the delayed fallbacks (15 Dec), the
+Teensy's $K_P = 1.5$ (flashed by \texttt{restart.sh -{}-if-changed}) \\
+Replayed (15 Dec) & the 14 Dec 09:05 recording through the new node: no errors, the camera's road on every tick
+(Figure~\ref{fig:timeline}) \\
+Unit tests & mission 37 and vision path 58 (95 passing), semantics 25, V6X 26, drive 15, dead reckoning 7 \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \paragraph{Known limitations.}
 \begin{itemize}
-  \item \textbf{Camera calibration.} The camera has only a placeholder calibration; the intrinsics assume a
-        78\textdegree{} field of view without distortion. Checked against the LiDAR in the carport, the camera
-        put a strip of floor 1.9--2.5\,m ahead out to 7\,m, over a parked truck (the LiDAR check keeps the path
-        off the truck). Fitting focal length and pitch to ten LiDAR scans and SAM's masks raises the agreement
-        from 0.65 to 0.82, but one scene pins only their combination. A checkerboard calibration of the lens,
-        then this fit for the pitch, would fix it.
-  \item \textbf{Camera link.} On USB~3 the camera has stalled every few seconds; the capture node reopens it
-        within 5\,s. A better cable or port is the fix.
-  \item \textbf{SAM rate.} 1--2\,Hz on the GPU it shares with the VLM (the design plan aims at 5--15\,Hz with
-        TensorRT). The road memory and the 10\,Hz path make up for it at walking speed.
+  \item \textbf{Daylight only.} The camera leads; at night the colour model and SAN see nothing useful. The IP
+        CCTV camera has infrared, but its picture is grey (no colour for the road model) and it is not calibrated
+        to the vehicle. Night driving would lean on the LiDAR (height grid, and its reflectivity for the road)
+        with the IR camera as a second opinion: not built.
+  \item \textbf{Camera calibration.} Placeholder intrinsics (78\textdegree{} field of view, no distortion); a
+        checkerboard calibration would make the ground projection accurate beyond 10\,m.
+  \item \textbf{Camera link.} The USB camera delivers about 4 of its 10 frames a second and has disconnected
+        (USB error $-71$); the capture node reopens it at once. Kept paths cover gaps up to 3\,s.
+  \item \textbf{Colour model.} A wall or a field of the road's colour can be taken for road
+        (Figure~\ref{fig:replay}); the LiDAR's objects and SAN's labels limit the harm.
   \item \textbf{Odometry drift.} Dead reckoning drifts with distance (speed scale, compass near steel); the
         GPS corrects it slowly. Under trees or roofs the GPS is worse.
-  \item \textbf{Needs a visible road.} The vision path needs a surface the VLM marks preferred; on open ground
-        without one, the vehicle follows the GPS route and the LiDAR's collision stop.
 \end{itemize}
 
 \section{Operating reference}
@@ -524,19 +666,24 @@ the EKF in motion \\
 \toprule
 \texttt{./scripts/run/system/restart.sh} & stop every stack, flash the Teensy, start the service, open rviz and
 the semantics view (\texttt{-{}-no-flash}, \texttt{-{}-if-changed}, \texttt{-{}-no-windows}) \\
-\texttt{./scripts/setup/machine/autostart.sh -{}-status} & service, Teensy firmware, gateway switcher, rosbridge \\
-\texttt{autonomy.sh -{}-fastlio} & FAST-LIO2 odometry instead of the V6X's (not the default) \\
 \texttt{mission.yaml follow\_source} & \texttt{vision} (default) or \texttt{route} \\
-\texttt{mission.yaml follow\_controller\_id} & \texttt{FollowPath} (Regulated Pure Pursuit) or \texttt{FollowPathMPPI} \\
+\texttt{camera\_hold\_s}, \texttt{fallback\_after\_s} & 3\,s / 2\,s: how long the camera's road is kept, when the
+GPS route or the way out may come (vision\_path\_node) \\
+\texttt{w\_flat}, \texttt{flat\_scale\_m} & 0.6 / 0.35\,m: how much the ground's level counts \\
+\texttt{lidar\_in\_path} & \texttt{false}: the LiDAR does not say where the road is \\
+\texttt{segmenter} (semantics.yaml) & \texttt{san} (default) or \texttt{sam} \\
+\texttt{scripts/run/inspect/mag\_cal.sh} & the compass's yaw offset (PX4 fixed-yaw calibration) \\
+Semantics view & camera + path, SAN labels, path card with the BEV, perception layers, VLM \\
 rviz: yellow line & the vision path (what the controller follows) \\
-rviz: white/black map & the road memory (white road, black blocked) \\
 rviz: green line & the GPS/OSM route ahead (the way to go) \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \vfill
-\noindent\small Figures: \texttt{docs/autonomy/make\_figures.py}, from the code itself and data recorded on
-the vehicle on 13 December 2026 (\texttt{docs/autonomy/data}).
+\noindent\small Figures: screenshots of the semantics view on 14 December; a replay of the 14 December 09:05
+recording (\texttt{outputs/vision\_capture/0905}) through the 15 December vision node, in a container without
+network (\texttt{data/replay\_20261214\_0905\_timeline.json}); the dead-reckoning plot from
+\texttt{make\_figures.py}.
 
 \end{document}

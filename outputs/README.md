@@ -4,6 +4,9 @@ What a run leaves behind. Data, not source — nothing in here is committed.
 
 ```
 outputs/map_pcd/     point clouds from FAST-LIO2
+outputs/overrides/   every time the operator took the drive from AUTO: LOG.md (one row each, with a Fix column),
+                     and a folder each with what the autonomy saw and planned and what the operator drove instead
+                     (override_recorder_node.py; ugv/tools/gcs/README.md, "Override")
 ```
 
 ## Recording

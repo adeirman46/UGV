@@ -231,9 +231,10 @@ console does: [ugv/tools/gcs/README.md](ugv/tools/gcs/README.md); missions:
 
 ### The console on a phone (APK)
 
-**Download: [`dist/pindad_ugv_gcs.apk`](dist/pindad_ugv_gcs.apk)** (3.5 MB, Android 7 or newer). It is the
+**Download: [`dist/pindad_ugv_gcs.apk`](dist/pindad_ugv_gcs.apk)** (5 MB, Android 7 or newer). It is the
 console above on a phone: the cameras (FRONT, REAR, ZOOM with its zoom / focus buttons, IMX900), the map and
-missions, the sticks, **E-STOP**, and the **4G / STARLINK** switch.
+missions, the sticks, **E-STOP**, the **4G / STARLINK** switch, and **DRONE** mode: the SJRC drones (D1, D2, both
+together), flown through the DGX over Tailscale (below).
 
 Installing it, once per phone:
 
@@ -252,6 +253,11 @@ Installing it, once per phone:
 On the vehicle it needs rosbridge (started by `gcs.sh`, `autonomy.sh` or `mission.sh`), and for the 4G /
 STARLINK buttons the gateway switcher (`sudo ./scripts/setup/machine/gateway_switcher.sh --wifi wlP9s9`: the
 DGX's Wi-Fi joins Starlink's `UGV` or the 4G router's `Tselhome-1837`).
+
+**DRONE mode** needs the drone link on the DGX, which the boot service starts with the UGV's stack (`autonomy.sh`;
+`--no-drones` leaves it out); by hand: `./scripts/run/module/drone_link.sh --background` (the drone ground
+station, `~/Reverse-Engineer-Drone-SJRC-F22S2`, holding the drones' ESP32-P4 bridges on 192.168.50.2 and .4;
+`--status`, `--stop`, `--sim`). What it does: [ugv/tools/gcs/README.md, DRONE mode](ugv/tools/gcs/README.md#drone-mode).
 
 After a change to the console (`ugv/tools/gcs/web/`), the APK is rebuilt on the DGX in a second, no Android SDK:
 `python3 ugv/tools/android/build_gcs_apk.py`. It is signed with the key in `~/.config/ugv/android/`: keep that

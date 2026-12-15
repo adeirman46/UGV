@@ -46,7 +46,7 @@ from ugv_semantics.image_utils import (compressed_msg_to_rgb, float_to_image_msg
                                        mono_to_image_msg, resize_rgb, rgb_to_image_msg,
                                        rgb_to_jpeg_msg)
 from ugv_semantics.overhead import is_overhead, judge, label_heights, min_elevation_deg, project
-from ugv_semantics.risk_image import annotate, compose_risk, overlay, pick_prompts
+from ugv_semantics.risk_image import annotate, compose_risk, label_view, overlay, pick_prompts
 from ugv_semantics.terrain_schema import Region, normalize_label
 
 
@@ -118,6 +118,8 @@ class RiskSegmentationNode(Node):
         self.pub_pref = self.create_publisher(Image, "/ugv/semantics/preferred", 2)
         self.pub_overlay = self.create_publisher(Image, "/ugv/semantics/overlay", 2)
         self.pub_overlay_jpeg = self.create_publisher(CompressedImage, "/ugv/semantics/overlay/compressed", 2)
+        # every label SAN gave, in its own colour with its name (SAM 3.1 has no such map: not published)
+        self.pub_labels_jpeg = self.create_publisher(CompressedImage, "/ugv/semantics/labels/compressed", 2)
         self.pub_regions = self.create_publisher(String, "/ugv/semantics/regions", 2)
         self.tf = Buffer()
         self.tfl = TransformListener(self.tf, self)
@@ -204,7 +206,12 @@ class RiskSegmentationNode(Node):
         used = [j.region for j in judged if j.region is not None]
         notes = {r.label: j.note for r, j in zip(regions, judged) if j.note}
         risk, preferred, owner = compose_risk(rgb.shape[:2], res.masks, used, self.prior)
-        self.pub_regions.publish(String(data=json.dumps({"t": time.time(), "regions": [
+        legend = None
+        if getattr(res, "label_map", None) is not None:
+            lview, legend = label_view(rgb, res.label_map, res.vocab)
+            if self.pub_labels_jpeg.get_subscription_count() > 0:
+                self.pub_labels_jpeg.publish(rgb_to_jpeg_msg(lview, header))
+        self.pub_regions.publish(String(data=json.dumps({"t": time.time(), "labels": legend, "regions": [
             {"label": r.label, "risk": None if j.region is None else round(float(j.region.risk), 2),
              "preferred": bool(j.region is not None and j.region.preferred), "note": j.note,
              "height_m": (round(heights[r.label].low, 2) if r.label in heights else None)}

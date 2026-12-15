@@ -100,7 +100,7 @@ constexpr int PIVOT_RISE_PCT_PER_S = 5;        // P: the rotation speed rises at
 constexpr int ROTATE_MS = 1000;                // P: the rotate channel, centre to full travel
 // The gains: pid_teensy.cpp's, tuned on blocks first (KI 0, raise KP until the speed nears the target without
 // swinging, then add KI).
-constexpr float KP = 1.0f;                     // throttle % per km/h of error
+constexpr float KP = 1.5f;                     // throttle % per km/h of error (1.0 -> 1.5 on 2026-12-14: "motor not reactive enough")
 constexpr float KI = 1.0f;                     // throttle % per km/h of error, per second
 constexpr float KD = 0.0f;                     // throttle % per km/h/s the speed changes
 constexpr float KFF = 0.0f;                    // throttle % per km/h of target, at once (feed-forward)
@@ -111,7 +111,7 @@ constexpr uint32_t NO_SPEED_STOP_MS = 8000;    // no M this long while the PID d
 constexpr float READING_MAX = 500.0f;          // an M above this is not a speed: ignored
 constexpr float DT_MIN = 0.02f, DT_MAX = 4.0f; // the time between two readings, s, as the PID uses it
 constexpr float MIN_KMH = 0.05f;               // C below this: 0
-constexpr int RISE_PCT_PER_S = 8;              // SAFE: the throttle sent rises at most this % of full per second (0 -> 20 %: 2.5 s)
+constexpr int RISE_PCT_PER_S = 15;             // SAFE: the throttle sent rises at most this % of full per second (0 -> 20 %: 1.3 s; 8 -> 15 on 2026-12-14, "not reactive enough")
 constexpr int FALL_PCT_PER_S = 60;             // ... and falls at most this fast
 constexpr int STEER_MS = 1000;                 // SAFE: steering: straight to full travel takes this long, both ways
 constexpr uint32_t GEAR_WAIT_MS = 500;         // a new direction: throttle at stop this long (and 0 km/h) first

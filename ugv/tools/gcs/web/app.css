@@ -695,7 +695,10 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
   box-shadow: 0 0 0 2px rgba(46, 230, 166, .18), 0 0 8px rgba(46, 230, 166, .8); }
 .netseg button.uplink .up { display: block; }
 .netseg button.gone { display: none !important; }
-.netseg button[data-v=rf].on { background: linear-gradient(155deg, #8ccaff, #3b82f6); color: #03172e; }
+/* Remote (left, teleoperation): the remote's own 2.4 GHz radio; lit (blue) while the remote drives */
+.act.lit .c { background: linear-gradient(155deg, #8ccaff, #3b82f6); color: #03172e; border-color: transparent;
+  box-shadow: 0 6px 20px rgba(59, 130, 246, .38); }
+#app .act.gone, #modesheet .btn.gone { display: none; }
 
 /* the gimbals: a label above each, like the stickers on the remote */
 .stick .shead, .gearsw .shead { position: absolute; left: 2px; right: 2px; top: -20px; display: flex; justify-content: space-between;
@@ -735,7 +738,7 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
   box-shadow: 0 0 0 4px rgba(59, 130, 246, .14), inset 0 -10px 24px rgba(0, 0, 0, .45), 0 8px 22px rgba(0, 0, 0, .35); }
 .rc-live .stick .knob { border-color: #60a5fa; transition: transform .15s linear; }
 .rc-live .shead b { color: #9ccaff; }
-.rc-live .shead small::after { content: " · REMOTE"; color: #9ccaff; }
+.rc-live .shead small::after { content: "REMOTE"; color: #9ccaff; }
 
 /* the mission panel hides to the right edge; then a tab brings it back, and the camera buttons show as in teleoperation */
 .ph { align-items: center; gap: 8px; }
@@ -893,3 +896,405 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
   .mode-teleop #zoompad { right: calc(var(--r) + 80px); }
   .mode-teleop #maptools { right: calc(var(--r) + 80px); }
 }
+
+/* ======================================================================================================
+   Dec 15 2026: multitouch, the rear camera window, the horn, the sticks in autonomous (override)
+   ====================================================================================================== */
+/* Multitouch: the console itself never pans or zooms, whatever the fingers do; the map, the lists and the drawers
+   scroll on their own (each is its own scroll container, so this does not reach them). */
+#app { touch-action: none; }
+#settings, #plan, #wplist, #modesheet, #log { touch-action: pan-y; }
+#app img, #app video { -webkit-touch-callout: none; -webkit-user-drag: none; }
+
+/* the horn: two see-through red circles (no label, no icon), one by each stick; it sounds only while BOTH are held.
+   See-through so the camera shows through them. A desktop: above each stick (the gear switch is beside the right
+   one there); a phone or tablet: beside each on its inner side, raised by half their height (clear of the small
+   windows and of the OVERRIDE bar); always moving with the sticks. One held: brighter, and the other pulses. */
+:root { --horn: 76px; }
+.horn { position: absolute; z-index: 26; width: var(--horn); height: var(--horn); border-radius: 50%; padding: 0; touch-action: none;
+  bottom: calc(var(--b) + var(--sy) + var(--stick) + 26px);
+  background: rgba(239, 68, 68, .13); border: 2px solid rgba(255, 96, 96, .62);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .22), inset 0 0 0 1px rgba(0, 0, 0, .16);
+  transition: transform .08s ease, background-color .1s ease, box-shadow .12s ease, border-color .1s ease; }
+#horn-r { right: calc(var(--r) + var(--sx) + (var(--stick) - var(--horn)) / 2); }
+#horn-l { left: calc(var(--l) + var(--sx) + (var(--stick) - var(--horn)) / 2); }
+.horn.held { background: rgba(239, 68, 68, .3); border-color: rgba(255, 140, 140, .95); }
+.horn.want { animation: horn-want .7s ease-in-out infinite; }
+@keyframes horn-want { 50% { border-color: #ffb0b0; box-shadow: 0 0 0 6px rgba(255, 80, 80, .32); } }
+.horn.on { transform: scale(.93); background: rgba(239, 68, 68, .58); border-color: rgba(255, 255, 255, .9); animation: none;
+  box-shadow: 0 0 0 6px rgba(255, 60, 60, .26), 0 0 24px rgba(255, 60, 60, .7); }
+.mode-auto.sticks-on:not(.plan-hidden) #horn-r { right: calc(var(--r) + var(--panel) + 12px + (var(--stick) - var(--horn)) / 2); }
+#app:not(.sticks-on) #horn-r { right: var(--r); bottom: calc(var(--b) + 4px); }
+#app:not(.sticks-on) #horn-l { left: var(--l); bottom: calc(var(--b) + 4px); }
+#app.mode-auto:not(.sticks-on):not(.plan-hidden) #horn-r { right: calc(var(--r) + var(--panel) + 12px); }
+.view-plan .horn { display: none; }
+
+/* the second small window: the rear camera, beside the swap window */
+#pip2 { position: relative; flex: none; width: var(--pip-w); height: var(--pip-h); border-radius: 14px; overflow: hidden; cursor: pointer;
+  border: 1.5px solid rgba(255, 255, 255, .6); box-shadow: var(--shadow); background: #070b11; }
+#pip2 img, #pip2 video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+#pip2 video { display: none; } #pip2 video.on { display: block; }
+#pip2 img:not([src]) { display: none; }
+#pip2 .nosig { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  color: var(--faint); pointer-events: none; }
+#pip2 .nosig svg { width: 20px; height: 20px; stroke-width: 1.5; }
+#pip2 .nosig b { font-size: 8px; letter-spacing: .14em; font-weight: 850; }
+#pip2 .tag { position: absolute; left: 7px; bottom: 5px; display: flex; align-items: center; gap: 4px; font-size: 8.5px; font-weight: 850;
+  letter-spacing: .14em; text-shadow: 0 1px 3px #000; pointer-events: none; }
+#pip2 .tag svg { width: 12px; height: 12px; }
+#pip2 .swap { position: absolute; right: 5px; top: 5px; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
+  background: rgba(0, 0, 0, .5); pointer-events: none; }
+#pip2 .swap svg { width: 13px; height: 13px; }
+.no-rear #pip2 { display: none; }
+
+/* the bottom row fits a 1280-1500 px desktop with both windows and both sticks */
+@media (max-width: 1500px) and (min-height: 521px) {   /* tablets and phones: their own sizes, below */
+  :root { --pip-w: 200px; --pip-h: 113px; }
+  .tele { min-width: 80px; } .tele .v { font-size: 21px; }
+}
+
+/* the mission panel's copy of the bottom readouts: shown where the bottom row has no room for them */
+.pnums { display: none; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.pnums div { display: flex; flex-direction: column; padding: 4px 6px; border-radius: 9px; background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--stroke); min-width: 0; }
+.pnums label { font-size: 7.5px; letter-spacing: .12em; color: var(--faint); font-weight: 850; white-space: nowrap; }
+.pnums b { font-size: 13px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- autonomous: the sticks and the gear switch are there too, to take over (override) ---------- */
+.mode-auto .stick, .mode-auto .gearsw { display: block; }
+#app:not(.sticks-on) .stick, #app:not(.sticks-on) .gearsw { display: none; }
+/* ready to take over: an amber ring (a bare touch does nothing; moving a stick or tapping a gear does) */
+.mode-auto.ov-armed .stick .base, .mode-auto.ov-armed .gearsw .gtrack { border-color: rgba(255, 181, 71, .6); }
+.mode-auto.ov-armed .shead b { color: #ffd79a; }
+/* the mission panel open: the right stick (and the bottom row, without its readouts) left of it */
+.mode-auto.sticks-on:not(.plan-hidden) #stick-r { right: calc(var(--r) + var(--panel) + 12px); }
+.mode-auto.sticks-on:not(.plan-hidden) .gearsw { right: calc(var(--r) + var(--panel) + 12px + var(--stick) + 14px); }
+.mode-auto.sticks-on:not(.plan-hidden) .tgroup { display: none; }
+.mode-auto.sticks-on:not(.plan-hidden) .pnums { display: grid; }
+.mode-auto.sticks-on:not(.plan-hidden) #bottom, .mode-auto.sticks-on:not(.plan-hidden) #toasts,
+.mode-auto.sticks-on:not(.plan-hidden) #override { left: calc((100% + var(--sx) - var(--panel) - 12px) / 2); }
+/* the panel hidden: the sticks in their corners as in teleoperation; the MISSION tab above the right stick */
+.mode-auto.sticks-on.plan-hidden #plan-tab { bottom: calc(var(--b) + var(--sy) + var(--stick) + 26px + var(--horn) + 12px); }
+
+/* the override banner: one row at the bottom, above the small windows, clear of the road ahead */
+#override { position: absolute; left: 50%; bottom: calc(var(--b) + var(--pip-h) + 10px); transform: translateX(-50%); z-index: 70;
+  display: none; align-items: center; gap: 10px; height: 48px; padding: 0 6px 0 7px; border-radius: 14px; white-space: nowrap;
+  background: rgba(46, 30, 4, .92); border: 1.5px solid rgba(255, 181, 71, .75); box-shadow: 0 12px 34px rgba(0, 0, 0, .5); }
+.overriding #override { display: flex; animation: ov-in .22s ease both; }
+@keyframes ov-in { from { opacity: 0; transform: translate(-50%, 6px) scale(.97); } to { opacity: 1; transform: translate(-50%, 0); } }
+.ov-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; background: rgba(255, 181, 71, .2); color: var(--warn); }
+.ov-t { min-width: 0; display: flex; flex-direction: column; }
+.ov-t b { font-size: 12px; letter-spacing: .12em; font-weight: 900; color: #ffd79a; }
+.ov-t > span { font-size: 10.5px; color: var(--muted); font-weight: 650; max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
+.ov-time { font-size: 16px; font-weight: 800; color: #ffd79a; min-width: 3.4ch; text-align: right; }
+#ov-resume { height: 36px; padding: 0 12px; flex: none; }
+.overriding #toasts { bottom: calc(var(--b) + var(--pip-h) + 68px); }
+/* why the operator took over: in the RESUME slide-to-confirm */
+.ov-why { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }
+.ov-why > span { flex-basis: 100%; font-size: 9px; letter-spacing: .14em; font-weight: 850; color: var(--faint); }
+.ov-why button { height: 30px; padding: 0 11px; border-radius: 999px; font-size: 11.5px; font-weight: 750; color: var(--text);
+  background: rgba(255, 255, 255, .08); border: 1px solid var(--stroke-strong); }
+.ov-why button.on { background: var(--warn); color: #2b1a00; border-color: transparent; }
+#ov-note { flex: 1 1 100%; height: 32px; margin-top: 2px; padding: 0 11px; border-radius: 10px; border: 1px solid var(--stroke-strong);
+  background: rgba(0, 0, 0, .3); color: var(--text); font: inherit; font-size: 12px; font-weight: 600; outline: 0;
+  -webkit-user-select: text; user-select: text; }
+#ov-note:focus { border-color: var(--warn); }
+
+/* tablets (touch, taller than a phone): the bottom row fits between the sticks; in autonomous with the panel open
+   the gear switch moves from the top-right corner (under the panel) to the panel's left, the map buttons beside it */
+@media (pointer: coarse) and (min-height: 521px) {
+  :root { --pip-w: 200px; --pip-h: 113px; --horn: 84px; }
+  .horn { bottom: calc(var(--b) + var(--sy) + var(--stick) - var(--horn) / 2); }
+  #horn-r { right: calc(var(--r) + var(--sx) + var(--stick) + 10px); }
+  #horn-l { left: calc(var(--l) + var(--sx) + var(--stick) + 10px); }
+  .mode-auto.sticks-on:not(.plan-hidden) #horn-r { right: calc(var(--r) + var(--panel) + 12px + var(--stick) + 10px); }
+  .mode-auto.sticks-on.plan-hidden #plan-tab { bottom: calc(var(--b) + var(--sy) + var(--stick) + 24px); }
+  .tele { min-width: 72px; } .tele .v { font-size: 20px; }
+  .mode-auto.sticks-on:not(.plan-hidden) .gearsw { right: calc(var(--r) + var(--panel) + 12px); }
+  .mode-auto.sticks-on:not(.plan-hidden) #maptools,
+  .mode-auto.sticks-on:not(.plan-hidden) #zoompad { right: calc(var(--r) + var(--panel) + 12px + 72px); }
+  .mode-auto.sticks-on.plan-hidden #maptools, .mode-auto.sticks-on.plan-hidden #zoompad { right: calc(var(--r) + 80px); }
+}
+
+/* phones held sideways: the same, at their size */
+@media (max-height: 520px) {
+  :root { --horn: 64px; }
+  .horn { bottom: calc(var(--b) + var(--sy) + var(--stick) - var(--horn) / 2); }
+  #horn-r { right: calc(var(--r) + var(--sx) + var(--stick) + 10px); }
+  #horn-l { left: calc(var(--l) + var(--sx) + var(--stick) + 10px); }
+  .mode-auto.sticks-on:not(.plan-hidden) #horn-r { right: calc(var(--r) + var(--panel) + 12px + var(--stick) + 10px); }
+  /* autonomous: three buttons on the left. The sticks' labels go (each stick still says FWD / STOP, L / R inside),
+     the left column is tighter: "Stop" ran into the left stick's label, the MISSION tab into the right one's
+     (the phone's screenshot, 2026-12-15) */
+  .mode-auto .stick .shead { display: none; }
+  .mode-auto #flytools { top: calc(var(--t) + 42px); gap: 3px; }
+  .mode-auto.sticks-on.plan-hidden #plan-tab b { display: none; }
+  #pip2 { border-radius: 11px; }
+  /* autonomous, the panel open: smaller windows between the sticks; the gear switch and the map buttons left of it */
+  .mode-auto.sticks-on:not(.plan-hidden) { --pip-w: 120px; --pip-h: 68px; }
+  .mode-auto.sticks-on:not(.plan-hidden) .gearsw { right: calc(var(--r) + var(--panel) + 12px); }
+  .mode-auto.sticks-on:not(.plan-hidden) #maptools,
+  .mode-auto.sticks-on:not(.plan-hidden) #zoompad { right: calc(var(--r) + var(--panel) + 12px + 58px); }
+  .mode-auto.sticks-on.plan-hidden #maptools, .mode-auto.sticks-on.plan-hidden #zoompad { right: calc(var(--r) + 64px); }
+  /* the MISSION tab (panel hidden): under the gear switch, at the right edge */
+  .mode-auto.sticks-on.plan-hidden #plan-tab { right: var(--r); height: 30px; bottom: auto;
+    top: calc(var(--t) + 68px + clamp(108px, 30vh, 132px)); }
+  .pnums b { font-size: 11.5px; }
+  /* the banner: short */
+  #override { height: 42px; gap: 7px; padding: 0 4px 0 6px; border-radius: 12px; }
+  .ov-ic { display: none; }
+  .ov-t .long, .ov-t > span { display: none; }
+  .ov-time { font-size: 14px; }
+  #ov-resume { height: 32px; padding: 0 9px; font-size: 11px; }
+  .overriding #toasts { bottom: calc(var(--b) + var(--pip-h) + 58px); }
+  .ov-why { margin-top: 6px; gap: 4px; }
+  .ov-why button { height: 28px; padding: 0 9px; font-size: 10.5px; }
+  #ov-note { height: 28px; }
+  #confirm { max-height: calc(100% - var(--t) - 46px); overflow-y: auto; }
+}
+@media (max-height: 520px) and (max-width: 760px) { :root { --pip-w: 128px; --pip-h: 72px; } }
+/* wherever the bottom row has no readouts (phones, narrow tablets), the panel shows them */
+@media (max-width: 1100px) { .mode-auto .pnums { display: grid; } }
+
+/* short phones (360-380 px high: most Android phones held sideways): the left buttons and the sticks' labels give way */
+@media (max-height: 380px) {
+  :root { --sy: 10px; --act: 36px; --horn: 60px; }
+  #flytools { top: calc(var(--t) + 42px); gap: 3px; }
+  .act span { font-size: 8.5px; }
+  .stick .shead { display: none; }
+}
+/* narrower phones (~760-880 px wide): with the mission panel open in autonomous, a narrower panel and smaller windows
+   between the sticks; the override banner at the top (the camera buttons make room for it while it shows) */
+@media (max-height: 520px) and (max-width: 879px) {
+  :root { --panel: 236px; }
+  .mode-auto.sticks-on:not(.plan-hidden) { --pip-w: 104px; --pip-h: 58px; }
+  .mode-auto.sticks-on:not(.plan-hidden) #override { bottom: auto; top: calc(var(--t) + 42px); }
+  .mode-auto.sticks-on:not(.plan-hidden).overriding #camtools,
+  .mode-auto.sticks-on:not(.plan-hidden).overriding #zoompad,
+  .mode-auto.sticks-on:not(.plan-hidden).overriding #tape { display: none; }
+  .mode-auto.sticks-on:not(.plan-hidden).overriding #toasts { bottom: calc(var(--b) + var(--pip-h) + 10px); }
+  .mode-auto.sticks-on:not(.plan-hidden).overriding #warnings { top: calc(var(--t) + 92px); }
+  .pnums label { letter-spacing: .06em; }
+}
+@media (max-height: 520px) and (max-width: 790px) { .mode-auto.sticks-on:not(.plan-hidden) { --pip-w: 96px; --pip-h: 54px; } }
+/* the mission panel on a phone (the phone's screenshot, 2026-12-15: a sideways scrollbar, Start mission below the
+   fold): nothing in it wider than it; the readouts only while a mission runs (before that they are all "-"), the
+   route's summary giving way to them on a phone; the road-type list goes (on a phone; the map's own went for all) */
+.pnums { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pnums label, .pnums b { overflow: hidden; text-overflow: ellipsis; }
+.pbtns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+.pbtns .btn { min-width: 0; overflow: hidden; }
+#plan:not(.running) .pnums { display: none !important; }
+@media (max-height: 520px) {
+  #plan { overflow-x: hidden; }
+  #plan .plegend { display: none; }
+  #plan.running .psum { display: none; }
+  .pnums div { padding: 3px 5px; }
+}
+
+/* ======================================================================================================
+   Dec 15 2026 (evening): DRONE mode (drone.js): the drone cockpit (Reverse-Engineer-Drone-SJRC-F22S2) in the console.
+   The sticks fly the drone picked (D1 / D2 in place of the link switch); FLY: its camera big (or the UGV's, the drone
+   in the second small window), take off / home / stop on the left, photo / video / gimbal on the right; PLAN and
+   SWARM: the map, a panel on the right, their tools on the left (no sticks: the drone hovers).
+   ====================================================================================================== */
+#fleet, #btn-dplan, .dstat, .dact, #dcam, .dstick, #dhud, #flymission, .dpanel, #dplantools, #dswarmtools, #dswmaptools,
+#dsheet, #osd, #mt-search, #camtools button[data-v=drone], #dset { display: none; }
+#videowrap #dvimg, #videowrap #dvrtc, #pip2 #d2img, #pip2 #d2rtc { display: none; }
+.mode-drone #fleet { display: flex; }
+.mode-drone #net { display: none; }
+.mode-drone #btn-dplan { display: flex; }
+.mode-drone .dstat { display: flex; }
+.mode-drone #st-gps, .mode-drone #st-speed, .mode-drone #st-batt, .mode-drone #st-time { display: none; }
+.mode-drone #act-start, .mode-drone #act-home, .mode-drone #act-stop, .mode-drone #act-hold, .mode-drone #act-rc { display: none; }
+.mode-drone .dact { display: flex; }
+/* (with #app: the UGV's ".mode-auto .stick" and friends must not show the drone's in AUTO) */
+#app .dstick, #app .dact, #app .dstat { display: none; }
+#app.mode-drone .dact, #app.mode-drone .dstat { display: flex; }
+.mode-drone #stick-l, .mode-drone #stick-r, .mode-drone .gearsw, .mode-drone .horn { display: none !important; }
+#app.mode-drone.dview-fly.sticks-on .dstick { display: block; }
+.mode-drone #camtools button[data-v=drone] { display: flex; }
+.mode-drone #mt-search { display: grid; }
+.mode-drone #dset { display: block; }
+#app.mode-drone.no-rear #pip2 { display: block; }                    /* the drone's or the UGV's camera, always */
+
+/* the big picture: the drone's camera (with its horizon), or the UGV's; the other one in the second small window */
+#app.mode-drone.drone-big #videowrap #video, #app.mode-drone.drone-big #videowrap #vrtc { display: none; }
+#app.mode-drone.drone-big #videowrap #dvimg[src] { display: block; }
+#app.mode-drone.drone-big #videowrap #dvrtc.on { display: block; }
+#app.mode-drone:not(.drone-big) #pip2 #v2img, #app.mode-drone:not(.drone-big) #pip2 #v2rtc { display: none; }
+#app.mode-drone:not(.drone-big) #pip2 #d2img[src] { display: block; }
+#app.mode-drone:not(.drone-big) #pip2 #d2rtc.on { display: block; }
+#osd { z-index: 2; }
+#app.mode-drone.drone-big.dview-fly #osd { display: block; }
+#videowrap.inpip #osd { display: none !important; }
+.mode-drone.drone-big #zoompad { display: none !important; }
+
+/* the toolbar: D1 | D2 | SWARM, and PLAN */
+.fleetseg button { gap: 6px; }
+.fleetseg button .dot { width: 7px; height: 7px; }
+.fleetseg button.on { box-shadow: inset 0 0 0 1.5px var(--c, var(--accent)); }
+.fleetseg button.gone { opacity: .4; }
+#btn-dplan.on { color: var(--accent); border-color: rgba(46, 230, 166, .5); }
+.stat b.w2 { min-width: 2.2ch; text-align: right; }
+
+/* the sticks: both axes, centre-sprung */
+#dstick-l { left: calc(var(--l) + var(--sx)); }
+#dstick-r { right: calc(var(--r) + var(--sx)); }
+.dstick.off .base { opacity: .45; } .dstick.off .knob { opacity: .6; }
+
+/* right edge: the drone's camera, while it is the big picture */
+#dcam { position: absolute; right: var(--r); top: calc(var(--t) + 64px); flex-direction: column; align-items: center; gap: 10px;
+  z-index: 20; width: 66px; }
+.mode-drone.dview-fly.main-video.drone-big #dcam { display: flex; }
+#d-rectime { position: absolute; right: 48px; top: 50%; transform: translateY(-50%); padding: 3px 8px; border-radius: 8px; font-size: 11px;
+  font-weight: 800; color: #fff; background: rgba(229, 72, 77, .92); white-space: nowrap; box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
+#d-rectime:empty { display: none; }
+.mode-drone.dview-fly #maptools { right: var(--r); }
+.mode-drone:not(.dview-fly) #maptools { display: none; }
+
+/* PLAN and SWARM: the map, the panel on the right, the tools on the left */
+.dpanel { position: absolute; right: var(--r); top: calc(var(--t) + 56px); bottom: var(--b); width: var(--panel); border-radius: 18px;
+  padding: 12px 13px; z-index: 20; flex-direction: column; gap: 8px; overflow-y: auto; overflow-x: hidden; touch-action: pan-y;
+  background: var(--glass-strong); border: 1px solid var(--stroke); box-shadow: var(--shadow); }
+#dswarm { bottom: auto; max-height: calc(100% - var(--t) - var(--b) - 56px); }
+.mode-drone.dview-plan #dplan, .mode-drone.dview-swarm #dswarm { display: flex; animation: slide-in .35s cubic-bezier(.2, .8, .2, 1) both; }
+.dpanel .ph span { white-space: nowrap; }
+#dwplist { flex: 1; min-height: 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 2px; touch-action: pan-y; }
+#dplantools { left: var(--l); top: calc(var(--t) + 64px); }
+.mode-drone.dview-plan #dplantools { display: flex; }
+#dswarmtools { position: absolute; left: var(--l); top: calc(var(--t) + 64px); flex-direction: column; gap: 10px; z-index: 20; }
+.mode-drone.dview-swarm #dswarmtools { display: flex; }
+#dswarmtools .act { width: calc(var(--act) + 26px); }
+#dswarmtools .act span { text-align: center; line-height: 1.15; }
+#dswmaptools { left: calc(var(--l) + var(--act) + 36px); top: calc(var(--t) + 64px); }
+.mode-drone.dview-swarm #dswmaptools { display: flex; }
+.mode-drone:not(.dview-fly) #bottom, .mode-drone:not(.dview-fly) #flytools, .mode-drone:not(.dview-fly) #tape,
+.mode-drone:not(.dview-fly) #dhud, .mode-drone:not(.dview-fly) #flymission { display: none !important; }
+.mode-drone.dview-plan #warnings, .mode-drone.dview-swarm #warnings { left: calc((100% - var(--panel) - 24px) / 2); top: calc(var(--t) + 56px); }
+.mode-drone.dview-plan #toasts, .mode-drone.dview-swarm #toasts { left: calc((100% - var(--panel) - 24px) / 2); bottom: calc(var(--b) + 10px); }
+/* the swarm panel (the drone cockpit's) */
+#dswarm .ph span { font-weight: 750; } #dswarm .ph span.ok { color: var(--accent); } #dswarm .ph span.warn { color: var(--warn); }
+#dswarm .ph span.bad { color: var(--danger); }
+.swsec { font-size: 9.5px; letter-spacing: .18em; color: var(--faint); font-weight: 850; margin-top: 4px; }
+.swdr { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; padding: 6px 8px; border-radius: 10px;
+  background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); border-left: 3px solid var(--c); cursor: pointer; margin-bottom: 4px; }
+.swdr.on { background: rgba(255, 255, 255, .09); }
+.swdr b { font-size: 11px; letter-spacing: .08em; color: var(--c); }
+.swdr .st { grid-column: 1 / -1; font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.swdr .st.bad { color: #ffb0b0; } .swdr .st.warn { color: var(--warn); }
+.swdr .vals { font-size: 11px; font-weight: 750; color: var(--text); white-space: nowrap; text-align: right; }
+.swdr .vals .bad { color: var(--danger); }
+.swdr .why { grid-column: 1 / -1; font-size: 10px; color: var(--warn); font-weight: 650; line-height: 1.3; }
+.swdirs { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-areas: ". u ." "l . r" ". d ."; gap: 7px; }
+.swdirs button { height: 62px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border-radius: 14px; background: rgba(255, 255, 255, .07); border: 1.5px solid var(--stroke); font-size: 11px; font-weight: 800;
+  color: var(--muted); transition: background .15s, border-color .15s; }
+.swdirs button svg.i { width: 26px; height: 26px; color: var(--accent); }
+.swdirs button:active { transform: scale(.95); }
+.swdirs button.on { border-color: var(--accent); background: rgba(46, 230, 166, .16); color: var(--text); }
+.swdirs button.moving { animation: swpulse 1.1s ease-in-out infinite; }
+@keyframes swpulse { 50% { box-shadow: 0 0 0 5px rgba(46, 230, 166, .25); } }
+.swdirs .d-u { grid-area: u; } .swdirs .d-l { grid-area: l; } .swdirs .d-r { grid-area: r; } .swdirs .d-d { grid-area: d; }
+.swgo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.swgo .btn { height: 46px; font-size: 13.5px; }
+.btn.danger { background: linear-gradient(155deg, #ff7b7b, #e5484d); color: #fff; border-color: transparent; }
+#dswarm .hint { margin: 0; }
+.no-swarm #fleet [data-i=swarm] { opacity: .4; }
+
+/* the map: D1 blue, D2 pink, the UGV green, each named; the drone's home blue; its waypoints blue */
+.mk-fleet { position: relative; }
+.mk-fleet svg { width: 34px; height: 34px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .7)); }
+.mk-fleet b { position: absolute; left: 25px; top: -7px; font-size: 10px; font-weight: 900; padding: 1px 5px; border-radius: 6px;
+  color: #04121f; background: var(--c); box-shadow: 0 1px 3px rgba(0, 0, 0, .5); white-space: nowrap; letter-spacing: .04em; }
+.mk-fleet.active svg { filter: drop-shadow(0 0 5px var(--c)) drop-shadow(0 2px 3px rgba(0, 0, 0, .7)); }
+.mk-ugv svg { width: 36px; height: 36px; }
+.mk-home.dhome { width: 22px; height: 22px; background: #4da3ff; color: #031a33; }
+.mk-wp.dwp { background: linear-gradient(155deg, #9fd0ff, #3b82f6); }
+.mk-wp.dwp b { color: #031a33; }
+.mk-wp.dwp.sel { background: linear-gradient(155deg, #ffd27a, #f59f00); }
+.mk-wp.dim { opacity: .75; }
+
+/* readouts on a phone (the bottom row has no room for them), the mission's line, the sheet */
+#dhud { position: absolute; top: calc(var(--t) + 72px); left: 50%; transform: translateX(-50%); z-index: 12; gap: 12px; pointer-events: none;
+  white-space: nowrap; text-shadow: 0 1px 3px #000, 0 0 3px #000; }
+#dhud span { display: flex; align-items: baseline; gap: 3px; }
+#dhud label { font-size: 8.5px; letter-spacing: .14em; font-weight: 850; color: rgba(255, 255, 255, .62); }
+#dhud b { font-size: 13px; font-weight: 800; }
+#dhud u { text-decoration: none; font-size: 9px; color: rgba(255, 255, 255, .62); font-weight: 700; }
+.confirming #dhud { display: none !important; }
+#flymission { top: calc(var(--t) + 122px); max-width: 46vw; }
+.mode-drone.dview-fly #flymission.show { display: block; }
+#dsheet { position: absolute; top: calc(var(--t) + 54px); left: calc(var(--l) + 230px); width: min(380px, 52vw); z-index: 76;
+  border-radius: 18px; padding: 10px 12px 12px; background: var(--glass-strong); border: 1px solid var(--stroke-strong);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, .55); }
+#dsheet.show { display: block; animation: pop .22s ease both; }
+#dsheet .kvrows b { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* settings: the drone part */
+#dset h4 .kv { letter-spacing: 0; margin-left: 4px; color: var(--muted); }
+#dset-port { width: 78px; height: 34px; flex: none; border-radius: 10px; border: 1px solid var(--stroke-strong); background: rgba(255, 255, 255, .06);
+  color: var(--text); font: inherit; font-size: 13px; font-weight: 750; text-align: right; padding: 0 8px; outline: 0; -webkit-user-select: text; user-select: text; }
+#dset-port:focus { border-color: var(--accent); }
+#dlog { font-family: "Ubuntu Sans Mono", ui-monospace, "Roboto Mono", monospace; font-size: 10.5px; line-height: 1.5; color: var(--muted);
+  white-space: pre-wrap; max-height: 170px; overflow-y: auto; padding: 10px 12px; margin-top: 8px; border-radius: 12px;
+  background: rgba(0, 0, 0, .35); border: 1px solid var(--stroke); -webkit-user-select: text; user-select: text; touch-action: pan-y; }
+#dlog:empty { display: none; }
+
+/* the toolbar keeps the E-STOP on 1280-1366 px screens */
+@media (max-width: 1500px) { #app.mode-drone #st-dtime { display: none; } }
+@media (max-width: 1400px) { .fleetseg button[data-i=swarm] .t { display: none; } #btn-dplan span { display: none; } }
+
+/* tablets: bigger sticks (as the UGV's), the drone's camera tools on the right edge */
+@media (pointer: coarse) and (min-height: 521px) {
+  #dcam { top: calc(var(--t) + 70px); }
+}
+
+/* phones held sideways (~760-950 x 360-450 CSS px) */
+@media (max-height: 520px) {
+  .mode-drone .dstick .shead { display: none; }
+  .fleetseg button { padding: 0 8px; }
+  .fleetseg button[data-i=swarm] .t { display: none; }
+  #btn-dplan span { display: none; }
+  #app.mode-drone #st-drc, #app.mode-drone #st-dtime { display: none; }
+  .mode-drone #flytools { top: calc(var(--t) + 42px); gap: 3px; }
+  .mode-drone #camtools button.lbl { width: 42px; }
+  .mode-drone #camtools { gap: 4px; }
+  #dcam { right: calc(var(--r) + 4px); top: calc(var(--t) + 44px); gap: 5px; width: 50px; }
+  #dcam .shutter { width: 42px; height: 42px; border-width: 2.5px; } #dcam .shutter i { width: 32px; height: 32px; }
+  #dcam .rec { width: 34px; height: 34px; }
+  #dcam .gimbal button { width: 36px; height: 22px; } #dcam .gimbal .g-mid button { width: 21px; }
+  #dcam .gimbal small { font-size: 7px; }
+  #d-rectime { right: 40px; font-size: 10px; padding: 2px 6px; }
+  .mode-drone.dview-fly #dhud { display: flex; }
+  .mode-drone #warnings { top: calc(var(--t) + 94px); }
+  #flymission { top: calc(var(--t) + 118px); font-size: 10.5px; padding: 5px 8px; }
+  .dpanel { top: calc(var(--t) + 44px); padding: 9px 10px; gap: 6px; border-radius: 14px; }
+  #dswarm { max-height: calc(100% - var(--t) - var(--b) - 44px); }
+  .dpanel .ph h3 { font-size: 11px; }
+  .swdirs { gap: 5px; } .swdirs button { height: 44px; font-size: 10px; gap: 1px; } .swdirs button svg.i { width: 20px; height: 20px; }
+  .swgo .btn { height: 38px; font-size: 12px; }
+  #dswarm .hint { display: none; }
+  #dplantools, #dswarmtools, #dswmaptools { top: calc(var(--t) + 44px); }
+  #dswarmtools { gap: 3px; }
+  #dswmaptools { left: calc(var(--l) + 74px); }
+  #dsheet { left: calc(var(--l) + 160px); max-height: calc(100% - var(--t) - 52px); overflow-y: auto; }
+}
+/* phones: the swarm's four directions in one row (the panel fits a 360 px screen with Start / Stop in view) */
+@media (max-height: 520px) {
+  .swdirs { grid-template-columns: repeat(4, 1fr); grid-template-areas: "l u d r"; }
+  .swdirs button { height: 40px; }
+  .swdr { padding: 4px 7px; margin-bottom: 3px; }
+}
+/* short phones (360-380 px high): the drone's camera column shorter, the map's search in PLAN only */
+@media (max-height: 380px) {
+  #dcam .shutter { width: 40px; height: 40px; } #dcam .shutter i { width: 30px; height: 30px; }
+  #dcam .gimbal button { height: 20px; } #dcam .gimbal small { display: none; }
+  #app.mode-drone #mt-search { display: none; }
+}
+/* narrower phones: IMX900 (the autonomy camera) leaves the camera buttons in DRONE (Settings › Camera has it) */
+@media (max-height: 520px) and (max-width: 879px) {
+  #app.mode-drone #camtools button[data-v=imx900] { display: none; }
+  #dhud { gap: 8px; }
+}
+#novideo .nv small { max-width: min(560px, 72vw); text-align: center; line-height: 1.45; }

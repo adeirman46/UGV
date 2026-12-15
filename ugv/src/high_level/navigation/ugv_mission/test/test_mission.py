@@ -657,3 +657,16 @@ def test_the_osm_api_splits_a_box_it_finds_too_big(monkeypatch):
     doc = osm.fetch_osm_api((0.0, 0.0, 0.02, 0.02), tile_deg=0.02)
     assert sizes[0] == 0.02 and sizes.count(0.01) == 4
     assert len([e for e in doc["elements"] if e["type"] == "way"]) == 1      # the same way from 4 tiles: once
+
+
+def test_route_window_starts_at_the_vehicle_and_joins_the_line_gently():
+    """2026-12-14: the GPS line 4 m beside the real road; the controller steered at it, into the verge."""
+    from ugv_mission.subgoal import blend_onto
+    win = [(float(x), 0.0, 0.0) for x in range(-2, 26, 2)]
+    out = blend_onto(win, (0.0, -4.0))
+    assert out[0][:2] == (0.0, -4.0)
+    ys = [p[1] for p in out]
+    assert all(b >= a - 1e-9 for a, b in zip(ys, ys[1:]))            # drifts back towards the line, never past
+    assert abs(out[-1][1]) < 1e-9 and ys[2] < -2.5                      # on the line only after ~20 m
+    far = blend_onto(win, (0.0, -12.0))                                 # really off the route: left as it is
+    assert far == win

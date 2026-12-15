@@ -152,6 +152,32 @@ class RoadColorModel:
         return lut[self._index(hsv)]
 
 
+GRASS_WORDS = ("grass", "lawn", "meadow", "field", "turf", "vegetation", "moss")
+
+
+def height_cost(dz, deadband_m: float = 0.03, scale_m: float = 0.35, power: float = 1.0):
+    """How far ground is off the vehicle's own level (dz, m; NaN unknown -> NaN), as a cost 0..1: 0 at the
+    vehicle's contour, rising smoothly, 1 at scale_m above or below and beyond. Not "obstacle or not": a ramp
+    costs more the higher it climbs, so the vehicle keeps to ground at its own level as long as there is some
+    (2026-12-15, LoNG's height grid: "bukan diskrit obstacle atau bukan, pilih jalan dengan kontur yang sama
+    dengan UGV")."""
+    a = np.maximum(0.0, np.abs(np.asarray(dz, float)) - deadband_m) / scale_m
+    return np.minimum(1.0, a ** power)
+
+
+def vegetation_mask(hsv: np.ndarray, min_s: int = 60, min_v: int = 35, hue: Tuple[int, int] = (30, 95)) -> np.ndarray:
+    """Saturated green (OpenCV HSV, hue 0-179): grass, leaves. A paved surface is grey even wet or mossy (low
+    saturation). 2026-12-14: SAN called the grass verges "paved road" too; this tells them apart."""
+    h, s_, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    return (h >= hue[0]) & (h <= hue[1]) & (s_ >= min_s) & (v >= min_v)
+
+
+def road_is_paved(labels: Sequence[str]) -> bool:
+    """The preferred surface is not itself vegetation (a paved / dirt / gravel road, not a grass field)."""
+    labels = [l.lower() for l in labels if l]
+    return bool(labels) and not any(w in l for l in labels for w in GRASS_WORDS)
+
+
 def points_to_pixel(P: np.ndarray, fx: float, fy: float, cx: float, cy: float, R: np.ndarray,
                     t: Sequence[float]) -> Tuple[np.ndarray, np.ndarray]:
     """3D points (N, 3) in the ground frame -> pixels (N, 2) and which are in front (R, t: optical -> ground)."""
@@ -178,12 +204,13 @@ def lidar_ground_split(P: np.ndarray, res: float = 0.25, ground_m: float = 1.0, 
     import cv2
     P = np.asarray(P, float).reshape(-1, 3)
     if not len(P):
-        return (np.zeros(0, bool), np.zeros(0, bool)) + ((np.zeros(0),) if heights else ())
+        return (np.zeros(0, bool), np.zeros(0, bool)) + ((np.zeros(0), np.zeros(0)) if heights else ())
     ij = np.floor(P[:, :2] / res).astype(int)
     ij -= ij.min(axis=0)
     w, h = ij.max(axis=0) + 1
     if w * h > 4_000_000:
-        return (np.zeros(len(P), bool), np.zeros(len(P), bool)) + ((np.zeros(len(P)),) if heights else ())
+        return (np.zeros(len(P), bool), np.zeros(len(P), bool)) + ((np.zeros(len(P)), np.zeros(len(P)))
+                                                                    if heights else ())
     cell = ij[:, 1] * w + ij[:, 0]
     order = np.lexsort((P[:, 2], cell))
     cs, zs = cell[order], P[order, 2]
@@ -194,8 +221,9 @@ def lidar_ground_split(P: np.ndarray, res: float = 0.25, ground_m: float = 1.0, 
     k = max(1, int(round(ground_m / res)))
     local = -cv2.dilate(-med.reshape(h, w), np.ones((2 * k + 1, 2 * k + 1), np.uint8)).reshape(-1)  # min filter
     hgt = P[:, 2] - local[cell]
-    if heights:                                   # and each point's height above its local ground
-        return np.abs(hgt) <= ground_band, (hgt >= min_h) & (hgt <= max_h), hgt
+    if heights:   # and each point's height above its local ground, and its CELL's surface (median) above it:
+        surf = med[cell] - local[cell]            # a bank / step lifts the whole surface, grass tufts do not
+        return np.abs(hgt) <= ground_band, (hgt >= min_h) & (hgt <= max_h), hgt, surf
     return np.abs(hgt) <= ground_band, (hgt >= min_h) & (hgt <= max_h)
 
 
@@ -378,7 +406,8 @@ class ImagePlanner:
              goal: Optional[XY] = None, far_m: float = 14.0, w_pref: float = 50.0, w_risk: float = 20.0,
              lethal_risk: float = 0.9, road_p: float = 0.5, step_m: float = 0.5, blur_cells: int = 3,
              inflate_cells: int = 1, depth_scale: bool = True, clear_m: float = 1.0,
-             prefer: Optional[np.ndarray] = None, w_prefer: float = 3.0) -> ImagePlan:
+             prefer: Optional[np.ndarray] = None, w_prefer: float = 3.0,
+             height: Optional[np.ndarray] = None, w_height: float = 30.0) -> ImagePlan:
         """ROAM's cost (leggedrobotics/roam image_planner.build_cost_map): 1 + w_risk risk + w_pref (1 - preferred),
         times the depth scale; no-go (inf): off the ground in view, risk >= lethal_risk off the road (grown by
         inflate_cells), lethal (the LiDAR's obstacles, grown by the node). Flat inside the road: across a wide one
@@ -394,6 +423,8 @@ class ImagePlanner:
         cost = 1.0 + w_pref * (1.0 - soft)
         if prefer is not None:                    # SAM's preferred surface (the road, not the grass): a mild pull
             cost = cost + w_prefer * (1.0 - np.clip(prefer.astype(np.float32), 0, 1))
+        if height is not None:                    # height_cost per cell (0..1, NaN unknown): off the vehicle's level
+            cost = cost + w_height * np.nan_to_num(height.astype(np.float32), nan=0.0)
         bad = np.zeros(pref.shape, bool)
         if risk is not None:
             r = np.clip(np.nan_to_num(risk.astype(np.float32), nan=0.0), 0, 1)
@@ -467,6 +498,7 @@ class Corridor:
     end: str                 # "length", "road ends", "obstacle (LiDAR)", "blocked", "out of view"
     score: float
     kind: str = "arc"        # "arc" | "turn+straight"
+    rough_m: float = 0.0     # how far the ground under it is off the vehicle's level, mean |dz| (m), 0 unknown
 
 
 def _integrate(h: np.ndarray, ds: float) -> Tuple[np.ndarray, np.ndarray]:
@@ -481,14 +513,22 @@ def corridors(pl: "ImagePlanner", preferred: np.ndarray, lethal: Optional[np.nda
               min_m: float = 6.0, min_turn_radius_m: float = 3.4, n: int = 21, road_min: float = 0.85,
               step_m: float = 0.25, prev_heading_deg: Optional[float] = None, turns_deg: float = 60.0,
               turn_step_deg: float = 5.0, w_length: float = 0.8, near_m: float = 2.5,
-              inner_m: Optional[float] = None, ground_road=None, stick: float = 0.15) -> List[Corridor]:
+              inner_m: Optional[float] = None, ground_road=None, stick: float = 0.15,
+              goal_deadband_deg: float = 0.0, height=None, w_flat: float = 0.6, flat_scale_m: float = 0.35,
+              flat_look_m: float = 10.0, flat_margin_m: float = 0.8, w_turn: float = 0.12,
+              flat_deadband_m: float = 0.03) -> List[Corridor]:
     """The vehicle's corridor (half_m each side of its middle: half its width and a margin) along candidate ways
     ahead: n steady turns from hard left to hard right, and turns (at twice the tightest radius) to a heading every
     turn_step_deg up to turns_deg each side, then straight on. Each goes as far as it stays on the road (preferred,
     across road_min of its width), off the no-go cells (lethal, in the image) and clear of blocked(xy) (the LiDAR,
     also close in front where the camera can't see). Best first: the one heading nearest the GPS waypoint (goal,
     base_footprint; straight on without one) that reaches far_m, less a little for turning and for changing its
-    mind (prev_heading_deg; the same heading again gets `stick` off). ground_road(xy) -> P(road) (NaN unknown) at
+    mind (prev_heading_deg; the same heading again gets `stick` off). height(xy) -> the ground's height OFF THE
+    VEHICLE'S OWN LEVEL (dz, NaN unknown; ObstacleGrid.dz_at): each corridor costs up to w_flat more for how far
+    the ground under it and flat_margin_m beside it (half weight) is off that level (height_cost with
+    flat_deadband_m / flat_scale_m), its mean and its worst stretch over its first flat_look_m: of the ways that
+    fit, the one at the vehicle's own contour wins, a ramp or a bank costs the more the higher it is, continuously
+    (2026-12-15 LoNG's height grid; before: "cari jalan yang datar dulu", "ini ada tanjakan, pilih ke kanan"). ground_road(xy) -> P(road) (NaN unknown) at
     base_footprint points: the road memory and the LiDAR's free ground, many frames together; where it knows, it
     decides, the image only where it does not (2026-12-14 "masih ga stabil": one frame's mask flipped the
     corridor from straight on to hard left). 2026-12-14: "jangan langsung ambil tengah kalau di jalan luas, bikin semacam
@@ -559,17 +599,36 @@ def corridors(pl: "ImagePlanner", preferred: np.ndarray, lethal: Optional[np.nda
         ex, ey = x[k - 1], y[k - 1]
         dirn = math.atan2(ey, ex) if math.hypot(ex, ey) > 0.5 else 0.0
         off = abs(math.atan2(math.sin(dirn - b), math.cos(dirn - b)))
+        off_score = max(0.0, off - math.radians(goal_deadband_deg))   # within the deadband: just the road
+        if goal is None:
+            off_score = 0.0                # no route: no direction to prefer, the road decides (a bend: follow it)
         head = math.degrees(h[k - 1])
-        score = off + w_length * (1.0 - length / far_m) + 0.05 * abs(head) / turns_deg
+        score = off_score + w_length * (1.0 - length / far_m) + w_turn * abs(head) / turns_deg
         if prev_heading_deg is not None:
             score += 0.1 * abs(head - prev_heading_deg) / turns_deg
             if abs(head - prev_heading_deg) < turn_step_deg / 2 and length >= min_m:
                 score -= stick                     # the way it is on: kept unless another is clearly better
         if length < min_m:
             score += 10.0
+        rough = 0.0
+        if height is not None:
+            rows = min(k, int(flat_look_m / step_m) + 1)
+            wide = np.linspace(-(half_m + flat_margin_m), half_m + flat_margin_m, len(across) + 4)
+            wt = np.where(np.abs(wide) <= half_m, 1.0, 0.6)        # beside the vehicle counts a little less
+            fx = x[:rows, None] - wide[None, :] * np.sin(h[:rows])[:, None]
+            fy = y[:rows, None] + wide[None, :] * np.cos(h[:rows])[:, None]
+            dz = np.asarray(height(np.column_stack([fx.ravel(), fy.ravel()])), float).reshape(rows, -1)
+            fin = np.isfinite(dz)
+            good = fin.sum(1) >= 3
+            if good.sum() >= 3:
+                cst = np.where(fin, height_cost(np.nan_to_num(dz), flat_deadband_m, flat_scale_m), 0.0)
+                ww = np.where(fin, wt[None, :], 0.0)
+                row = (cst * ww).sum(1)[good] / np.maximum(ww.sum(1)[good], 1e-9)
+                score += w_flat * (0.6 * float(row.mean()) + 0.4 * float(row.max()))
+                rough = float((np.abs(np.nan_to_num(dz)) * ww).sum() / max(ww.sum(), 1e-9))   # mean |dz|, m
         out.append(Corridor(kappa, head, length, np.column_stack([x[:k], y[:k]]),
                             np.column_stack([lx[:k, -1], ly[:k, -1]]), np.column_stack([lx[:k, 0], ly[:k, 0]]),
-                            math.degrees(off), end, score, kind))
+                            math.degrees(off), end, score, kind, rough))
     out.sort(key=lambda c: c.score)
     return out
 
@@ -700,6 +759,36 @@ class ObstacleGrid:
         self.grid, self.res, self.ox, self.oy = _grow(hit, self.k), res, ox, oy
         self.hit = hit                                  # as the LiDAR saw them (for drawing)
         self.cells = int(hit.sum())
+        self.height = None                              # the ground's height per cell (NaN: unknown), if given
+        self.dz = None                                  # ... relative to the vehicle's own contour (plane)
+        self.steep = None                               # steeper than the vehicle can climb
+        self.plane = None                               # (z0, slope forward, slope left, x0, y0, yaw)
+
+    def dz_at(self, x, y) -> np.ndarray:
+        """The ground's height off the vehicle's own level at odom points (NaN where unknown / outside)."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        out = np.full(np.shape(x), np.nan)
+        if self.dz is None:
+            return out
+        i = np.floor((x - self.ox) / self.res).astype(int)
+        j = np.floor((y - self.oy) / self.res).astype(int)
+        h, w = self.dz.shape
+        ok = (i >= 0) & (i < w) & (j >= 0) & (j < h)
+        out[ok] = self.dz[j[ok], i[ok]]
+        return out
+
+    def height_at(self, x, y) -> np.ndarray:
+        """The LiDAR's ground height at odom points (NaN where unknown / outside)."""
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        out = np.full(np.shape(x), np.nan)
+        if self.height is None:
+            return out
+        i = np.floor((x - self.ox) / self.res).astype(int)
+        j = np.floor((y - self.oy) / self.res).astype(int)
+        h, w = self.height.shape
+        ok = (i >= 0) & (i < w) & (j >= 0) & (j < h)
+        out[ok] = self.height[j[ok], i[ok]]
+        return out
 
     def without_hull(self, pose: Tuple[float, float, float], half_length: float, half_width: float,
                      inset: float = 0.0) -> "ObstacleGrid":
@@ -737,21 +826,48 @@ class ObstacleGrid:
         return out
 
 
+def _fill_gaps(a: np.ndarray, iters: int = 2) -> np.ndarray:
+    """NaN cells next to known ones get their neighbours' mean, iters times (the LiDAR's rings leave 0.2-0.4 m
+    gaps between them on the ground: a height grid without holes, like LoNG's)."""
+    out = a.copy()
+    for _ in range(iters):
+        nan = ~np.isfinite(out)
+        if not nan.any():
+            break
+        tot = np.zeros_like(out)
+        cnt = np.zeros_like(out)
+        for dj, di in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            sh = _shift(out, dj, di, np.nan)
+            ok = np.isfinite(sh)
+            tot += np.where(ok, sh, 0.0)
+            cnt += ok
+        fill = nan & (cnt > 0)
+        out[fill] = tot[fill] / cnt[fill]
+    return out
+
+
 def scan_obstacles(points: np.ndarray, pose: Tuple[float, float, float], res: float = 0.2, size_m: float = 24.0,
-                   min_h: float = 0.3, max_h: float = 2.4, ground_m: float = 0.8, min_points: int = 2,
+                   min_h: float = 0.22, max_h: float = 2.05, ground_m: float = 0.8, min_points: int = 2,
                    half_length: float = 1.29, half_width: float = 0.785, hull_pad: float = 0.15,
+                   side_pad: Optional[float] = None,
                    margin_m: float = 0.25, ground_z: float = 0.0, below_m: float = 0.25,
-                   max_grade: float = 0.12) -> ObstacleGrid:
-    """Obstacles from the LiDAR's latest scans alone (points: (N, 3) in odom; no memory, so nothing a mistake
-    left behind: the terrain map's ring of lethal cells round the hull, where neither sensor sees, walled the
-    vehicle in and it would not move, 2026-12-13). A cell is an obstacle where at least min_points of its points
-    stand min_h..max_h above the local ground (the lowest point within ground_m: a slope or the vehicle's tilt
-    is not an obstacle; a roof above max_h is not one either); seen free where it has points and no obstacle;
-    unknown where it has none. The vehicle's own body (hull + hull_pad) is left out.
-    Points lower than the ground could be (ground_z, the vehicle's ground, less below_m + max_grade x the
-    distance: a 12 % slope) are dropped first: on wet ground the beams bounce off the water and return mirror
-    images of trees and vehicles BELOW the surface, and taken as "the ground" they made the real surface an
-    obstacle (2026-12-13, the wet apron: red all over open concrete)."""
+                   max_grade: float = 0.12, max_slope: float = 0.47, slope_base_m: float = 0.8,
+                   object_spread_m: float = 0.15, high_surface_m: float = 0.9,
+                   plane_back_m: float = 3.5, plane_ahead_m: float = 4.5, plane_side_m: float = 1.6) -> ObstacleGrid:
+    """The LiDAR's latest scans (points: (N, 3) in odom; no memory, so nothing a mistake left behind) as OBJECTS
+    and TERRAIN (2026-12-15, LoNG's height grid: "bukan diskrit obstacle atau bukan berdasarkan ketinggian").
+
+    Objects (hard: the path does not cross them): a cell where at least min_points of its points stand min_h..
+    max_h above the local ground (the lowest cell within ground_m) AND something stands IN the cell (its points
+    spread object_spread_m or more: a post, a wall, a person, a vehicle's side, a step's face), or its surface
+    lies high_surface_m or more above the local ground (a car's roof, low branches with no ground under them).
+    Terrain: everything else with points, raised or not: a bank, a ramp, a berm, a slab's top. Its height is kept
+    RELATIVE TO THE VEHICLE'S OWN CONTOUR (dz): a plane fitted to the ground just ahead of and behind the vehicle,
+    along its own track (plane_*), so a road that climbs evenly is level and a bank beside it is not. height_cost
+    turns dz into a smooth cost the planners add up: the vehicle keeps to ground at its own level where there is
+    some. Only what it physically cannot climb stays hard: steeper than max_slope (0.47 = 25 deg).
+    The vehicle's own body (hull + hull_pad, side_pad at the sides) is left out; points lower than the ground
+    could be (wet-ground mirror images) are dropped first (2026-12-13)."""
     x0, y0, yaw = pose
     n = int(round(size_m / res))
     ox, oy = x0 - n * res / 2.0, y0 - n * res / 2.0
@@ -759,35 +875,86 @@ def scan_obstacles(points: np.ndarray, pose: Tuple[float, float, float], res: fl
     c, s = math.cos(yaw), math.sin(yaw)
     dx, dy = P[:, 0] - x0, P[:, 1] - y0
     f, l = dx * c + dy * s, -dx * s + dy * c
-    keep = ~((np.abs(f) < half_length + hull_pad) & (np.abs(l) < half_width + hull_pad))
+    keep = ~((np.abs(f) < half_length + hull_pad) & (np.abs(l) < half_width + (hull_pad if side_pad is None
+                                                                               else side_pad)))
     keep &= P[:, 2] >= ground_z - below_m - max_grade * np.hypot(f, l)
     P = P[keep]
     i = np.floor((P[:, 0] - ox) / res).astype(int)
     j = np.floor((P[:, 1] - oy) / res).astype(int)
     ok = (i >= 0) & (i < n) & (j >= 0) & (j < n)
     P, k = P[ok], (j[ok] * n + i[ok])
-    # Each cell's ground candidate: the MEDIAN of its points, not the lowest (a few mirror points on wet
-    # ground pull a minimum down); the lowest of those within ground_m is the local ground (a post's own cell
-    # has a high median, the cells round it set the ground).
-    zmin = np.full(n * n, np.inf)
+    # Per cell: its own ground (the 25th percentile of its heights: a post's cell still shows the ground round
+    # the post), its median (the local ground below is the lowest MEDIAN near: a few mirror points on wet ground
+    # pull a minimum down, 2026-12-13) and its spread (10th..90th percentile: something standing in it).
+    own = np.full(n * n, np.nan)
+    med = np.full(n * n, np.inf)
+    spread = np.zeros(n * n)
     if len(k):
         order = np.lexsort((P[:, 2], k))
         ks, zs = k[order], P[order, 2]
         cells, start, count = np.unique(ks, return_index=True, return_counts=True)
-        zmin[cells] = zs[start + count // 2]
-    zmin = zmin.reshape(n, n)
+        own[cells] = zs[start + count // 4]
+        med[cells] = zs[start + count // 2]
+        spread[cells] = zs[start + np.minimum(count - 1, (count * 9) // 10)] - zs[start + count // 10]
+    own, med, spread = own.reshape(n, n), med.reshape(n, n), spread.reshape(n, n)
     g = max(1, int(round(ground_m / res)))
-    ground = zmin.copy()
+    ground = med.copy()
     for dj in range(-g, g + 1):
         for di in range(-g, g + 1):
             if di or dj:
-                ground = np.minimum(ground, _shift(zmin, dj, di, np.inf))
+                ground = np.minimum(ground, _shift(med, dj, di, np.inf))
     h = P[:, 2] - ground.reshape(-1)[k]
     band = (h >= min_h) & (h <= max_h)
     count = np.bincount(k[band], minlength=n * n).reshape(n, n)
-    data = np.where(np.isfinite(zmin), 0, -1).astype(np.int16)
-    data[count >= min_points] = 100
-    return ObstacleGrid(data.ravel(), n, n, res, ox, oy, lethal=100, margin_m=margin_m)
+    seen = np.isfinite(med)
+    with np.errstate(invalid="ignore"):
+        raised = own - ground                                     # the cell's surface above the local ground
+        objects = (count >= min_points) & ((spread >= object_spread_m) | (raised >= high_surface_m))
+        terrain = seen & ~objects & ~(raised >= high_surface_m)
+    height = np.where(terrain, own, np.nan)
+    # The vehicle's own contour: the ground ahead of and behind it, along its track (not beside it: a bank there
+    # would tilt it), as a plane z0 + a f + b l; a horizontal one where too little is seen.
+    jj, ii = np.mgrid[0:n, 0:n]
+    cx_, cy_ = ox + (ii + 0.5) * res - x0, oy + (jj + 0.5) * res - y0
+    cf, cl = cx_ * c + cy_ * s, -cx_ * s + cy_ * c
+    track = terrain & (np.abs(cl) <= plane_side_m) & (cf >= -plane_back_m) & (cf <= plane_ahead_m) \
+        & (np.abs(cf) >= half_length + hull_pad)
+    z0, a_, b_ = float(np.nanmedian(height[track])) if track.any() else ground_z, 0.0, 0.0
+    if track.sum() >= 12:
+        A = np.column_stack([np.ones(int(track.sum())), cf[track], cl[track]])
+        zt = height[track]
+        use = np.ones(len(zt), bool)
+        for _ in range(2):                                        # least squares, the outliers out once
+            sol, *_ = np.linalg.lstsq(A[use], zt[use], rcond=None)
+            res_ = np.abs(A @ sol - zt)
+            use = res_ < max(0.06, 2.5 * float(np.median(res_)))
+            if use.sum() < 12:
+                break
+        z0, a_, b_ = float(sol[0]), float(np.clip(sol[1], -0.35, 0.35)), float(np.clip(sol[2], -0.35, 0.35))
+    elif not track.any():
+        near = terrain & (np.hypot(cf, cl) < 5.0)
+        if near.any():
+            z0 = float(np.nanmedian(height[near]))
+    dz = height - (z0 + a_ * cf + b_ * cl)
+    # What it cannot climb (the physical limit only; below it the height cost decides)
+    steep = np.zeros((n, n), bool)
+    if max_slope > 0:
+        kk = max(1, int(round(slope_base_m / (2 * res))))
+        gx = (_shift(height, 0, -kk, np.nan) - _shift(height, 0, kk, np.nan)) / (2 * kk * res)
+        gy = (_shift(height, -kk, 0, np.nan) - _shift(height, kk, 0, np.nan)) / (2 * kk * res)
+        with np.errstate(invalid="ignore"):
+            slope = np.hypot(np.nan_to_num(gx), np.nan_to_num(gy))
+            steep = np.isfinite(height) & (np.isfinite(gx) | np.isfinite(gy)) & (slope > max_slope)
+    data = np.where(seen, 0, -1).astype(np.int16)
+    data[objects | steep] = 100
+    og = ObstacleGrid(data.ravel(), n, n, res, ox, oy, lethal=100, margin_m=margin_m)
+    filled = _fill_gaps(np.where(steep | objects, np.nan, height))     # the rings' gaps, not objects' cells
+    filled[objects | steep] = np.nan
+    og.height = filled
+    og.dz = filled - (z0 + a_ * cf + b_ * cl)
+    og.steep = steep
+    og.plane = (z0, a_, b_, x0, y0, yaw)
+    return og
 
 
 # ── the path down the road ──────────────────────────────────────────────────
@@ -870,13 +1037,15 @@ def _steer_clear(obstacles: Optional[ObstacleGrid], mem: Optional[RoadMemory], x
     return fallback
 
 
-def _outline_hits(obstacles: Optional[ObstacleGrid], x: float, y: float, h: float, prm: PathParams) -> bool:
-    """Would the vehicle's outline at (x, y, h) touch a (grown) obstacle? Its rear, middle and front, across."""
+def _outline_hits(obstacles: Optional[ObstacleGrid], x: float, y: float, h: float, prm: PathParams,
+                  rear: bool = True) -> bool:
+    """Would the vehicle's outline at (x, y, h) touch a (grown) obstacle? Its rear, middle and front, across
+    (rear False: middle and front only)."""
     if obstacles is None:
         return False
     c, s = math.cos(h), math.sin(h)
     across = np.arange(-prm.half_width_m, prm.half_width_m + 1e-9, obstacles.res)
-    for along in (-prm.half_length_m, 0.0, prm.half_length_m):
+    for along in ((-prm.half_length_m, 0.0, prm.half_length_m) if rear else (0.0, prm.half_length_m)):
         px, py = x + along * c, y + along * s
         if obstacles.blocked(px - across * s, py + across * c).any():
             return True
@@ -1018,7 +1187,7 @@ def pivot_room(obstacles: ObstacleGrid, x: float, y: float, prm: PathParams) -> 
 def free_way(obstacles: ObstacleGrid, pose: Tuple[float, float, float], goal: Optional[XY],
              prm: PathParams = PathParams(), prev_yaw: Optional[float] = None, step_deg: float = 10.0,
              min_m: float = 5.0, max_m: float = 8.0, min_seen: float = 0.6,
-             pivot_deg: float = 35.0) -> Optional[FreeWay]:
+             pivot_deg: float = 35.0, w_height: float = 2.0, max_height_cost: float = 0.6) -> Optional[FreeWay]:
     """The way out the LiDAR sees when the camera sees none (it looks ahead only; the LiDAR all round): the
     direction, all round the vehicle, whose straight corridor keeps the vehicle's outline clear of obstacles
     for at least min_m, over ground the LiDAR saw free (min_seen of it, past the first 1.5 m, which the hull
@@ -1047,6 +1216,13 @@ def free_way(obstacles: ObstacleGrid, pose: Tuple[float, float, float], goal: Op
         if d.size and obstacles.seen_free(x + d * math.cos(yaw), y + d * math.sin(yaw)).mean() < min_seen:
             continue
         key = abs(turn) if g_yaw is None else abs(_wrap(yaw - g_yaw)) + 0.3 * abs(turn)
+        if getattr(obstacles, "dz", None) is not None and d.size:   # off the vehicle's level: up a bank, no
+            hc = height_cost(obstacles.dz_at(x + d * math.cos(yaw), y + d * math.sin(yaw)))
+            if np.isfinite(hc).any():
+                mc = float(np.nanmean(hc))
+                if mc > max_height_cost:
+                    continue
+                key += w_height * mc
         if prev_yaw is not None and abs(_wrap(yaw - prev_yaw)) < math.radians(15.0):
             key -= 0.35
         if key < best_key:
@@ -1063,13 +1239,140 @@ def straight_path(pose: Tuple[float, float, float], yaw: float, length_m: float,
     return [(x + i * step_m * math.cos(yaw), y + i * step_m * math.sin(yaw), yaw) for i in range(k + 1)]
 
 
+# ── keeping to the camera's road through a bad moment (2026-12-15 "tidak tiba-tiba ganti ke GPS mode") ─────
+
+def path_length(pts) -> float:
+    return float(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])))
+
+
+def trim_to_vehicle(pts, pose: Tuple[float, float, float], max_off_m: float = 1.5,
+                    max_yaw_deg: float = 60.0) -> Optional[list]:
+    """A path planned a moment ago (odom poses), from where the vehicle is now on: what is behind it dropped.
+    None when the vehicle is no longer on it: further off it than max_off_m, or turned more than max_yaw_deg
+    away from it (it pivoted, it took another way)."""
+    if len(pts) < 2:
+        return None
+    xy = np.array([(p[0], p[1]) for p in pts], float)
+    d = np.hypot(xy[:, 0] - pose[0], xy[:, 1] - pose[1])
+    i = int(np.argmin(d))
+    if d[i] > max_off_m:
+        return None
+    j = min(i + 1, len(pts) - 1)
+    a = pts[max(j - 1, 0)]
+    b = pts[j]
+    if math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6:
+        yaw = math.atan2(b[1] - a[1], b[0] - a[0])
+        if abs(math.atan2(math.sin(yaw - pose[2]), math.cos(yaw - pose[2]))) > math.radians(max_yaw_deg):
+            return None
+    out = list(pts[i:])
+    return out if len(out) >= 2 else None
+
+
+def band_share(mask: np.ndarray, top: float = 0.55, side: float = 0.2) -> float:
+    """How much of the band of the image right ahead of the vehicle (the bottom rows from top on, the middle
+    without side on each side) is road."""
+    h, w = mask.shape[:2]
+    band = mask[int(h * top):, int(w * side): max(int(w * side) + 1, int(w * (1.0 - side)))]
+    return float((band > 0).mean()) if band.size else 0.0
+
+
+class ShareWatch:
+    """A frame whose road suddenly shrinks to less than drop x the usual share in the band ahead is a bad frame,
+    not a new road: a shadow, the sun in the lens, a frame the segmentation missed (2026-12-14 "segmentasi hilang
+    2"). Up to max_skip in a row are left out (the road memory, the colour model's lessons, the plan keep the
+    last good one); a change that lasts is the scene itself (a turn, the road ends): taken."""
+
+    def __init__(self, drop: float = 0.4, min_usual: float = 0.15, max_skip: int = 2, alpha: float = 0.25):
+        self.drop, self.min_usual, self.max_skip, self.alpha = drop, min_usual, max_skip, alpha
+        self.usual: Optional[float] = None
+        self.skipped = 0
+        self.ignored = 0
+
+    def ok(self, share: float) -> bool:
+        if self.usual is None:
+            self.usual = share
+            return True
+        if self.usual >= self.min_usual and share < self.drop * self.usual and self.skipped < self.max_skip:
+            self.skipped += 1
+            self.ignored += 1
+            return False
+        if self.skipped >= self.max_skip:            # it lasted: the scene changed
+            self.usual = share
+        else:
+            self.usual = (1.0 - self.alpha) * self.usual + self.alpha * share
+        self.skipped = 0
+        return True
+
+
+class PathArbiter:
+    """Which path goes out each tick (2026-12-14: 22 switches camera <-> GPS route in 10 min, each one a brake
+    and a jump of the path).
+
+    - "camera": the camera's path this tick, usable (long enough, not heading away from the route);
+    - "held": none this tick, but the last usable one is at most hold_s old: that one, from where the vehicle is
+      (the caller trims it and cuts it at the LiDAR's obstacles now; too short then: held_failed());
+    - "fallback": the GPS route / the LiDAR's way out, only after fallback_after_s without a usable camera path;
+      back to the camera after return_s of usable ones in a row (one good frame is not the road back);
+    - "wait": in between: the camera's short path (cut before something) or none: the mission stops and waits.
+    """
+
+    def __init__(self, hold_s: float = 3.0, fallback_after_s: float = 2.0, return_s: float = 0.6):
+        self.hold_s, self.fallback_after_s, self.return_s = hold_s, fallback_after_s, return_s
+        self.src: Optional[str] = None           # what went out last: camera / held / route / lidar / wait
+        self.t_ok = -math.inf                    # the last tick with a usable camera path
+        self.ok_since: Optional[float] = None    # usable camera paths in a row since
+        self.good = None                         # (plan time, odom poses): the last usable camera path, uncut
+
+    def on_fallback(self) -> bool:
+        return self.src in ("route", "lidar")
+
+    def step(self, now: float, usable: bool, pts=None, plan_t: Optional[float] = None) -> str:
+        if usable:
+            self.t_ok = now
+            if self.ok_since is None:
+                self.ok_since = now
+            if pts is not None:
+                self.good = (now if plan_t is None else plan_t, list(pts))
+        else:
+            self.ok_since = None
+        if usable and (not self.on_fallback() or now - self.ok_since >= self.return_s):
+            return "camera"
+        if not self.on_fallback() and self.good is not None and now - self.good[0] <= self.hold_s:
+            return "held"
+        return self.held_failed(now)
+
+    def held_failed(self, now: float) -> str:
+        return "fallback" if (self.on_fallback() or now - self.t_ok >= self.fallback_after_s) else "wait"
+
+    def without_camera_s(self, now: float) -> float:
+        return now - self.t_ok
+
+
+def _height_rgb(dz: np.ndarray) -> np.ndarray:
+    """LoNG's height grid: grey at the vehicle's level, green deepening the higher, blue the lower (RGB)."""
+    a = np.clip((np.abs(dz) - 0.04) / 0.45, 0.0, 1.0)[..., None]
+    grey = np.array([128, 128, 134], float)
+    up_l, up_d = np.array([175, 225, 165], float), np.array([20, 105, 45], float)
+    dn_l, dn_d = np.array([170, 200, 240], float), np.array([30, 65, 165], float)
+    up = up_l * (1 - a) + up_d * a
+    dn = dn_l * (1 - a) + dn_d * a
+    out = np.where((dz >= 0.04)[..., None], up, np.where((dz <= -0.04)[..., None], dn, grey))
+    return out.astype(np.uint8)
+
+
+ROAD_NO_HEIGHT = ((88, 88, 96), (48, 48, 54))   # hatched grey: road to the camera, no height from the LiDAR
+
+
 def render_bev(mem: RoadMemory, obstacles: Optional[ObstacleGrid], pose: Tuple[float, float, float],
                size: Tuple[int, int] = (420, 540), ahead: Tuple[float, float] = (-3.0, 18.0),
                side_m: float = 12.0) -> Tuple[np.ndarray, callable]:
     """What the path is planned on, from above, the vehicle pointing up: an (h, w, 3) RGB picture and a function
-    odom (x, y) -> pixel (u, v) to draw on it. Dark: not seen; teal: ground the LiDAR saw free (all round, also
-    where the camera does not look); grey: seen by the camera, not road; green: road (the camera); orange:
-    blocked by the camera (SAM risk); red: obstacles in the terrain costmap (grown by the margin)."""
+    odom (x, y) -> pixel (u, v) to draw on it. LoNG's height grid (2026-12-15): the LiDAR's ground grey at the
+    vehicle's own level, green the higher, blue the lower; red: objects (grown by the margin); brown: too steep to
+    climb; the camera's road as a white outline (hatched grey where the LiDAR has no height: right in front of the
+    bumper the hull hides the ground from the LiDAR on the rear hoop; 2026-12-15 the dim green that was there read
+    as "much higher", or as the vehicle itself); orange: blocked
+    by the camera (segmentation risk); dark: not seen."""
     h, w = size
     x0, yaw = (pose[0], pose[1]), pose[2]
     fwd = np.linspace(ahead[1], ahead[0], h)[:, None]           # rows: far (top) to behind (bottom)
@@ -1080,14 +1383,29 @@ def render_bev(mem: RoadMemory, obstacles: Optional[ObstacleGrid], pose: Tuple[f
     r, b = mem.sample(X, Y)
     img = np.empty((h, w, 3), np.uint8)
     img[:] = (28, 28, 32)
-    if obstacles is not None:
-        img[obstacles.seen_free(X, Y)] = (30, 85, 90)
     seen = ~np.isnan(r)
-    img[seen] = (70, 70, 74)
-    img[seen & (np.nan_to_num(r) >= 0.5)] = (60, 150, 70)
+    road = seen & (np.nan_to_num(r) >= 0.5)
+    hatch = ((np.arange(h)[:, None] + np.arange(w)[None, :]) % 6) < 2
+    unknown = np.where(hatch[..., None], np.array(ROAD_NO_HEIGHT[0], np.uint8), np.array(ROAD_NO_HEIGHT[1], np.uint8))
+    img[road] = unknown[road]                                   # the camera's road where the LiDAR has no height
+    if obstacles is not None:
+        if getattr(obstacles, "dz", None) is not None:
+            DZ = obstacles.dz_at(X, Y)
+            known = np.isfinite(DZ)
+            img[known] = _height_rgb(DZ[known])
+        elif getattr(obstacles, "free", None) is not None:   # no heights (the costmap): free / road as before
+            img[obstacles.seen_free(X, Y)] = (30, 85, 90)
+            img[road] = unknown[road]
+    edge = np.zeros((h, w), bool)                               # the camera's road: its outline
+    edge[:, 1:] |= road[:, 1:] != road[:, :-1]
+    edge[1:, :] |= road[1:, :] != road[:-1, :]
+    img[edge] = (235, 235, 235)
     img[seen & (b >= 0.5)] = (230, 140, 30)
     if obstacles is not None:
         img[obstacles.blocked(X, Y)] = (210, 40, 40)
+        st = getattr(obstacles, "steep", None)
+        if st is not None and st.any():
+            img[obstacles._look(st, X, Y)] = (150, 85, 35)
     du = (w - 1) / (2 * side_m)
     dv = (h - 1) / (ahead[1] - ahead[0])
 
@@ -1097,6 +1415,42 @@ def render_bev(mem: RoadMemory, obstacles: Optional[ObstacleGrid], pose: Tuple[f
         l = -dx * s + dy * c
         return (side_m - l) * du, (ahead[1] - f) * dv
     return img, to_px
+
+
+def route_direction_goal(route: Sequence[XY], here: XY, ahead_m: float, end_m: float = 6.0) -> Optional[XY]:
+    """Where to head: the ROUTE'S direction, not the way to a GPS point. The vehicle is projected onto the route
+    line; the route from there to ahead_m along it gives a vector; the goal is the vehicle plus that vector. A
+    sideways offset (GPS ~2-3 m, an OSM line a few metres off the real road) then changes nothing: on a straight
+    road it says "straight along it", before a junction it turns towards the right branch. 2026-12-14: the old
+    goal (the bearing from the raw GPS fix to a route point 15 m ahead) pointed 15-24 deg off a straight road and
+    the corridor steered into the verge ("jangan saklek sama koordinat gps, yang penting dia menyesuaikan").
+    Within end_m of the route's end: the end itself (arriving is about the point)."""
+    if len(route) < 2:
+        return None
+    best = (math.inf, 0, 0.0)
+    for k, (a, b) in enumerate(zip(route, route[1:])):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dy * dy
+        f = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((here[0] - a[0]) * dx + (here[1] - a[1]) * dy) / L2))
+        d = math.hypot(a[0] + f * dx - here[0], a[1] + f * dy - here[1])
+        if d < best[0]:
+            best = (d, k, f)
+    _, k, f = best
+    a, b = route[k], route[k + 1]
+    p0 = (a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]))
+    left, pt, p1 = ahead_m, p0, None
+    for q in route[k + 1:]:
+        seg = math.hypot(q[0] - pt[0], q[1] - pt[1])
+        if seg >= left and seg > 0:
+            p1 = (pt[0] + left / seg * (q[0] - pt[0]), pt[1] + left / seg * (q[1] - pt[1]))
+            break
+        left -= seg
+        pt = q
+    if p1 is None:                                    # less than ahead_m of route left
+        if ahead_m - left < end_m:
+            return tuple(route[-1])
+        p1 = tuple(route[-1])
+    return (here[0] + p1[0] - p0[0], here[1] + p1[1] - p0[1])
 
 
 def goal_along(route: Sequence[XY], here: XY, ahead_m: float) -> Optional[XY]:

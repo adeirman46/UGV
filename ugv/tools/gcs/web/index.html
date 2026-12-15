@@ -10,17 +10,22 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <linearGradient id="g-logo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4dfcc0"/><stop offset="1" stop-color="#1596b8"/></linearGradient>
+    <radialGradient id="ug-bg" cx="50%" cy="38%" r="72%"><stop offset="0" stop-color="#16394f"/><stop offset=".5" stop-color="#0b1c2a"/><stop offset="1" stop-color="#04080d"/></radialGradient>
+    <linearGradient id="ug-body" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7affd6"/><stop offset=".5" stop-color="#2ee6a6"/><stop offset="1" stop-color="#14a3c2"/></linearGradient>
+    <linearGradient id="ug-track" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#28d6a0"/><stop offset="1" stop-color="#0d7590"/></linearGradient>
+    <radialGradient id="ug-glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#2ee6a6" stop-opacity=".42"/><stop offset="1" stop-color="#2ee6a6" stop-opacity="0"/></radialGradient>
   </defs>
-  <symbol id="i-logo" viewBox="0 0 64 64">
-    <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#g-logo)"/>
-    <g fill="none" stroke="#03251a" stroke-width="3.4" stroke-linecap="round">
-      <path d="M23 18l18 13M41 18L23 31"/>
-      <circle cx="20" cy="16" r="6"/><circle cx="44" cy="16" r="6"/><circle cx="20" cy="33" r="6"/><circle cx="44" cy="33" r="6"/>
-    </g>
-    <rect x="27.5" y="20" width="9" height="9" rx="2.5" fill="#03251a"/>
-    <path d="M13 44h38l-4 7H17z" fill="#03251a"/>
-    <g fill="url(#g-logo)" stroke="#03251a" stroke-width="2.6"><circle cx="21" cy="52" r="4"/><circle cx="32" cy="52" r="4"/><circle cx="43" cy="52" r="4"/></g>
+  <!-- the app's mark (ugv/tools/android/icon/ugv_icon.svg, the APK's icon): a tracked UGV, its LiDAR, its radio -->
+  <symbol id="i-logo" viewBox="8 8 92 92">
+    <rect x="8" y="8" width="92" height="92" rx="22" fill="url(#ug-bg)"/>
+    <ellipse cx="54" cy="79" rx="29" ry="4.6" fill="url(#ug-glow)"/>
+    <g fill="none" stroke="url(#ug-body)" stroke-width="3.2" stroke-linecap="round">
+      <path d="M48.1 27.8A8.5 8.5 0 0 1 54.2 33.9"/><path d="M49.8 21.9A14.6 14.6 0 0 1 60.1 32.2"/></g>
+    <rect x="44.6" y="38.5" width="3.2" height="13.5" rx="1.1" fill="url(#ug-body)"/>
+    <rect x="39.8" y="33.2" width="12.8" height="7" rx="2.4" fill="url(#ug-body)"/>
+    <path d="M30.5 60.2 L34.6 53.1 Q35.8 51.2 38.1 51.2 L65.6 51.2 Q67.6 51.2 69.2 52.5 L78.2 60.2 Z" fill="url(#ug-body)"/>
+    <rect x="27.5" y="62.2" width="53" height="16.2" rx="8.1" fill="url(#ug-track)"/>
+    <g fill="#0b1c2a"><circle cx="35.6" cy="70.3" r="4.7"/><circle cx="47.2" cy="70.3" r="4.7"/><circle cx="60.8" cy="70.3" r="4.7"/><circle cx="72.4" cy="70.3" r="4.7"/></g>
   </symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.9" y="5" width="3.6" height="14" rx="1.2"/></symbol>
@@ -62,6 +67,21 @@
   <symbol id="i-near" viewBox="0 0 24 24"><path d="M12 21v-8.5"/><path d="M7 5.5c0 4 2.2 7 5 7s5-3 5-7l-2.6 2.2L12 3.5 9.6 7.7z"/><path d="M12 18c-2.4 0-4.3-1.2-5-3M12 18c2.4 0 4.3-1.2 5-3"/></symbol>
   <symbol id="i-far" viewBox="0 0 24 24"><path d="M2.5 19.5 9 9l3.6 5.8 2.2-3.3 6.7 8z"/><circle cx="17.5" cy="5.5" r="1.8"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 40 40"><path d="M20 3.5 32.5 34 20 26.8 7.5 34z" fill="#2ee6a6" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></symbol>
+  <!-- DRONE mode (drone.js): the drone cockpit's symbols; drone 1 blue, drone 2 pink on the map (the UGV green) -->
+  <symbol id="i-arrow2" viewBox="0 0 40 40"><path d="M20 3.5 32.5 34 20 26.8 7.5 34z" fill="#4da3ff" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-arrow3" viewBox="0 0 40 40"><path d="M20 3.5 32.5 34 20 26.8 7.5 34z" fill="#ff7eb6" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-drone" viewBox="0 0 24 24"><path d="M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8"/><circle cx="6.2" cy="6.2" r="3.2"/><circle cx="17.8" cy="6.2" r="3.2"/><circle cx="6.2" cy="17.8" r="3.2"/><circle cx="17.8" cy="17.8" r="3.2"/><rect x="9.8" y="9.8" width="4.4" height="4.4" rx="1.2"/></symbol>
+  <symbol id="i-takeoff" viewBox="0 0 24 24"><path d="M12 17V4M6.5 9.5 12 4l5.5 5.5"/><path d="M5 20.5h14"/></symbol>
+  <symbol id="i-land" viewBox="0 0 24 24"><path d="M12 3v13M6.5 10.5 12 16l5.5-5.5"/><path d="M5 20.5h14"/></symbol>
+  <symbol id="i-prop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.8"/><path d="M12 10.2C11 6 12.8 3 16 3c0 3.2-1.8 5.4-4 7.2zM13.8 12c4.2-1 7.2.8 7.2 4-3.2 0-5.4-1.8-7.2-4zM12 13.8c1 4.2-.8 7.2-4 7.2 0-3.2 1.8-5.4 4-7.2zM10.2 12C6 13 3 11.2 3 8c3.2 0 5.4 1.8 7.2 4z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14.5 12 8.5l6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/></symbol>
+  <symbol id="i-swarm" viewBox="0 0 24 24"><circle cx="6" cy="8" r="2.2"/><circle cx="12" cy="8" r="2.2"/><path d="M8 8h2"/><circle cx="12" cy="17" r="2.2"/><circle cx="18" cy="17" r="2.2"/><path d="M14 17h2"/><path d="M15.5 4.5 19 8l-3.5 3.5" opacity=".7"/></symbol>
+  <symbol id="i-a-up" viewBox="0 0 24 24"><path d="M12 19.5v-15M6 10.5l6-6 6 6"/></symbol>
+  <symbol id="i-a-down" viewBox="0 0 24 24"><path d="M12 4.5v15M6 13.5l6 6 6-6"/></symbol>
+  <symbol id="i-a-left" viewBox="0 0 24 24"><path d="M19.5 12h-15M10.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-a-right" viewBox="0 0 24 24"><path d="M4.5 12h15M13.5 6l6 6-6 6"/></symbol>
 </svg>
 
 <div id="app" class="mode-teleop main-video sticks-on">
@@ -69,6 +89,10 @@
   <div id="videowrap">
     <img id="video" alt="">
     <video id="vrtc" muted autoplay playsinline disablepictureinpicture></video>
+    <!-- DRONE: the drone's camera (H.264 over WebRTC, or JPEGs from the drone link), its horizon -->
+    <video id="dvrtc" muted autoplay playsinline disablepictureinpicture></video>
+    <img id="dvimg" alt="">
+    <div id="osd"><div id="horizon"></div><div id="cross"></div></div>
     <div id="novideo"><div class="nv"><div class="nv-ic"><svg class="i"><use href="#i-novideo"/></svg></div><b id="nv-text">NO VIDEO</b><small id="nv-sub"></small></div></div>
   </div>
   <div id="mapwrap"><div id="map"></div></div>
@@ -79,11 +103,17 @@
     <div class="seg glass bigseg netseg" id="net">
       <button data-v="4g" title="4G: this console drives over the vehicle's 4G (the green dot: its internet link now)"><svg class="i sm"><use href="#i-cell"/></svg>4G<i class="up"></i></button>
       <button data-v="starlink" title="Starlink: this console drives over the vehicle's Starlink (the green dot: its internet link now)"><svg class="i sm"><use href="#i-sat"/></svg><span class="t">STARLINK</span><i class="up"></i></button>
-      <button data-v="rf" title="2.4 GHz: the remote drives, over its own radio (S.Bus, as sbus_to_uart); the sticks here show it live"><svg class="i sm"><use href="#i-rf"/></svg><span class="t">2.4 GHz</span></button>
     </div>
-    <div class="seg glass bigseg modeseg" id="mode" title="Who drives: this console, or the vehicle itself">
+    <!-- DRONE: the drone the sticks fly (D1, D2), or both together (SWARM); in place of the link switch -->
+    <div class="seg glass bigseg fleetseg" id="fleet" title="The drone the sticks and the camera are for; SWARM: both together">
+      <button data-i="0" style="--c:#4da3ff"><i class="dot"></i>D1</button>
+      <button data-i="1" style="--c:#ff7eb6"><i class="dot"></i>D2</button>
+      <button data-i="swarm" title="Both drones together"><svg class="i sm"><use href="#i-swarm"/></svg><span class="t">SWARM</span></button>
+    </div>
+    <div class="seg glass bigseg modeseg" id="mode" title="Who drives: this console, the vehicle itself, or the sticks fly a drone">
       <button data-v="teleop"><svg class="i sm"><use href="#i-sticks"/></svg><span class="long">TELEOPERATION</span><span class="short">TELEOP</span></button>
       <button data-v="auto"><svg class="i sm"><use href="#i-route"/></svg><span class="long">AUTONOMOUS</span><span class="short">AUTO</span></button>
+      <button data-v="drone"><svg class="i sm"><use href="#i-drone"/></svg><span class="long">DRONE</span><span class="short">DRONE</span></button>
     </div>
     <div class="spacer"></div>
     <div class="stats glass">
@@ -92,7 +122,13 @@
       <div class="stat" id="st-batt" title="Battery, from the UGV's dashboard (RS485)"><svg class="i sm"><use href="#i-batt"/></svg><b class="num w3" id="v-batt">-</b><small>%</small></div>
       <div class="stat" id="st-link" title="Link to the vehicle (round trip)"><svg class="i sm"><use href="#i-link"/></svg><b class="num w4" id="v-link">--</b><small>ms</small></div>
       <div class="stat" id="st-time"><svg class="i sm"><use href="#i-clock"/></svg><b class="num w5" id="v-time">--:--</b></div>
+      <!-- DRONE: the drone flown -->
+      <div class="stat dstat" id="st-dsat" title="Drone: GPS satellites"><svg class="i sm"><use href="#i-gps"/></svg><b class="num w2" id="v-dsat">-</b></div>
+      <div class="stat dstat" id="st-dbat" title="Drone battery"><div class="bat"><i id="dbat-fill"></i></div><b class="num w3" id="v-dbat">-</b><small>%</small></div>
+      <div class="stat dstat" id="st-drc" title="The drone's remote: its battery"><svg class="i sm"><use href="#i-remote"/></svg><b class="num w3" id="v-drc">-</b><small>%</small></div>
+      <div class="stat dstat" id="st-dtime" title="Flight time"><svg class="i sm"><use href="#i-clock"/></svg><b class="num w5" id="v-dtime">--:--</b></div>
     </div>
+    <button class="tb-btn glass" id="btn-dplan" title="The drone's waypoint mission"><svg class="i sm"><use href="#i-route"/></svg><span>PLAN</span></button>
     <button class="tb-btn glass" id="btn-settings" title="Settings"><svg class="i"><use href="#i-settings"/></svg></button>
     <button class="estop" id="btn-estop" title="Emergency stop (Space)">E-STOP</button>
   </header>
@@ -106,8 +142,22 @@
       <div><h3 id="cf-title">Confirm</h3><p id="cf-text"></p><p class="cf-warn" id="cf-warn" hidden></p></div>
       <button class="cf-x" id="cf-cancel" title="Cancel"><svg class="i sm"><use href="#i-close"/></svg></button>
     </div>
+    <!-- resuming after an override: why the operator took over, kept with it on the vehicle -->
+    <div class="ov-why" id="ov-why" hidden><span>WHY DID YOU TAKE OVER?</span>
+      <button data-r="wrong_path">Wrong path</button><button data-r="obstacle">Obstacle</button><button data-r="terrain">Bad ground</button>
+      <button data-r="edge">Off the road</button><button data-r="stuck">Stuck</button><button data-r="other">Other</button>
+      <input id="ov-note" type="text" spellcheck="false" placeholder="Note: what it got wrong (optional)"></div>
     <div class="slider" id="cf-slider"><div class="fill" id="cf-fill"></div><div class="label" id="cf-label">Slide to confirm</div>
       <div class="knob" id="cf-knob"><svg class="i"><use href="#i-right"/></svg></div></div>
+  </div>
+
+  <!-- autonomous: the operator took the sticks (override), at the bottom above the small windows, clear of the road
+       ahead. The mission waits; RESUME AUTO gives the drive back (and asks why, in the slide-to-confirm) -->
+  <div id="override">
+    <div class="ov-ic"><svg class="i"><use href="#i-hand"/></svg></div>
+    <div class="ov-t"><b>OVERRIDE<span class="long"> · YOU DRIVE</span></b><span id="ov-text">The mission waits.</span></div>
+    <b class="ov-time num" id="ov-time">0:00</b>
+    <button class="btn primary" id="ov-resume"><svg class="i sm"><use href="#i-route"/></svg><span id="ov-resume-t">Resume AUTO</span></button>
   </div>
 
   <!-- who drives: opens from the status pill -->
@@ -127,7 +177,7 @@
     <p class="mhint">The remote is the safety pilot: the vehicle hands over only while it is on, gear switch at <b>N</b> and sticks at rest, and takes back control the moment a stick moves.</p>
     <div class="mbtns">
       <button class="btn" id="ms-hold"><svg class="i sm"><use href="#i-stop"/></svg>Hold</button>
-      <button class="btn" id="ms-rc"><svg class="i sm"><use href="#i-remote"/></svg>Give back to remote</button>
+      <button class="btn" id="ms-rc" title="The remote drives, over its own 2.4 GHz radio"><svg class="i sm"><use href="#i-rf"/></svg>Remote (2.4 GHz)</button>
     </div>
   </div>
 
@@ -137,12 +187,17 @@
     <button class="act" id="act-home"><div class="c"><svg class="i"><use href="#i-home"/></svg></div><span>Home</span></button>
     <button class="act stop" id="act-stop"><div class="c"><svg class="i"><use href="#i-square"/></svg></div><span>Stop</span></button>
     <button class="act" id="act-hold"><div class="c"><svg class="i"><use href="#i-stop"/></svg></div><span>Hold</span></button>
-    <button class="act" id="act-rc"><div class="c"><svg class="i"><use href="#i-remote"/></svg></div><span>Remote</span></button>
+    <button class="act" id="act-rc" title="Remote: the remote drives, over its own 2.4 GHz radio; the sticks here show its sticks live (lit while it drives)"><div class="c"><svg class="i"><use href="#i-rf"/></svg></div><span>Remote</span></button>
+    <!-- DRONE -->
+    <button class="act primary dact" id="d-fly"><div class="c"><svg class="i"><use href="#i-takeoff"/></svg></div><span>Take off</span></button>
+    <button class="act dact" id="d-rth"><div class="c"><svg class="i"><use href="#i-home"/></svg></div><span>Home</span></button>
+    <button class="act stop dact" id="d-stop" title="Stop automatic flight (a mission, the way home): it hovers"><div class="c"><svg class="i"><use href="#i-stop"/></svg></div><span>Stop</span></button>
   </nav>
 
   <!-- upper left: camera source (big camera); right edge: map tools (big map) -->
   <aside class="tools" id="camtools">
     <button class="camswitch" id="btn-camswitch" title="Switch camera (C)"><svg class="i"><use href="#i-camswitch"/></svg></button>
+    <button class="glass lbl" data-v="drone" title="The drone's camera (the drone flown, D1 or D2)"><svg class="i"><use href="#i-drone"/></svg><small id="cam-drone">D1</small></button>
     <button class="glass lbl" data-v="front" title="Front: the CCTV camera on the rear hoop, looking forward"><svg class="i"><use href="#i-video"/></svg><small>FRONT</small></button>
     <button class="glass lbl" data-v="rear" title="The rear IP camera"><svg class="i"><use href="#i-video"/></svg><small>REAR</small></button>
     <button class="glass lbl" data-v="zoom" title="The zoom camera (its lens: the buttons on the right, + − 0 [ ] keys, the mouse wheel)"><svg class="i"><use href="#i-zin"/></svg><small>ZOOM</small></button>
@@ -152,7 +207,20 @@
     <button class="glass active" id="mt-follow" title="Follow the vehicle"><svg class="i"><use href="#i-target"/></svg></button>
     <button class="glass" id="mt-fit" title="Show the whole route"><svg class="i"><use href="#i-fit"/></svg></button>
     <button class="glass" id="mt-layer" title="Satellite / streets"><svg class="i"><use href="#i-layers"/></svg></button>
+    <button class="glass" id="mt-search" title="Search a place"><svg class="i"><use href="#i-search"/></svg></button>
   </div>
+
+  <!-- DRONE, right edge: the drone's camera (photo, video, gimbal), as on its remote -->
+  <aside id="dcam">
+    <button class="shutter" id="d-shutter" title="Photo: on the drone's SD card (full quality), a copy on the DGX"><i></i></button>
+    <div class="recbox"><button class="rec glass" id="d-record" title="Record: the drone's SD card, an MP4 on the DGX, and the flight log if it is on (Settings › Drone)"><i></i></button><div id="d-rectime" class="num"></div></div>
+    <div class="gimbal glass">
+      <button id="d-gup" title="Tilt the camera up (hold)"><svg class="i"><use href="#i-up"/></svg></button>
+      <div class="g-mid"><button id="d-yl" title="Turn the drone left (hold)"><svg class="i"><use href="#i-left"/></svg></button><button id="d-yr" title="Turn the drone right (hold)"><svg class="i"><use href="#i-right"/></svg></button></div>
+      <button id="d-gdown" title="Tilt the camera down (hold)"><svg class="i"><use href="#i-down"/></svg></button>
+      <small id="d-gpos">GIMBAL</small>
+    </div>
+  </aside>
 
   <!-- right edge, while the zoom camera is the big picture: its lens (ipcam_node.py, ptz: true). Held = moving. -->
   <div class="glass" id="zoompad">
@@ -167,17 +235,25 @@
     <button data-focus="1" title="Focus farther: hold (key ]). Manual focus (MF in the picture) until the next zoom, which gives back autofocus (AF)."><svg class="i"><use href="#i-far"/></svg><small>FAR</small></button>
   </div>
 
-  <div class="legend glass"><span><i style="border-color:#4da3ff"></i>road</span><span><i style="border-color:#ffb547;border-top-style:dashed"></i>off-road</span>
-    <span><i style="border-color:#c084fc;border-top-style:dashed"></i>planned path</span><span><i style="border-color:#2ee6a6"></i>trail</span></div>
+  <!-- (the road-type legend over the map went on 2026-12-15: the left stick covered it; the mission panel has its own) -->
 
   <!-- the sticks. D and R: left = throttle (up only), right = steering. N (pivot): swapped, left = which way it turns
        (the rotate channel), right = how fast (rotation speed, up only). The gear switch: D N R (top right on a phone) -->
-  <div class="stick thr" id="stick-l"><div class="shead"><b id="sl-name">THROTTLE</b><small id="sl-ch">CH2</small></div><div class="base"></div>
+  <div class="stick thr" id="stick-l"><div class="shead"><b id="sl-name">THROTTLE</b><small id="sl-ch"></small></div><div class="base"></div>
     <div class="unused"></div><span class="ax t" id="sl-t">FWD</span><span class="ax l" id="sl-l"></span><span class="ax r" id="sl-r"></span><div class="knob"></div></div>
-  <div class="gearsw" id="gear" data-g="N" title="Gear: D forward, N pivot, R reverse. Keys 1 D · 2 N · 3 R"><div class="shead"><b>GEAR</b><small>SC</small></div>
+  <div class="gearsw" id="gear" data-g="N" title="Gear: D forward, N pivot, R reverse. Keys 1 D · 2 N · 3 R"><div class="shead"><b>GEAR</b><small></small></div>
     <div class="gtrack"><i class="lever"></i><button data-g="D">D</button><button data-g="N">N</button><button data-g="R">R</button></div></div>
-  <div class="stick rot" id="stick-r"><div class="shead"><b id="sr-name">STEER</b><small id="sr-ch">CH1</small></div><div class="base"></div>
+  <!-- the horn: two see-through red circles, one by each stick; it sounds only while BOTH are held (/ugv/horn), key H -->
+  <button class="horn" id="horn-l" title="Horn: hold both red circles together (key H)" aria-label="Horn, left"></button>
+  <button class="horn" id="horn-r" title="Horn: hold both red circles together (key H)" aria-label="Horn, right"></button>
+  <div class="stick rot" id="stick-r"><div class="shead"><b id="sr-name">STEER</b><small id="sr-ch"></small></div><div class="base"></div>
     <div class="unused"></div><span class="ax t" id="sr-t"></span><span class="ax l" id="sr-l">L</span><span class="ax r" id="sr-r">R</span><div class="knob"></div></div>
+  <!-- DRONE: the drone's sticks, centre-sprung (centre = it holds its height and position). Mode 2: left = throttle
+       (climb, descend) and yaw (turn), right = pitch (forward, back) and roll (sideways); Mode 1 in the settings -->
+  <div class="stick dstick" id="dstick-l"><div class="shead"><b id="dsl-name">THROTTLE · YAW</b></div><div class="base"></div>
+    <span class="ax t" id="dsl-t">UP</span><span class="ax b" id="dsl-b">DOWN</span><span class="ax l" id="dsl-l">⟲</span><span class="ax r" id="dsl-r">⟳</span><div class="knob"></div></div>
+  <div class="stick dstick" id="dstick-r"><div class="shead"><b id="dsr-name">PITCH · ROLL</b></div><div class="base"></div>
+    <span class="ax t" id="dsr-t">FWD</span><span class="ax b" id="dsr-b">BACK</span><span class="ax l" id="dsr-l">L</span><span class="ax r" id="dsr-r">R</span><div class="knob"></div></div>
 
   <div id="bottom">
     <div class="tgroup glass">
@@ -185,6 +261,11 @@
       <div class="tele"><label id="t2-l">THROTTLE</label><div class="v num"><span id="t2">-</span><u id="t2-u">%</u></div></div>
     </div>
     <div id="pip"><div class="tag" id="pip-tag"><svg class="i"><use href="#i-map"/></svg>MAP</div><div class="swap"><svg class="i"><use href="#i-swap"/></svg></div></div>
+    <!-- the second small window: the rear camera (the front one while the rear one is the big picture) -->
+    <div id="pip2" title="The rear camera. Tap: show it as the camera"><img id="v2img" alt=""><video id="v2rtc" muted autoplay playsinline disablepictureinpicture></video>
+      <img id="d2img" alt=""><video id="d2rtc" muted autoplay playsinline disablepictureinpicture></video>
+      <div class="nosig" id="v2-none"><svg class="i"><use href="#i-novideo"/></svg><b id="v2-why">NO SIGNAL</b></div>
+      <div class="tag"><svg class="i"><use href="#i-video"/></svg><span id="v2-name">REAR</span></div><div class="swap"><svg class="i"><use href="#i-camswitch"/></svg></div></div>
     <div class="tgroup glass">
       <div class="tele"><label id="t3-l">STEER</label><div class="v num"><span id="t3">-</span><u id="t3-u">%</u></div></div>
       <div class="tele"><label id="t4-l">CAP</label><div class="v num"><span id="t4">-</span><u id="t4-u">%</u></div></div>
@@ -211,12 +292,102 @@
     <div class="plegend"><span><i style="border-color:#4da3ff"></i>road</span><span><i style="border-color:#ffb547;border-top-style:dashed"></i>off-road</span>
       <span><i style="border-color:#c084fc;border-top-style:dashed"></i>planned</span><span><i style="border-color:#2ee6a6"></i>trail</span></div>
     <div class="psum num" id="p-sum">-</div>
+    <!-- the bottom row's readouts (TO GO, WAYPOINT, ON, ETA), here while the panel is open -->
+    <div class="pnums num"><div><label id="pn1-l">TO GO</label><b id="pn1">-</b></div><div><label id="pn2-l">WAYPOINT</label><b id="pn2">-</b></div>
+      <div><label id="pn3-l">ON</label><b id="pn3">-</b></div><div><label id="pn4-l">ETA</label><b id="pn4">-</b></div></div>
     <div class="mstatus" id="p-status"><span id="p-msg"></span><div class="bar" id="p-bar"><i></i></div></div>
     <div class="pbtns">
       <button class="btn" id="p-plan"><svg class="i sm"><use href="#i-route"/></svg>Plan route</button>
       <button class="btn primary" id="p-start"><svg class="i sm"><use href="#i-flag"/></svg>Start mission</button>
     </div>
   </section>
+
+  <!-- DRONE: on a phone, the bottom row's numbers under the heading tape -->
+  <div id="dhud" class="num"><span><label>ALT</label><b id="dh-alt">-</b><u>m</u></span><span><label>DIST</label><b id="dh-dist">-</b><u>m</u></span>
+    <span><label>H</label><b id="dh-hs">-</b><u>m/s</u></span><span><label>V</label><b id="dh-vs">-</b><u>m/s</u></span></div>
+  <div id="flymission" class="mstatus"><span id="fm-msg"></span></div>
+  <div id="flash"></div>
+
+  <!-- DRONE · PLAN: the drone's waypoint mission (the drone cockpit's planner) -->
+  <div class="tools" id="dplantools">
+    <button class="glass" id="dpt-search" title="Search a place"><svg class="i"><use href="#i-search"/></svg></button>
+    <button class="glass" id="dpt-fit" title="Show the whole route"><svg class="i"><use href="#i-fit"/></svg></button>
+    <button class="glass" id="dpt-drone" title="The drone's position"><svg class="i"><use href="#i-target"/></svg></button>
+    <button class="glass" id="dpt-layer" title="Satellite / streets"><svg class="i"><use href="#i-layers"/></svg></button>
+    <button class="glass" id="dpt-undo" title="Remove the last waypoint (or the one picked)"><svg class="i"><use href="#i-undo"/></svg></button>
+    <button class="glass danger" id="dpt-clear" title="Clear all waypoints"><svg class="i"><use href="#i-trash"/></svg></button>
+  </div>
+  <section id="dplan" class="dpanel">
+    <div class="ph"><h3>DRONE MISSION</h3><span id="dp-count">0 waypoints</span><button class="phide" id="dp-close" title="Back to flying"><svg class="i sm"><use href="#i-close"/></svg></button></div>
+    <div class="params">
+      <div class="field"><div class="row"><span>ALTITUDE</span><b class="num"><span id="dp-alt-v">30</span> m</b></div><input type="range" id="dp-alt" min="5" max="120" step="1"></div>
+      <div class="steppers">
+        <div class="stepper" id="dp-speed"><label>SPEED</label><div><button data-d="-1">−</button><b class="num">4</b><u>m/s</u><button data-d="1">+</button></div></div>
+        <div class="stepper" id="dp-hover"><label>HOVER</label><div><button data-d="-1">−</button><b class="num">2</b><u>s</u><button data-d="1">+</button></div></div>
+      </div>
+    </div>
+    <div id="dwplist"></div>
+    <div class="psum num" id="dp-sum">-</div>
+    <div class="mstatus" id="dp-status"><span id="dp-msg"></span><div class="bar" id="dp-bar"><i></i></div></div>
+    <button class="btn primary wide" id="dp-fly"><svg class="i sm"><use href="#i-flag"/></svg>Upload &amp; fly mission</button>
+  </section>
+
+  <!-- DRONE · SWARM: both drones together -->
+  <nav id="dswarmtools">
+    <button class="act primary" id="sw-takeoff"><div class="c"><svg class="i"><use href="#i-takeoff"/></svg></div><span>Take off both</span></button>
+    <button class="act land" id="sw-land"><div class="c"><svg class="i"><use href="#i-land"/></svg></div><span>Land both</span></button>
+    <button class="act" id="sw-rth"><div class="c"><svg class="i"><use href="#i-home"/></svg></div><span>Home both</span></button>
+    <button class="act stop" id="sw-stopall" title="Both stop automatic flight and hover"><div class="c"><svg class="i"><use href="#i-stop"/></svg></div><span>Stop both</span></button>
+  </nav>
+  <div class="tools" id="dswmaptools">
+    <button class="glass active" id="swt-fit" title="Keep both drones in view"><svg class="i"><use href="#i-fit"/></svg></button>
+  </div>
+  <section id="dswarm" class="dpanel">
+    <div class="ph"><h3>SWARM</h3><span id="sw-conn">-</span><button class="phide" id="sw-close" title="Back to flying"><svg class="i sm"><use href="#i-close"/></svg></button></div>
+    <div id="sw-drones"></div>
+    <div class="swsec">MOVE BOTH TOGETHER</div>
+    <div class="swdirs">
+      <button data-dir="up" class="d-u" title="Both climb"><svg class="i"><use href="#i-a-up"/></svg><span>Up</span></button>
+      <button data-dir="left" class="d-l" title="Both move to their left"><svg class="i"><use href="#i-a-left"/></svg><span>Left</span></button>
+      <button data-dir="right" class="d-r" title="Both move to their right"><svg class="i"><use href="#i-a-right"/></svg><span>Right</span></button>
+      <button data-dir="down" class="d-d" title="Both descend"><svg class="i"><use href="#i-a-down"/></svg><span>Down</span></button>
+    </div>
+    <div class="swgo">
+      <button class="btn primary" id="sw-start"><svg class="i sm"><use href="#i-play"/></svg>Start</button>
+      <button class="btn danger" id="sw-halt"><svg class="i sm"><use href="#i-stop"/></svg>Stop</button>
+    </div>
+    <div class="mstatus" id="sw-status"><span id="sw-msg"></span></div>
+    <p class="hint">Pick a direction, then Start: both drones keep moving that way until Stop, then hold where they are.
+      Left and right are each drone's own, as on its remote: face both the same way before take-off.</p>
+  </section>
+
+  <!-- DRONE: a tap on the big map: fly there; place search -->
+  <div id="mapmenu"><div class="mm-title" id="mm-title">THIS POINT</div>
+    <div class="row"><button class="btn primary" id="mm-go"><svg class="i sm"><use href="#i-flag"/></svg>Fly here</button><button class="btn" id="mm-x"><svg class="i sm"><use href="#i-close"/></svg></button></div></div>
+  <div id="search">
+    <div class="sbar"><svg class="i sm"><use href="#i-search"/></svg><input id="s-input" type="search" placeholder="Search a place, or paste lat, lon" autocomplete="off" enterkeyhint="search"><button class="cf-x" id="s-x" title="Close"><svg class="i sm"><use href="#i-close"/></svg></button></div>
+    <div id="s-results"></div>
+  </div>
+
+  <!-- DRONE: the drone's flight mode (opens from the status pill) -->
+  <div id="dsheet">
+    <div class="cf-head"><div class="cf-ic"><svg class="i"><use href="#i-drone"/></svg></div>
+      <div><h3>Flight mode</h3><p id="dmode-now">-</p></div>
+      <button class="cf-x" id="dmode-x" title="Close"><svg class="i sm"><use href="#i-close"/></svg></button></div>
+    <div class="mrow"><span>Positioning</span><div class="seg" id="dmode-pos"><button data-v="0">GPS</button><button data-v="1">Attitude</button></div></div>
+    <div class="mrow"><span>Speed</span><div class="seg" id="dmode-speed"><button data-v="0">Normal</button><button data-v="1">Sport</button></div></div>
+    <p class="mhint">Switch these with the drone's remote: hold <b>GPS</b> 3 s for GPS ⇄ attitude, press the speed button for normal ⇄ sport.</p>
+    <div class="kvrows">
+      <div><span>Drone link</span><b id="dmode-link">-</b></div>
+      <div><span>Bridge</span><b id="dmode-bridge">-</b></div>
+      <div><span>Video</span><b id="dmode-video">-</b></div>
+    </div>
+    <div class="mbtns">
+      <button class="btn" id="dmode-rth"><svg class="i sm"><use href="#i-home"/></svg>Home</button>
+      <button class="btn" id="dmode-stop"><svg class="i sm"><use href="#i-stop"/></svg>Stop</button>
+      <button class="btn" id="dmode-land"><svg class="i sm"><use href="#i-land"/></svg>Land</button>
+    </div>
+  </div>
 
   <button class="glass" id="plan-tab" title="Show the mission panel (M)"><svg class="i sm"><use href="#i-left"/></svg><svg class="i sm"><use href="#i-route"/></svg><b>MISSION</b><span class="pstate" id="pt-state">-</span></button>
 
@@ -239,13 +410,38 @@
     <div class="sect"><h4>CAMERA</h4>
       <div class="item col"><div>Source<small>Front, Rear, Zoom: the vehicle's IP cameras (Front is the CCTV on the rear hoop), decoded on the DGX, each one only while it is shown. Zoom's lens: hold the buttons on the right, or + − (zoom), 0 (all the way out), [ ] (focus near / far), or the mouse wheel over the picture. IMX900: the autonomy camera. Risk: SAM 3.1's terrain risk on it (only here, not with the camera buttons).</small></div>
         <div class="seg" id="set-cam"><button data-v="front">Front</button><button data-v="rear">Rear</button><button data-v="zoom">Zoom</button><button data-v="imx900">IMX900</button><button data-v="risk">Risk</button></div></div>
+      <div class="item"><div>Rear camera window<small>The second small window at the bottom: the rear camera (the front one while the rear one is shown big). Tap it to show that camera. It slows down before the big picture does, and stops on a link slower than 1 s.</small></div><button class="toggle" data-key="rear"></button></div>
       <div class="item col"><div>IMX900 camera topic<small>sensor_msgs/CompressedImage over rosbridge.</small></div><input id="set-topic" type="text" spellcheck="false"></div>
     </div>
     <div class="sect"><h4>MAP</h4>
       <div class="item"><div>Map style</div><div class="seg" id="set-layer"><button data-v="sat">Satellite</button><button data-v="street">Streets</button></div></div>
     </div>
+    <div class="sect" id="dset"><h4>DRONE <span class="kv" id="dset-who"></span></h4>
+      <div class="item"><div>Drone link<small class="kv" id="dset-url">-</small><small>The drone ground station on the DGX (scripts/run/module/drone_link.sh), at the vehicle's address. Port:</small></div>
+        <input id="dset-port" class="port" type="number" inputmode="numeric" min="1" max="65535"></div>
+      <div class="item"><div>Flight log with each video<small>On: Record also keeps the drone's position, height, heading and gimbal with the video, in one zip on the DGX (~/Pindad UGV-UAV/…/Flights) for the map (mapping/map.sh). Off: the video only.</small></div><button class="toggle" id="dset-flog"></button></div>
+      <div class="item"><div>Live video<small id="dset-vinfo">From the drone's camera.</small></div><button class="toggle" id="dset-video"></button></div>
+      <div class="item"><div>Stick mode<small>Mode 2: left climb / descend and turn, right forward / back and sideways. Mode 1: left forward / back and turn, right climb / descend and sideways. Centre: it holds.</small></div><div class="seg" id="dset-mode"><button data-v="2">Mode 2</button><button data-v="1">Mode 1</button></div></div>
+      <div class="item"><div>Sensitivity</div><div class="seg" id="dset-sens"><button data-v="0.35">Low</button><button data-v="0.55">Mid</button><button data-v="0.7">High</button></div></div>
+      <div class="item"><div style="width:100%">Drone receives<small>The sticks the drone reports, from its remote and from here.</small>
+        <div class="rx"><div>ROLL<div class="meter"><i id="rx-roll"></i></div></div><div>PITCH<div class="meter"><i id="rx-pitch"></i></div></div>
+        <div>THR<div class="meter"><i id="rx-thr"></i></div></div><div>YAW<div class="meter"><i id="rx-yaw"></i></div></div></div></div></div>
+      <div class="item"><div>Max altitude<small>Above the take-off point.</small></div>
+        <div class="numstep" id="lim-alt"><button data-d="-1">−</button><input type="number" inputmode="numeric" min="10" max="5000"><u>m</u><button data-d="1">+</button></div></div>
+      <div class="item"><div>Max distance<small>From the take-off point. At the limit the drone returns home.</small></div>
+        <div class="numstep" id="lim-dist"><button data-d="-1">−</button><input type="number" inputmode="numeric" min="20" max="10000"><u>m</u><button data-d="1">+</button></div></div>
+      <div class="item"><div>Return-home altitude<small>Climbs to this before flying back.</small></div>
+        <div class="numstep" id="lim-rth"><button data-d="-1">−</button><input type="number" inputmode="numeric" min="20" max="120"><u>m</u><button data-d="1">+</button></div></div>
+      <div class="limstat" id="lim-status">-</div>
+      <button class="btn primary wide" id="lim-apply"><svg class="i sm"><use href="#i-up"/></svg>Apply the limits to the drone</button>
+      <div class="item nfz"><div>No-fly zones<small id="nfz-text">-</small></div><button class="btn" id="nfz-clear" hidden>Clear</button></div>
+      <div class="item"><div>Flight controller<small class="kv" id="dset-fc">-</small></div></div>
+      <div class="item"><div>Find my drone<small>Beeps the motors (only while they are stopped).</small></div><button class="btn" id="set-beep"><svg class="i sm"><use href="#i-bell"/></svg>Beep</button></div>
+      <div class="item"><div>Start motors<small>As the remote's stick combination. The propellers spin.</small></div><button class="btn" id="set-motors"><svg class="i sm"><use href="#i-prop"/></svg>Start</button></div>
+      <div class="item col"><div>Drone log<small>The drone link's messages for the drone flown.</small></div><div id="dlog"></div></div>
+    </div>
     <div class="sect"><h4>EVENT LOG</h4><div id="log"></div></div>
-    <div class="foot">Pindad UGV · Ground Control<br>Space = E-STOP anywhere in the window.</div>
+    <div class="foot">Pindad UGV · Ground Control<br>Space = E-STOP anywhere in the window (in DRONE the drones hover too). H = horn.</div>
   </section>
 
   <div class="overlay" id="connect">
@@ -261,6 +457,7 @@
 </div>
 <div id="rotate"><div><b>Turn the phone sideways</b><small>The console is made for landscape: a stick on each side.</small><button class="estop" id="rotate-estop">E-STOP</button></div></div>
 <script src="leaflet/leaflet.js"></script>
+<script src="drone.js"></script>   <!-- first: app.js starts it (DRONE.init) once the page is ready -->
 <script src="app.js"></script>
 </body>
 </html>

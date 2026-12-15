@@ -19,7 +19,12 @@ on the wire is relayed: the zoom camera's substream is H.265 whatever ONVIF says
 main stream it is. A camera that sends no H.264 is left out, with a warning: the console shows it as JPEG.
 
 Each WebRTC path is the camera's name (cctv, rear, zoom): http://<vehicle>:8889/<name>/whep. A camera is opened only
-while someone watches it, and closed 15 s after the last one leaves. Anyone who reaches port 8889 may watch (like
+while someone watches it, and closed 15 s after the last one leaves.
+
+The drones too (2026-12-15, the console's DRONE mode): drone1 and drone2, from the drone link (drone_link.sh: the drone
+ground station encodes each drone's H.265 again as H.264 on the GPU, rtsp://127.0.0.1:8660/droneN), on demand the
+same way. Always in the config: MediaMTX starts even with no camera reachable, and a drone link not running costs
+nothing until somebody asks for a drone (then that one fails after DRONE_TIMEOUT and the console shows JPEGs). Anyone who reaches port 8889 may watch (like
 rosbridge's 9090); only this machine may publish or use the API (127.0.0.1:9997).
 """
 from __future__ import annotations
@@ -43,6 +48,8 @@ CONFIG = os.path.join(REPO, "ugv/src/high_level/sensing/ugv_camera/config")
 sys.path.insert(0, os.path.join(REPO, "ugv/tools/zoom_camera"))
 
 WEBRTC_PORT = 8889      # HTTP: the WHEP sign-in (the console's fetch)
+DRONES = {f"drone{n}": f"rtsp://127.0.0.1:8660/drone{n}" for n in (1, 2)}   # drone_link.sh (pindad_gcs --serve)
+DRONE_TIMEOUT = "6s"
 MEDIA_PORT = 8189       # the video itself: UDP, and TCP when UDP does not get through
 API = "127.0.0.1:9997"
 
@@ -190,8 +197,9 @@ def config(paths: dict) -> dict:
         "webrtcLocalUDPAddress": f":{MEDIA_PORT}", "webrtcLocalTCPAddress": f":{MEDIA_PORT}",
         "webrtcIPsFromInterfaces": True,     # the Tailscale address among them: the phone's way in
         "paths": {name: {"source": url, "rtspTransport": "tcp", "sourceOnDemand": True,
-                         "sourceOnDemandStartTimeout": "10s", "sourceOnDemandCloseAfter": "15s"}
-                  for name, url in paths.items()},
+                         "sourceOnDemandStartTimeout": DRONE_TIMEOUT if name in DRONES else "10s",
+                         "sourceOnDemandCloseAfter": "15s"}
+                  for name, url in dict(paths, **DRONES).items()},
     }
 
 
@@ -212,7 +220,8 @@ def main() -> int:
             continue
         if url:
             paths[name] = url
-    log(f"relayed: {', '.join(sorted(paths)) or 'none'}  ->  http://<this machine>:{WEBRTC_PORT}/<name>/whep")
+    log(f"relayed: {', '.join(sorted(paths)) or 'no camera'}, and the drones ({', '.join(DRONES)}, from drone_link.sh)"
+        f"  ->  http://<this machine>:{WEBRTC_PORT}/<name>/whep")
     if a.write:
         os.makedirs(os.path.dirname(os.path.abspath(a.write)), mode=0o700, exist_ok=True)
         fd = os.open(a.write, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -220,7 +229,7 @@ def main() -> int:
             json.dump(config(paths), f, indent=1)
             f.write("\n")
         os.chmod(a.write, 0o600)
-    return 0 if paths else 1
+    return 0     # the drones are always there: MediaMTX runs for them even with no camera reachable
 
 
 if __name__ == "__main__":

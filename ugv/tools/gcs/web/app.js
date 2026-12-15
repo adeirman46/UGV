@@ -6,6 +6,11 @@
  *        /ugv/cam/zoom/ptz/state (the zoom camera's lens, while it is shown)
  *   out  /ugv/drive/mode   /ugv/drive/sticks (the remote on the screen, 10 Hz in teleoperation, zeros included)
  *        /ugv/estop   /ugv/mission/command   /ugv/cam/zoom/ptz/command (zoom and focus, while held)
+ *        /ugv/horn (std_msgs/Bool: true every 0.2 s while both horn buttons are held, false at the release)
+ *        /ugv/override/event (the operator taking the sticks from AUTO: start, why, end; override_recorder_node.py
+ *        keeps each one with what the autonomy saw and planned, and what the operator drove instead)
+ * DRONE (drone.js): the drones, from the DGX's drone link (scripts/run/module/drone_link.sh, ws://<vehicle>:9092):
+ *        the sticks fly the drone picked, the UGV is not driven meanwhile (HOLD if this console drove it).
  * In Qt (ugv_gcs.py) a WebChannel object "gcs" adds what a page cannot do: the 4G / Starlink switch and its state
  * (UDP 5005, gateway_switcher.py) and a USB gamepad or the RC transmitter itself. In a plain browser: index.html?host=100.65.48.79&port=9090.
  * No data = "-". */
@@ -31,6 +36,7 @@
     cam: store.get('cam', 'front'), topic: store.get('topic', '/ugv/cam/front/image_raw/compressed'),
     riskTopic: '/ugv/semantics/overlay/compressed',
     layer: store.get('layer', 'sat'), sticks: store.get('sticks', true), scale: store.get('scale', 0.6), rtc: store.get('rtc', true),
+    rear: store.get('rear', true),
     mode: store.get('mode', 'teleop'), spacing: store.get('spacing', 10), fromVeh: store.get('fromVeh', true),
     panel: store.get('panel', 'open')
   };
@@ -66,6 +72,51 @@
     const life = ms || Math.max(kind === 'bad' ? 4000 : 2400, Math.min(12000, msg.length * 65));
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, life);
     log(msg);
+  }
+
+  // hooks: the drone module (drone.js) hears about these
+  const hooks = { settings: [], host: [] };
+  const DR = () => window.DRONE && window.DRONE.render ? window.DRONE : null;
+
+  // ---------------- multitouch (phones, tablets) ----------------
+  // Chrome and the Android WebView make no click of a tap while another finger is down: a thumb on a stick left the
+  // gear switch, the E-STOP and every other button dead (2026-12-15). So here a tap is the button's click for every
+  // finger: down and up on the same button, moved less than TAP_SLOP. The browser's own click that may follow (a lone
+  // finger) is dropped. Buttons marked data-press act at the touch itself, as a switch does: not here.
+  const TAP_SLOP = 18;
+  const touchTaps = new Map();
+  let tapDone = { el: null, t: -1e9 };
+  const tappable = t => t && t.closest ? t.closest('button:not([data-press]), #pip, #pip2') : null;
+  document.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    const el = tappable(e.target);
+    if (el) touchTaps.set(e.pointerId, { el, x: e.clientX, y: e.clientY });
+  }, true);
+  document.addEventListener('pointerup', e => {
+    const t = touchTaps.get(e.pointerId);
+    if (!t) return;
+    touchTaps.delete(e.pointerId);
+    if (t.el.disabled || Math.hypot(e.clientX - t.x, e.clientY - t.y) > TAP_SLOP) return;
+    tapDone = { el: t.el, t: performance.now(), x: e.clientX, y: e.clientY };
+    t.el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: e.clientX, clientY: e.clientY }));
+  }, true);
+  document.addEventListener('pointercancel', e => touchTaps.delete(e.pointerId), true);
+  // The browser's own click after a tap made here: dropped on that button, and on whatever the tap opened under the
+  // finger. A quick tap on Settings opened the drawer, and this click then landed on its scrim and closed it again
+  // (2026-12-15: "settings opens only with a long press": a long press makes no click).
+  document.addEventListener('click', e => {
+    if (e.isTrusted && tapDone.el && performance.now() - tapDone.t < 800 &&
+        (tapDone.el.contains(e.target) || Math.hypot(e.clientX - tapDone.x, e.clientY - tapDone.y) <= 2 * TAP_SLOP)) {
+      e.stopPropagation(); e.preventDefault(); tapDone.el = null;
+    }
+  }, true);
+  // a long press is not "save image" / a text selection on the console
+  document.addEventListener('contextmenu', e => { if (!(e.target && e.target.tagName === 'INPUT')) e.preventDefault(); });
+  /** Act at the press itself (pointerdown), whatever the other fingers do; the keyboard's Enter on it too. */
+  function onPress(el, fn) {
+    el.dataset.press = '';
+    el.addEventListener('pointerdown', e => { if (e.button > 0) return; e.preventDefault(); fn(e); });
+    el.addEventListener('click', e => { if (e.detail === 0) fn(e); });
   }
 
   // ---------------- rosbridge ----------------
@@ -138,6 +189,10 @@
       toast(`Connected to ${cfg.host}`, 'ok');
       if (estop) rb.publish('/ugv/estop', 'std_msgs/msg/Bool', { data: true });
       if (!rtc && rtcWanted(cfg.cam)) setCamera(cfg.cam);   // the camera was chosen before the link: H.264 now
+      rearApply();
+      // advertised before the first press: what a new publisher sends before the vehicle has matched it is lost
+      rb.advertise('/ugv/horn', 'std_msgs/msg/Bool');
+      rb.advertise('/ugv/override/event', STR);
     } else toast('Link to the vehicle lost: reconnecting…', 'bad');
   }
   function subscribeAll() {
@@ -152,6 +207,12 @@
     rb.subscribe('/ugv/mission/status', STR, m => {
       try { M = JSON.parse(m.data); Mt = now(); } catch (e) { return; }
       if (M.message && M.message !== lastMissionMsg) { lastMissionMsg = M.message; if (!/m to go$/.test(M.message)) toast(M.message, /cannot|failed|stuck|refused/i.test(M.message) ? 'bad' : ''); }
+    });
+    // the vehicle kept an override (override_recorder_node.py): say where, so the operator knows it is there
+    rb.subscribe('/ugv/override/saved', STR, m => {
+      let o = {};
+      try { o = JSON.parse(m.data); } catch (e) { return; }
+      toast(`Override kept on the vehicle: outputs/overrides/${o.folder || ''}${o.reason_text ? ` (${o.reason_text})` : ''}`, 'ok');
     });
     rb.subscribe('/ugv/mission/geometry', STR, m => { try { G = JSON.parse(m.data); drawGeometry(); } catch (e) { /* bad message */ } });
     rb.subscribe('/ugv/vehicle/status', STR, m => {
@@ -175,6 +236,7 @@
     rb.close();
     rb.connect(url);
     subscribeAll();
+    hooks.host.forEach(f => f());
     setTimeout(() => {
       if (!rb.open) {
         const n = $('#cn-note');
@@ -233,12 +295,13 @@
     ic.innerHTML = icon(o.icon);
     slider.className = 'slider ' + (o.kind === 'ok' ? '' : o.kind);
     $('#cf-label').textContent = o.label || 'Slide to confirm';
+    $('#ov-why').hidden = !o.why;
     confirmCb = o.action;
     $('#confirm').classList.add('show');
     app.classList.add('confirming');
     requestAnimationFrame(() => setKnob(0));
   }
-  function closeConfirm() { $('#confirm').classList.remove('show'); app.classList.remove('confirming'); confirmCb = null; }
+  function closeConfirm() { $('#confirm').classList.remove('show'); app.classList.remove('confirming'); confirmCb = null; $('#ov-why').hidden = true; }
   $('#cf-cancel').onclick = closeConfirm;
 
   // ---------------- e-stop ----------------
@@ -252,8 +315,10 @@
     estopTimer = setInterval(() => rb.publish('/ugv/estop', 'std_msgs/msg/Bool', { data: true }), 500);
     resetSticks();
     missionCmd('pause', null, true);
+    ovEnd('E-STOP');
+    if (cfg.mode === 'drone' && DR()) DR().estop();       // the drones hover (Stop), the UGV stops
   }
-  $('#btn-estop').onclick = () => {
+  onPress($('#btn-estop'), () => {
     if (!estop) { estopOn(); return; }
     confirmAction({ title: 'Release the E-STOP?', icon: 'i-remote', kind: 'warn', label: 'Slide to release',
       text: 'The remote will have control. To drive from here, choose TELEOPERATION or AUTONOMOUS again.',
@@ -265,19 +330,32 @@
         rb.publish('/ugv/estop', 'std_msgs/msg/Bool', { data: false });
         toast('E-STOP released: the remote has control.', 'ok');
       } });
-  };
-  $('#rotate-estop').onclick = estopOn;   // a phone held upright: the console is covered, its E-STOP is not
+  });
+  onPress($('#rotate-estop'), estopOn);   // a phone held upright: the console is covered, its E-STOP is not
 
   // ---------------- modes ----------------
   function setMode(m, send) {
+    if (send && m === 'teleop') ovEnd('TELEOPERATION');      // the console keeps driving; the mission stays paused
+    // DRONE: this console stops driving the UGV (HOLD, if it drove it: MANUAL or an override); AUTO keeps its mission
+    const drove = m === 'drone' && (!!ov || (driveFresh() && D.mode === 'MANUAL' && !!T().host) || requested.mode === 'MANUAL');
+    if (m === 'drone') ovEnd('DRONE');
     cfg.mode = m;
     store.set('mode', m);
     setClass(app, 'mode-teleop', m === 'teleop');
     setClass(app, 'mode-auto', m === 'auto');
+    setClass(app, 'mode-drone', m === 'drone');
+    if (m === 'drone') { resetSticks(); hornKey = false; hornHeld.clear(); hornSync(); $('#modesheet').classList.remove('show'); }
+    render.wk = null;
     setMain(m === 'auto' ? 'map' : 'video');
-    if (send) {
+    if (DR()) DR().onMode(m);
+    setCamera(cfg.cam);        // the big picture: the UGV's camera, or (DRONE) the drone's, the UGV's in the small window
+    if (send && m === 'drone') {
+      if (drove) requestDrive('HOLD');
+      toast('DRONE: the sticks fly the drone picked at the top (D1 / D2). ' + (drove ? 'The UGV holds.'
+        : driveFresh() && D.mode === 'AUTO' ? 'The UGV keeps its mission.' : 'The UGV is not driven from here.'));
+    } else if (send) {
       if (requestDrive(m === 'auto' ? 'AUTO' : 'MANUAL'))
-        toast(m === 'auto' ? 'Autonomous: the vehicle drives itself. Plan a route on the map.'
+        toast(m === 'auto' ? 'Autonomous: the vehicle drives itself. Plan a route on the map. Move a stick or tap a gear to take over.'
           : matchMedia('(pointer: coarse)').matches ? 'Teleoperation: left stick throttle, right stick steering; gear N pivots (left = which way, right = how fast).'
           : 'Teleoperation: gear 1 2 3 (D N R), W throttle, A D steer, Q E pivot (in N).');
     }
@@ -285,28 +363,37 @@
     render();
   }
   // Changing mode or link asks first (slide to confirm): both decide who drives the vehicle.
-  const MODE_NAME = { teleop: 'TELEOPERATION', auto: 'AUTONOMOUS' };
+  const MODE_NAME = { teleop: 'TELEOPERATION', auto: 'AUTONOMOUS', drone: 'DRONE' };
   function askMode(m) {
+    if (m === 'auto' && ov) { ovResume(); return; }        // AUTONOMOUS during an override: its RESUME
+    if (m === 'drone') {
+      if (cfg.mode === 'drone') { toast('Already in DRONE.'); return; }
+      const drove = !!ov || (driveFresh() && D.mode === 'MANUAL' && T().host);
+      confirmAction({ title: 'Switch to DRONE?', icon: 'i-drone', kind: 'warn', label: 'Slide to switch',
+        text: 'The sticks fly the drone picked at the top (D1 / D2), through the drone link on the DGX. ' + (drove
+          ? 'The UGV stops and holds: this console stops driving it.'
+          : driveFresh() && D.mode === 'AUTO' ? 'The UGV keeps its mission (AUTO); its cameras and the map stay here.'
+          : 'The UGV is not driven from here meanwhile; its cameras and the map stay.'),
+        action: () => setMode('drone', true) });
+      return;
+    }
     const active = m === cfg.mode && driveFresh() && D.mode === (m === 'auto' ? 'AUTO' : 'MANUAL') && T().host;
     if (active) { toast(`Already in ${MODE_NAME[m]}.`); return; }
     const linked = rb.open;   // no vehicle: only the view changes
+    const flying = cfg.mode === 'drone' && DR() && DR().flying();
     confirmAction({ title: `Switch to ${MODE_NAME[m]}?`, icon: m === 'auto' ? 'i-route' : 'i-sticks', kind: 'warn', label: 'Slide to switch',
       text: (m === 'auto'
         ? 'The vehicle drives itself (AUTO): the map and the mission panel. The remote can take over at any time.'
         : 'This console drives (MANUAL), with the remote on the screen. The remote hands over only when it is on, gear N, sticks at rest; touching it takes control back.')
         + (linked ? '' : ' No vehicle link now: only the view changes.'),
+      warn: flying ? `${flying}: it keeps hovering where it is (the sticks here drive the UGV now). Land it first, or come back to DRONE to fly it.` : '',
       action: () => setMode(m, linked) });
   }
   $$('#mode button').forEach(b => { b.onclick = () => askMode(b.dataset.v); });
   // The link. 4G and Starlink are the vehicle's internet (gateway_switcher.py on the DGX): this console drives over it.
-  // 2.4 GHz is the remote's own radio: the remote drives, the way sbus_to_uart passes it to the UGV, and the sticks on
-  // the screen show it live. Lit: what the vehicle is driven over now. The green dot: its internet link.
+  // Lit: what the vehicle is driven over now. The green dot: its internet link. The remote's own 2.4 GHz radio is the
+  // Remote button (left), since 2026-12-15 ("remove 2.4 GHz near Starlink, Remote takes it").
   function setLink(v) {
-    if (v === 'rf') {
-      if (remoteDrives()) { toast('The remote already drives, over 2.4 GHz.'); return; }
-      if (requestDrive('RC')) toast('2.4 GHz: the remote drives, over its own radio. Its sticks show here, live.');
-      return;
-    }
     const name = v === '4g' ? '4G' : 'Starlink';
     const take = () => {
       if (cfg.mode === 'teleop' && remoteDrives() && requestDrive('MANUAL'))
@@ -322,20 +409,16 @@
       render();
     });
   }
-  const LINK_NAME = { '4g': '4G', starlink: 'STARLINK', rf: '2.4 GHz' };
+  const LINK_NAME = { '4g': '4G', starlink: 'STARLINK' };
   function askLink(v) {
-    const up = uplink(), lit = remoteDrives() ? 'rf' : up;
-    if (v === lit) { toast(`Already on ${LINK_NAME[v]}.`); return; }
+    const up = uplink();
+    if (v === up && !remoteDrives()) { toast(`Already on ${LINK_NAME[v]}.`); return; }
     if (v === up && cfg.mode === 'auto') { toast(`Already on ${LINK_NAME[v]}. Start or resume the mission to hand the drive back from the remote.`); return; }
-    let text;
-    if (v === 'rf') text = "The remote drives, over its own 2.4 GHz radio (as sbus_to_uart). This console stops driving; its sticks show the remote's, live.";
-    else {
-      text = v !== up ? `The vehicle's internet moves to ${LINK_NAME[v]}: the video and this link drop for a few seconds.` : `The vehicle stays on ${LINK_NAME[v]}.`;
-      if (v === '4g' && v !== up) text += ' Chosen by hand, 4G stays until you change it: no automatic return to Starlink.';
-      if (netFresh() && NET.health && NET.health[v] === false) text += ` Its last check found no internet through ${LINK_NAME[v]}.`;
-      if (cfg.mode === 'teleop' && remoteDrives()) text += ' Then this console takes the drive back from the remote (once it is on, gear N, sticks at rest).';
-    }
-    confirmAction({ title: `Switch to ${LINK_NAME[v]}?`, icon: v === 'rf' ? 'i-rf' : v === '4g' ? 'i-cell' : 'i-sat', kind: 'warn',
+    let text = v !== up ? `The vehicle's internet moves to ${LINK_NAME[v]}: the video and this link drop for a few seconds.` : `The vehicle stays on ${LINK_NAME[v]}.`;
+    if (v === '4g' && v !== up) text += ' Chosen by hand, 4G stays until you change it: no automatic return to Starlink.';
+    if (netFresh() && NET.health && NET.health[v] === false) text += ` Its last check found no internet through ${LINK_NAME[v]}.`;
+    if (cfg.mode === 'teleop' && remoteDrives()) text += ' Then this console takes the drive back from the remote (once it is on, gear N, sticks at rest).';
+    confirmAction({ title: `Switch to ${LINK_NAME[v]}?`, icon: v === '4g' ? 'i-cell' : 'i-sat', kind: 'warn',
       label: 'Slide to switch', text, action: () => setLink(v) });
   }
   $$('#net button').forEach(b => { b.onclick = () => askLink(b.dataset.v); });
@@ -397,12 +480,20 @@
     return { text: 'Remote · 2.4 GHz', cls: '', title: 'The remote has control (2.4 GHz)',
       why: t.ready === '-' ? 'The remote is hands-off: TELEOPERATION or AUTONOMOUS can take over.' : t.ready_text ? `To hand over: ${t.ready_text}.` : '' };
   }
-  $('#pill-state').onclick = () => $('#modesheet').classList.toggle('show');
+  $('#pill-state').onclick = () => { if (cfg.mode === 'drone' && DR()) { DR().sheet(); return; } $('#modesheet').classList.toggle('show'); };
   $('#ms-x').onclick = () => $('#modesheet').classList.remove('show');
   $('#ms-hold').onclick = () => { if (requestDrive('HOLD')) toast('Hold: the DGX holds the vehicle still.'); };
-  $('#ms-rc').onclick = () => { if (requestDrive('RC')) toast('Control handed back to the remote.'); };
+  // Remote: the remote drives, over its own 2.4 GHz radio (the way sbus_to_uart passes it to the UGV); the sticks on
+  // the screen show its sticks live (blue). Lit while it drives.
+  function remoteMode() {
+    if (remoteDrives()) { toast('The remote already drives, over its 2.4 GHz radio.'); return; }
+    const noRemote = driveFresh() && T().fw === 'auto';      // auto_teensy.cpp: no remote on the vehicle
+    if (requestDrive('RC')) toast(noRemote ? 'Remote (2.4 GHz): this drive firmware (auto_teensy) has no remote: the vehicle holds.'
+      : 'Remote (2.4 GHz): the remote drives, over its own radio. Its sticks show here, live.', noRemote ? 'bad' : '');
+  }
+  $('#ms-rc').onclick = remoteMode;
   $('#act-hold').onclick = $('#ms-hold').onclick;
-  $('#act-rc').onclick = $('#ms-rc').onclick;
+  $('#act-rc').onclick = remoteMode;
 
   // ---------------- autonomous actions ----------------
   function missionState() { return missionFresh() ? M.state : ''; }
@@ -459,10 +550,12 @@
       if (d > r) { dx *= r / d; dy *= r / d; }
       stick[key] = [dx / r, -dy / r];
       knobAt(el, stick[key][0], stick[key][1]);
+      if (cfg.mode === 'auto') maybeTakeOver('stick');
     }
     el.addEventListener('pointerdown', e => {
       if (id !== null || live) return;
-      if (!(driveFresh() && D.mode === 'MANUAL') && requested.mode !== 'MANUAL') toast('The vehicle is not in TELEOPERATION: press TELEOP first (it is holding).');
+      if (cfg.mode === 'teleop' && !(driveFresh() && D.mode === 'MANUAL') && requested.mode !== 'MANUAL')
+        toast('The vehicle is not in TELEOPERATION: press TELEOP first (it is holding).');
       id = e.pointerId;
       el.setPointerCapture(id);
       const b = el.getBoundingClientRect(), k = $('.knob', el);
@@ -492,29 +585,33 @@
     const i = inputs(), pct = v => Math.round(clamp1(v) * 100), up = i.up * cfg.scale;
     return { gear, thr: gear === 'N' ? 0 : pct(up), steer: pct(i.steer), speed: gear === 'N' ? pct(up) : 0, rotate: pct(i.rot) };
   }
-  function setGear(g) {
-    if (!GEARS.includes(g) || live || g === gear) return;
-    if (!(driveFresh() && D.mode === 'MANUAL') && requested.mode !== 'MANUAL')
+  function setGear(g, from) {
+    if (!GEARS.includes(g) || live) return;
+    // In autonomous a gear is the operator taking over (and, the sticks at rest, stopping), the same gear too
+    if (cfg.mode === 'auto' && !ov && !takeOver(from || 'gear')) return;
+    if (g === gear) return;
+    if (cfg.mode === 'teleop' && !(driveFresh() && D.mode === 'MANUAL') && requested.mode !== 'MANUAL')
       toast('The vehicle is not in TELEOPERATION: press TELEOP first (it is holding).');
     if (inputs().up > 0.02) toast('Gear changed with the throttle up: the vehicle stops until the throttle is back at stop, as with the remote.');
     gear = g;
     $('#gear').dataset.g = g;
     stick.l = [0, 0]; stick.r = [0, 0];        // the sticks change what they do: a held one starts again from the middle
-    $$('.stick').forEach(el => knobAt(el, 0, 0));
+    $$('#stick-l, #stick-r').forEach(el => knobAt(el, 0, 0));
   }
-  $$('#gear button').forEach(b => { b.onclick = () => setGear(b.dataset.g); });
+  $$('#gear button').forEach(b => onPress(b, () => setGear(b.dataset.g)));   // a switch: at the touch, any finger
   function resetSticks() {
     stick.l = [0, 0]; stick.r = [0, 0]; keys.clear();
     gear = 'N';
     if (!live) $('#gear').dataset.g = 'N';
-    $$('.stick').forEach(el => knobAt(el, 0, 0));
+    $$('#stick-l, #stick-r').forEach(el => knobAt(el, 0, 0));
   }
   // 10 Hz, zeros included, while the vehicle is (or was just asked to be) in teleoperation: silence = the operator is gone.
   setInterval(() => {
     const manual = (driveFresh() && D.mode === 'MANUAL') || requested.mode === 'MANUAL';
     if (!rb.open || !manual || estop) return;
-    rb.publish('/ugv/drive/sticks', STR, { data: JSON.stringify(sticksNow()) });
+    rb.publish('/ugv/drive/sticks', STR, { data: JSON.stringify(cfg.mode === 'drone' ? STOPPED : sticksNow()) });
   }, 100);
+  const STOPPED = { gear: 'N', thr: 0, steer: 0, speed: 0, rotate: 0 };   // DRONE: the UGV's sticks at rest, whatever is touched
   const KEYS = { KeyW: 'w', ArrowUp: 'w', KeyA: 'a', ArrowLeft: 'a', KeyD: 'd', ArrowRight: 'd', KeyQ: 'q', KeyE: 'e' };
   const GEARKEY = { Digit1: 'D', Digit2: 'N', Digit3: 'R', Numpad1: 'D', Numpad2: 'N', Numpad3: 'R' };
   window.addEventListener('keydown', e => {
@@ -522,12 +619,176 @@
     if (e.code === 'Space') { e.preventDefault(); estopOn(); return; }
     if (e.code === 'KeyC') { switchCamera(); return; }
     if (e.code === 'KeyM' && cfg.mode === 'auto') { setPanel(cfg.panel !== 'open'); return; }
-    if (cfg.mode !== 'teleop') return;
-    if (GEARKEY[e.code]) { setGear(GEARKEY[e.code]); return; }
-    if (KEYS[e.code]) { keys.add(KEYS[e.code]); e.preventDefault(); }
+    if (e.code === 'KeyH') { if (!e.repeat) { hornKey = true; hornSync(); } return; }
+    if (cfg.mode === 'drone') return;                       // the keys drive the UGV: not while the sticks fly a drone
+    if (GEARKEY[e.code]) { setGear(GEARKEY[e.code], 'key'); return; }
+    if (KEYS[e.code]) {
+      // in autonomous the arrows pan the map (Leaflet): only W A D Q E take over; once overriding, the arrows drive too
+      if (cfg.mode === 'auto' && !ov && e.code.startsWith('Arrow')) return;
+      keys.add(KEYS[e.code]); e.preventDefault();
+      if (cfg.mode === 'auto') maybeTakeOver('key');
+    }
   });
-  window.addEventListener('keyup', e => { if (KEYS[e.code]) keys.delete(KEYS[e.code]); });
-  window.addEventListener('blur', () => keys.clear());
+  window.addEventListener('keyup', e => { if (KEYS[e.code]) keys.delete(KEYS[e.code]); if (e.code === 'KeyH') { hornKey = false; hornSync(); } });
+  window.addEventListener('blur', () => { keys.clear(); hornKey = false; hornHeld.clear(); hornSync(); });
+
+  // ---------------- the horn ----------------
+  // Two see-through red circles, one by each stick: the horn sounds only while BOTH are held (two thumbs, so a
+  // stray touch does not sound it), or while H is held. One held alone: the other one pulses (press me too).
+  // /ugv/horn (std_msgs/Bool): true every 0.2 s while sounding, false once at the release. Nothing on the vehicle
+  // sounds it yet (2026-12-15): whatever drives the horn should stop 0.5 s after the last true, so a link that
+  // drops mid-press does not leave it on. Works in every mode, E-STOP included.
+  const HORN = '/ugv/horn';
+  const hornBtns = [$('#horn-l'), $('#horn-r')];
+  const hornHeld = new Map();          // button -> the pointer holding it
+  let hornTimer = null, hornKey = false, hornMouseHint = -1e9;
+  function hornOn() {
+    if (hornTimer) return;
+    if (!rb.open) toast('Not connected to the vehicle.', 'bad');
+    rb.publish(HORN, 'std_msgs/msg/Bool', { data: true });
+    hornTimer = setInterval(() => rb.publish(HORN, 'std_msgs/msg/Bool', { data: true }), 200);
+  }
+  function hornOff() {
+    if (!hornTimer) return;
+    clearInterval(hornTimer); hornTimer = null;
+    rb.publish(HORN, 'std_msgs/msg/Bool', { data: false });
+  }
+  function hornSync() {
+    const both = hornBtns.every(b => hornHeld.has(b));
+    if (hornKey || both) hornOn(); else hornOff();
+    for (const b of hornBtns) {
+      setClass(b, 'held', hornHeld.has(b));
+      setClass(b, 'want', hornHeld.size === 1 && !hornHeld.has(b));
+      setClass(b, 'on', !!hornTimer);
+    }
+  }
+  for (const b of hornBtns) {
+    b.dataset.press = '';
+    b.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      e.preventDefault();
+      hornHeld.set(b, e.pointerId);
+      try { b.setPointerCapture(e.pointerId); } catch (x) { /* the release still comes as pointerup */ }
+      hornSync();
+      if (e.pointerType === 'mouse' && now() - hornMouseHint > 15000) {
+        hornMouseHint = now();
+        toast('The horn needs both red circles held together. With a mouse: hold H.');
+      }
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      b.addEventListener(ev, e => { if (hornHeld.get(b) === e.pointerId) { hornHeld.delete(b); hornSync(); } });
+  }
+
+  // ---------------- override: the operator takes the sticks from AUTO ----------------
+  // In AUTONOMOUS the sticks and the gear switch are on the screen too. A stick moved past OV_STICK (a bare touch is
+  // not enough), a gear tapped, a drive key, or a gamepad past OV_PAD takes the drive at once, with no question:
+  // MANUAL, the mission told to wait ("override": paused WITHOUT asking for HOLD, which would take the drive back
+  // from these sticks), the camera big. The console's gear follows the vehicle's while AUTO drives, so the sticks
+  // take over in the gear it is in; a gear tapped with the sticks at rest stops it. RESUME AUTO (slide to confirm)
+  // gives the drive back: the mission goes on from where the vehicle is. After that the sticks must come back to
+  // rest before they can take over again. Each override goes to the vehicle (/ugv/override/event: start, why, end),
+  // where override_recorder_node.py keeps what the autonomy saw and planned and what the operator drove instead
+  // (outputs/overrides/). The edge cases: ugv/tools/gcs/README.md, "Override".
+  const OV_STICK = 0.15, OV_PAD = 0.25;
+  const OV_TOPIC = '/ugv/override/event';
+  const OV_REASON = { wrong_path: 'wrong path', obstacle: 'obstacle', terrain: 'bad ground', edge: 'off the road', stuck: 'stuck', other: 'other' };
+  let ov = null, ovRearm = true, padGear = '';
+  const stickOut = () => Math.max(Math.abs(stick.l[0]), Math.abs(stick.l[1]), Math.abs(stick.r[0]), Math.abs(stick.r[1]));
+  const padOut = () => pad ? Math.max(Math.abs(pad.steer), pad.thr, Math.abs(pad.rotate)) : 0;
+  const atRest = () => !keys.size && stickOut() < 0.05 && padOut() < 0.1;
+  function ovSend(event, extra) {
+    if (!ov) return;
+    const v = missionFresh() ? M.vehicle || {} : {};
+    // a picked-up override (the page reloaded during one) has no id here: the vehicle applies it to the open one
+    rb.publish(OV_TOPIC, STR, { data: JSON.stringify(Object.assign({ event, id: ov.adopted ? '' : ov.id, time: new Date().toISOString(),
+      console: IN_APK ? 'apk' : qtb ? 'desktop' : 'browser', lat: v.fix ? v.lat : null, lon: v.fix ? v.lon : null }, extra || {})) });
+  }
+  function maybeTakeOver(trigger) {
+    if (cfg.mode !== 'auto' || ov || !ovRearm || live) return;
+    if (keys.size || stickOut() > OV_STICK || padOut() > OV_PAD) takeOver(trigger);
+  }
+  /** The operator takes the drive from AUTO (or from HOLD, in autonomous): true if the console now drives. */
+  function takeOver(trigger) {
+    if (ov) return true;
+    if (estop) { toast('E-STOP is on: release it first.', 'bad'); return false; }
+    if (!rb.open) { toast('Not connected to the vehicle.', 'bad'); return false; }
+    const st = missionState(), p = missionFresh() ? M.progress || {} : {};
+    ov = { id: 'ov' + Date.now().toString(36), t0: now(), trigger, reason: '', note: '', mission: st,
+      wasAuto: driveFresh() && D.mode === 'AUTO' };
+    requestDrive('MANUAL');                                  // the sticks go out from now on (10 Hz)
+    if (['RUNNING', 'STARTING'].includes(st)) missionCmd('override', null, true);
+    ovSend('start', { trigger, drive: driveFresh() ? D.mode : '', mission: st, gear,
+      wp: p.wp_total ? `${p.wp_next}/${p.wp_total}` : '', segment: p.segment_kind || '' });
+    ovWhyReset();
+    setClass(app, 'overriding', true);
+    if (main !== 'video') setMain('video');                  // driving needs the camera
+    // no toast: the OVERRIDE bar says it, and a toast would cover the horn on a narrow phone
+    log(`Override (${trigger}): drive ${driveFresh() ? D.mode : '?'}, mission ${st || '-'}: the console drives`);
+    render();
+    return true;
+  }
+  function ovEnd(outcome) {
+    if (!ov) return;
+    const dur = (now() - ov.t0) / 1000;
+    ovSend('end', { outcome, duration_s: +dur.toFixed(1), reason: ov.reason, note: ov.note });
+    log(`Override ended: ${outcome} after ${dur.toFixed(0)} s${ov.reason ? ` (${OV_REASON[ov.reason]})` : ''}`);
+    ov = null;
+    ovRearm = atRest();
+    setClass(app, 'overriding', false);
+    render();
+  }
+  /** What RESUME gives the drive back to: 'mission' (resumed), 'auto' (AUTO asked here), '' (HOLD). */
+  function ovBack() {
+    const st = missionState();
+    if (st === 'PAUSED') return 'mission';
+    if (['RUNNING', 'STARTING'].includes(st)) return 'auto';   // a mission node without "override": it waits for AUTO
+    if (ov && ov.wasAuto && !['RUNNING', 'STARTING'].includes(ov.mission)) return 'auto';   // AUTO without a mission
+    return '';
+  }
+  function ovResume() {
+    if (!ov) return;
+    const back = ovBack();
+    confirmAction({ title: back ? 'Give the drive back to AUTO?' : 'Stop driving?', icon: back ? 'i-route' : 'i-stop', kind: 'warn',
+      label: back ? 'Slide to resume' : 'Slide to hold',
+      text: back === 'mission' ? 'The mission goes on from where the vehicle is now. The sticks do nothing in AUTO.'
+        : back ? 'The vehicle drives itself again. The sticks do nothing in AUTO.' : 'There is no mission to go back to: the vehicle holds still.',
+      why: true,
+      action: () => {
+        if (!ov) return;
+        const b = ovBack();
+        // the mission asks for AUTO itself: expected here too, so the drive still in MANUAL a moment longer is not
+        // taken for another override (ovWatch); the stick stream stops with MANUAL
+        if (b === 'mission') { missionCmd('resume'); requested = { mode: 'AUTO', t: now() }; } else requestDrive(b ? 'AUTO' : 'HOLD');
+        ovEnd(b ? 'resumed' : 'hold');
+      } });
+  }
+  $('#ov-resume').onclick = ovResume;
+  function ovWhyReset() { $('#ov-note').value = ''; $$('#ov-why button').forEach(b => setClass(b, 'on', false)); }
+  $$('#ov-why button').forEach(b => { b.onclick = () => {
+    if (!ov) return;
+    ov.reason = ov.reason === b.dataset.r ? '' : b.dataset.r;
+    $$('#ov-why button').forEach(x => setClass(x, 'on', x.dataset.r === ov.reason));
+    ovSend('reason', { reason: ov.reason, note: ov.note });
+  }; });
+  $('#ov-note').addEventListener('change', e => {
+    if (!ov) return;
+    ov.note = e.target.value.trim().slice(0, 300);
+    ovSend('reason', { reason: ov.reason, note: ov.note });
+  });
+  $('#ov-note').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  /** Ended elsewhere (the mission's Resume, the status sheet's Hold, another console), or picked up after a reload. */
+  function ovWatch() {
+    if (!ov && !ovRearm && atRest()) ovRearm = true;
+    if (ov) {
+      if (driveFresh() && D.mode !== 'MANUAL' && requested.mode !== 'MANUAL' && now() - ov.t0 > 2500)
+        ovEnd(D.mode === 'AUTO' ? 'resumed' : `drive ${D.mode}`);
+    } else if (cfg.mode === 'auto' && driveFresh() && D.mode === 'MANUAL' && T().host && !estop && !requested.mode) {
+      ov = { id: '', t0: now(), trigger: 'picked up', reason: '', note: '', mission: missionState(), wasAuto: false, adopted: true };
+      ovWhyReset();
+      setClass(app, 'overriding', true);
+    }
+  }
+  setInterval(ovWatch, 200);
 
   // ---------------- heading tape ----------------
   const PX_DEG = 2.3;
@@ -567,6 +828,7 @@
     if (want < 0) want = VIDEO_RTT.length;
     vBase = want;
     rtcWatch();
+    rearWatch();
     if (!camTopic) return;
     const held = $$('.stick.active').length > 0 || keys.size > 0;
     if (held && want > 0) want = Math.min(VIDEO_MS.length - 1, want + 1);
@@ -593,17 +855,18 @@
   let rtc = null, rtcBackoff = 0, rtcWhy = '';
   const vrtc = $('#vrtc');
   const rtcWanted = src => H264 && cfg.rtc && !!IPCAM[src] && rb.open && vBase <= 1 && now() > rtcBackoff;
+  /** One WHEP session into hold.el (a <video>); hold.live() says whether it is still wanted, hold.fail(why) gives up. */
   async function whepOpen(url, hold) {
     const pc = new RTCPeerConnection();
     hold.pc = pc;
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.ontrack = e => {
-      if (rtc !== hold) return;
-      vrtc.srcObject = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
-      vrtc.play().catch(() => { /* muted: plays */ });
+      if (!hold.live()) return;
+      hold.el.srcObject = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+      hold.el.play().catch(() => { /* muted: plays */ });
     };
     pc.onconnectionstatechange = () => {
-      if (rtc === hold && ['failed', 'closed'].includes(pc.connectionState)) rtcFail(`connection ${pc.connectionState}`);
+      if (hold.live() && ['failed', 'closed'].includes(pc.connectionState)) hold.fail(`connection ${pc.connectionState}`);
     };
     await pc.setLocalDescription(await pc.createOffer());
     await new Promise(res => {               // every candidate in the offer (no trickle): quick on a LAN / Tailscale
@@ -618,7 +881,7 @@
       if (r.status !== 201) throw new Error(`${r.status} ${(await r.text()).slice(0, 100)}`);
       const loc = r.headers.get('Location');
       hold.session = loc ? new URL(loc, url).href : '';
-      if (rtc !== hold) {                      // another camera was chosen meanwhile: this one is not wanted
+      if (!hold.live()) {                      // another camera was chosen meanwhile: this one is not wanted
         if (hold.session) fetch(hold.session, { method: 'DELETE' }).catch(() => { /* gone already */ });
         pc.close();
         return;
@@ -643,12 +906,15 @@
     log(`Video: H.264 (WebRTC) ${why}: JPEG over rosbridge for now`);
     setCamera(cfg.cam);
   }
-  function rtcStart(src) {
-    const hold = { pc: null, session: '', src, t0: now() };
-    rtc = hold;
+  const whepUrl = src => {
     const h = cfg.host.includes(':') && !cfg.host.startsWith('[') ? `[${cfg.host}]` : cfg.host;
-    whepOpen(`http://${h}:${RTC_PORT}/${IPCAM[src]}/whep`, hold)
-      .catch(e => { if (rtc === hold) rtcFail(e && e.name === 'AbortError' ? 'no answer (video_relay.sh on the vehicle?)' : String(e && e.message || e)); });
+    return `http://${h}:${RTC_PORT}/${IPCAM[src]}/whep`;
+  };
+  const whepWhy = e => e && e.name === 'AbortError' ? 'no answer (video_relay.sh on the vehicle?)' : String(e && e.message || e);
+  function rtcStart(src) {
+    const hold = { pc: null, session: '', src, t0: now(), el: vrtc, live: () => rtc === hold, fail: rtcFail };
+    rtc = hold;
+    whepOpen(whepUrl(src), hold).catch(e => { if (rtc === hold) rtcFail(whepWhy(e)); });
   }
   function rtcWatch() {
     if (rtc) {
@@ -672,6 +938,9 @@
     setInterval(() => { if (rtc && vrtc.currentTime !== vt) { vt = vrtc.currentTime; lastFrame = now(); vrtc.classList.add('on'); } }, 200);
   }
 
+  /** The UGV's camera is the big picture (in DRONE the drone's may be: then the UGV's is in the second small window). */
+  const mainCamOn = () => !(cfg.mode === 'drone' && DR() && DR().big());
+  const topicOf = src => src === 'risk' ? cfg.riskTopic : src === 'imx900' ? cfg.topic : `/ugv/cam/${IPCAM[src]}/image_raw/compressed`;
   function setCamera(src) {
     ptzRelease();                  // a lens moving on the camera being left stops, before the camera changes
     cfg.cam = src;
@@ -681,13 +950,15 @@
     $$('#set-cam button').forEach(b => setClass(b, 'on', b.dataset.v === src));
     if (camTopic) { rb.unsubscribe(camTopic); camTopic = ''; }
     rtcClose();
+    rearApply();                   // the rear window leaves the camera the big picture takes, before that subscribes
     const img = $('#video');
     img.removeAttribute('src');
     lastFrame = -1e9;
+    if (!mainCamOn()) return;      // DRONE, the drone's camera big: this one is in the small window (rearApply)
     if (rtcWanted(src)) { rtcStart(src); return; }
     // Otherwise JPEG over rosbridge like the rest: ipcam_node.py on the DGX decodes the IP cameras' H.264 (which
     // the desktop's window cannot play) and opens a camera only while something here subscribes to it.
-    camTopic = src === 'risk' ? cfg.riskTopic : src === 'imx900' ? cfg.topic : `/ugv/cam/${IPCAM[src]}/image_raw/compressed`;
+    camTopic = topicOf(src);
     camCb = m => {
       if (typeof m.data === 'string') { img.src = 'data:image/jpeg;base64,' + m.data; lastFrame = now(); }
     };
@@ -696,13 +967,96 @@
   $$('#set-cam button').forEach(b => { b.onclick = () => setCamera(b.dataset.v); });
   // The camera buttons change the source only, wherever the camera is shown (big, or in the small window);
   // the small window is what swaps big and small.
-  $$('#camtools button.lbl').forEach(b => { b.onclick = () => setCamera(b.dataset.v); });
+  $$('#camtools button.lbl').forEach(b => { b.onclick = () => {
+    if (b.dataset.v === 'drone') { if (DR()) DR().showDrone(); return; }
+    if (cfg.mode === 'drone' && DR() && DR().big()) { cfg.cam = b.dataset.v; DR().showUgv(); return; }
+    setCamera(b.dataset.v);
+  }; });
   function switchCamera() {
+    if (cfg.mode === 'drone' && DR()) {          // DRONE: the drone's camera, then the UGV's, in turn
+      if (DR().big()) { DR().showUgv(); toast(CAM_NAME[cfg.cam]); return; }
+      if (CAMS.indexOf(cfg.cam) === CAMS.length - 1) { DR().showDrone(); toast('The drone\'s camera'); return; }
+    }
     const next = CAMS[(CAMS.indexOf(cfg.cam) + 1) % CAMS.length];
     setCamera(next);
     toast(CAM_NAME[next]);
   }
   $('#btn-camswitch').onclick = switchCamera;
+
+  // ---------------- the second small window: the rear camera ----------------
+  // Beside the swap window, always a camera: REAR, or FRONT while the rear one is the big picture (a camera never
+  // twice; rosbridge keeps one subscription per topic). A tap shows it as the camera, as the camera buttons do. It
+  // gives way to the big picture and to the sticks: H.264 when that plays here and the link is good, else a JPEG every
+  // REAR_MS[tier] ms (slower than the big picture), and nothing on a link slower than 1 s. Settings: Rear camera window.
+  const REAR_MS = [500, 1000, 2000];
+  const rear = { src: '', how: '', ms: 0, topic: '', rtc: null, last: -1e9, backoff: 0, why: '' };
+  const v2img = $('#v2img'), v2rtc = $('#v2rtc');
+  // DRONE: the UGV's camera while the drone's is big; nothing here while the UGV's is big (the drone is in it then)
+  const rearSrc = () => cfg.mode === 'drone' ? (mainCamOn() ? '' : cfg.cam) : cfg.cam === 'rear' ? 'front' : 'rear';
+  const CAM_SHORT = { front: 'FRONT', rear: 'REAR', zoom: 'ZOOM', imx900: 'IMX900', risk: 'RISK' };
+  function rearRtcClose() {
+    const r = rear.rtc;
+    if (!r) return;
+    rear.rtc = null;
+    try { if (r.pc) r.pc.close(); } catch (e) { /* closed */ }
+    if (r.session) fetch(r.session, { method: 'DELETE' }).catch(() => { /* gone already */ });
+    v2rtc.srcObject = null;
+    v2rtc.classList.remove('on');
+  }
+  function rearFail(why) {
+    if (!rear.rtc) return;
+    rearRtcClose();
+    rear.backoff = now() + 30000;
+    log(`Rear window: H.264 (WebRTC) ${why}: JPEG for now`);
+    rear.how = '';
+    rearApply();
+  }
+  /** Start, stop or re-rate the rear window for what is wanted now. Cheap when nothing changed (every 0.5 s). */
+  function rearApply() {
+    const src = (cfg.rear || cfg.mode === 'drone') && rb.open ? rearSrc() : '';
+    const how = !src ? '' : H264 && cfg.rtc && IPCAM[src] && vBase <= 1 && now() > rear.backoff ? 'rtc' : vBase >= 3 ? 'paused' : 'jpeg';
+    const ms = how === 'jpeg' ? REAR_MS[Math.min(vTier, REAR_MS.length - 1)] : 0;
+    if (src === rear.src && how === rear.how && ms === rear.ms) return;
+    const same = src === rear.src && how === rear.how;     // only the rate changes
+    if (!same) {
+      if (rear.topic) { rb.unsubscribe(rear.topic); rear.topic = ''; }
+      rearRtcClose();
+      v2img.removeAttribute('src');
+      rear.last = -1e9;
+    }
+    rear.src = src; rear.how = how; rear.ms = ms;
+    setText($('#v2-name'), CAM_SHORT[src] || 'REAR');
+    $('#pip2').title = cfg.mode === 'drone' ? 'The UGV\'s camera. Tap: show it big (the drone\'s goes small)'
+      : `The ${src === 'front' ? 'front' : 'rear'} camera. Tap: show it as the camera`;
+    if (how === 'rtc') {
+      const hold = { pc: null, session: '', src, t0: now(), el: v2rtc, live: () => rear.rtc === hold, fail: rearFail };
+      rear.rtc = hold;
+      whepOpen(whepUrl(src), hold).catch(e => { if (rear.rtc === hold) rearFail(whepWhy(e)); });
+    } else if (how === 'jpeg') {
+      rear.topic = topicOf(src);
+      rb.subscribe(rear.topic, 'sensor_msgs/msg/CompressedImage', m => {
+        if (typeof m.data === 'string') { v2img.src = 'data:image/jpeg;base64,' + m.data; rear.last = now(); }
+      }, ms);
+    }
+  }
+  function rearWatch() {
+    const r = rear.rtc;
+    if (r && now() - r.t0 > 8000 && now() - rear.last > 4000) rearFail('no picture');
+    rearApply();
+  }
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    const onFrame2 = () => { if (rear.rtc) { rear.last = now(); v2rtc.classList.add('on'); } v2rtc.requestVideoFrameCallback(onFrame2); };
+    v2rtc.requestVideoFrameCallback(onFrame2);
+  } else {
+    let vt2 = -1;
+    setInterval(() => { if (rear.rtc && v2rtc.currentTime !== vt2) { vt2 = v2rtc.currentTime; rear.last = now(); v2rtc.classList.add('on'); } }, 200);
+  }
+  $('#pip2').onclick = () => {
+    if (cfg.mode === 'drone' && DR()) { DR().swap(); return; }     // DRONE: the drone's and the UGV's camera swap
+    const src = rear.src || rearSrc();
+    setCamera(src);
+    toast(CAM_NAME[src]);
+  };
 
   // ---------------- the zoom camera's lens (ipcam_node.py on the vehicle, ptz: true in config/ipcams.yaml) ----------------
   // Held = moving: a held button or key goes out every 200 ms, its release once; the vehicle stops the lens 1 s after
@@ -782,7 +1136,7 @@
   });
   $('#zp-wide').onclick = ptzWide;
   window.addEventListener('keydown', e => {
-    if (!ptzName() || (e.target && e.target.tagName === 'INPUT')) return;
+    if (!ptzName() || !mainCamOn() || (e.target && e.target.tagName === 'INPUT')) return;
     const wide = e.code === 'Digit0' || e.code === 'Numpad0';
     if (!PTZKEY[e.code] && !wide) return;
     e.preventDefault();
@@ -793,7 +1147,7 @@
   window.addEventListener('blur', ptzRelease);
   // The mouse wheel over the big picture: up zooms in, down out, for as long as it turns.
   $('#videowrap').addEventListener('wheel', e => {
-    if (!ptzName() || main !== 'video' || !e.deltaY) return;
+    if (!ptzName() || main !== 'video' || !mainCamOn() || !e.deltaY) return;
     e.preventDefault();
     const z = e.deltaY < 0 ? 1 : -1;
     if (!ptzHeld || ptzHeld.zoom !== z) ptzHold({ zoom: z });
@@ -817,8 +1171,9 @@
     setLayer(cfg.layer);
     const v = store.get('view', null);
     map.setView(v ? [v.lat, v.lon] : PINDAD, v ? v.z : 17);
+    // the UGV, named (the drones are D1 and D2: drone.js)
     vehMk = L.marker(PINDAD, { interactive: false, zIndexOffset: 1000,
-      icon: L.divIcon({ className: 'mk-drone', html: '<svg viewBox="0 0 40 40"><use href="#i-arrow"/></svg>', iconSize: [36, 36], iconAnchor: [18, 18] }) });
+      icon: L.divIcon({ className: '', html: '<div class="mk-fleet mk-ugv" style="--c:#2ee6a6"><svg viewBox="0 0 40 40"><use href="#i-arrow"/></svg><b>UGV</b></div>', iconSize: [36, 36], iconAnchor: [18, 18] }) });
     homeMk = L.marker(PINDAD, { interactive: false, icon: L.divIcon({ className: '', html: '<div class="mk-home">H</div>', iconSize: [24, 24], iconAnchor: [12, 12] }) });
     subMk = L.marker(PINDAD, { interactive: false, zIndexOffset: 900, icon: L.divIcon({ className: '', html: '<div class="mk-sub"></div>', iconSize: [26, 26], iconAnchor: [13, 13] }) });
     segLayer = L.layerGroup().addTo(map);
@@ -844,6 +1199,7 @@
   $('#mt-layer').onclick = toggleLayer; $('#pt-layer').onclick = toggleLayer;
   $$('#set-layer button').forEach(b => { b.onclick = () => setLayer(b.dataset.v); });
   $('#mt-follow').onclick = () => {
+    if (cfg.mode === 'drone' && DR()) { DR().follow(); return; }   // DRONE: the drone flown
     follow = true;
     setClass($('#mt-follow'), 'active', true);
     const v = missionFresh() && M.vehicle;
@@ -858,7 +1214,8 @@
     if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 18 });
     else toast('Nothing to show yet: add points on the map.');
   }
-  $('#mt-fit').onclick = fitRoute; $('#pt-fit').onclick = fitRoute;
+  $('#mt-fit').onclick = () => (cfg.mode === 'drone' && DR() ? DR().fit() : fitRoute()); $('#pt-fit').onclick = fitRoute;
+  $('#mt-search').onclick = () => { if (DR()) DR().search(); };
 
   // KML in: a file's points (Google Earth / My Maps placemarks, a GCS's waypoints, or a route this vehicle saved
   // in outputs/missions/) become the mission's points, in the file's order; if it has no points, the vertices of
@@ -998,12 +1355,16 @@
   $('#plan-tab').onclick = () => setPanel(true);
 
   // ---------------- settings & connection ----------------
+  let settingsAt = -1e9;
   function openSettings() {
+    settingsAt = now();
     $('#settings').classList.add('show'); $('#scrim').classList.add('show');
     const b = $('#log'); b.textContent = logLines.join('\n'); b.scrollTop = b.scrollHeight;
+    hooks.settings.forEach(f => f());
   }
   function closeSettings() { $('#settings').classList.remove('show'); $('#scrim').classList.remove('show'); }
-  $('#btn-settings').onclick = openSettings; $('#set-close').onclick = closeSettings; $('#scrim').onclick = closeSettings;
+  $('#btn-settings').onclick = openSettings; $('#set-close').onclick = closeSettings;
+  $('#scrim').onclick = () => { if (now() - settingsAt > 500) closeSettings(); };   // not by the tap that opened it
   $('#set-connect').onclick = () => connect($('#set-host').value);
   $('#cn-connect').onclick = () => connect($('#cn-host').value);
   $('#cn-host').addEventListener('keydown', e => { if (e.key === 'Enter') connect(e.target.value); });
@@ -1014,6 +1375,9 @@
   const tgRtc = $('[data-key=rtc]');
   setClass(tgRtc, 'on', cfg.rtc);
   tgRtc.onclick = () => { cfg.rtc = !cfg.rtc; store.set('rtc', cfg.rtc); setClass(tgRtc, 'on', cfg.rtc); rtcBackoff = 0; setCamera(cfg.cam); };
+  const tgRear = $('[data-key=rear]');
+  setClass(tgRear, 'on', cfg.rear);
+  tgRear.onclick = () => { cfg.rear = !cfg.rear; store.set('rear', cfg.rear); setClass(tgRear, 'on', cfg.rear); rearApply(); render(); };
   tgSticks.onclick = () => { cfg.sticks = !cfg.sticks; store.set('sticks', cfg.sticks); setClass(tgSticks, 'on', cfg.sticks); setClass(app, 'sticks-on', cfg.sticks); };
   $$('#set-scale button').forEach(b => {
     setClass(b, 'on', +b.dataset.v === cfg.scale);
@@ -1035,7 +1399,6 @@
     setText($('#ms-cap'), driveFresh() && t.connected ? (noRemote
       ? `PID ${pid.mode || NO}: target ${pid.tgt || NO} km/h, measured ${pid.kmh || NO} km/h, throttle ${t.thr}% (max ${t.hlim}%)`
       : `remote ${t.lim}% · DGX ${t.hlim}% · steering ${t.hsteer}%`) : NO);
-    setClass($('#net [data-v=rf]'), 'gone', noRemote);
     setText($('#ms-auto'), driveFresh() ? (D.auto_ready ? 'ready' : (D.auto_problems || []).join('; ') || NO) : NO);
     setText($('#ms-mission'), missionFresh() ? `${M.state.toLowerCase()} · ${M.message}` : NO);
     let bus = NO;
@@ -1058,6 +1421,7 @@
     // mode switch: the layout chosen here; "pending" while the vehicle has not taken it yet
     $$('#mode button').forEach(b => {
       const on = b.dataset.v === cfg.mode;
+      if (b.dataset.v === 'drone') { const up = !!DR() && DR().linkUp(); setClass(b, 'on', on && up); setClass(b, 'pending', on && !up); return; }
       const want = b.dataset.v === 'auto' ? 'AUTO' : 'MANUAL';
       setClass(b, 'on', on && driveFresh() && D.mode === want && t.host);
       setClass(b, 'pending', on && !(driveFresh() && D.mode === want && t.host));
@@ -1089,15 +1453,16 @@
     $('#st-link').className = 'stat ' + (!rb.open ? 'bad' : isNum(rb.rtt) ? (rb.rtt < 300 ? 'ok' : 'warn') : '');
     setText($('#v-time'), new Date().toTimeString().slice(0, 5));
 
-    // heading tape
+    // heading tape (DRONE: the drone's, drone.js)
     const hd = isNum(v.heading) ? ((v.heading % 360) + 360) % 360 : null;
-    $('#tape-strip').style.transform = `translateX(${-(hd || 0) * PX_DEG}px)`;
-    setText($('#tape-box'), hd == null ? NO : String(Math.round(hd) % 360).padStart(3, '0') + '° ' + CARD[Math.round(hd / 45) % 8]);
+    if (cfg.mode !== 'drone') {
+      $('#tape-strip').style.transform = `translateX(${-(hd || 0) * PX_DEG}px)`;
+      setText($('#tape-box'), hd == null ? NO : String(Math.round(hd) % 360).padStart(3, '0') + '° ' + CARD[Math.round(hd / 45) % 8]);
+    }
 
     // bottom readouts
     const s = driveFresh() && t.host ? D.sent || {} : {};
     const p = missionFresh() ? M.progress || {} : {};
-    const tele = (n, label, val, unit) => { setText($(`#t${n}-l`), label); setText($(`#t${n}`), val); setText($(`#t${n}-u`), val === NO ? '' : unit); };
     if (cfg.mode === 'teleop') {
       // what goes to the UGV's sticks: this console's (sent), or the remote's own while it drives
       const src = driveFresh() && t.host ? s : remoteDrives() && t.remote ? t.remote : null;
@@ -1107,7 +1472,7 @@
       tele(2, piv ? 'PIVOT SPEED' : 'THROTTLE', src && isNum(src.thr) ? String(Math.max(0, piv ? src.speed : src.thr)) : NO, '%');
       tele(3, piv ? 'ROTATE' : 'STEER', src && isNum(src.steer) ? String(piv ? src.rotate : src.steer) : NO, '%');
       tele(4, 'SPEED CAP', driveFresh() && t.connected && isNum(t.hlim) ? String(t.host ? t.hlim : t.lim) : NO, '%');
-    } else {
+    } else if (cfg.mode === 'auto') {                       // DRONE: the drone's, drone.js
       const run = ['RUNNING', 'PAUSED'].includes(missionState());
       const rem = run && isNum(p.remaining_m) ? p.remaining_m : null;
       tele(1, 'TO GO', rem == null ? NO : rem >= 1000 ? (rem / 1000).toFixed(2) : String(Math.round(rem)), rem != null && rem >= 1000 ? 'km' : 'm');
@@ -1120,7 +1485,12 @@
     const manualOk = driveFresh() && D.mode === 'MANUAL' && t.host && !estop;
     live = cfg.mode === 'teleop' && remoteDrives();
     setClass(app, 'rc-live', live);
-    $$('.stick, #gear').forEach(el => setClass(el, 'off', !manualOk && !live));
+    // in autonomous they are there to take over: not dimmed while that is possible
+    const canTake = cfg.mode === 'auto' && rb.open && !estop;
+    $$('#stick-l, #stick-r, #gear').forEach(el => setClass(el, 'off', !manualOk && !live && !canTake));
+    setClass(app, 'ov-armed', canTake && !ov && ovRearm);
+    // ... and the console's gear follows the vehicle's while AUTO drives, so the sticks take over in that gear
+    if (cfg.mode === 'auto' && !ov && !live && !$$('.stick.active').length && GEARS.includes(t.gear) && t.gear !== gear) gear = t.gear;
     const rc = live ? t.remote : null;
     if (live) {
       const n = !!rc && rc.gear === 'N';
@@ -1136,17 +1506,17 @@
     const g = $('#gear').dataset.g, n = g === 'N';
     setClass($('#stick-l'), 'thr', !n); setClass($('#stick-l'), 'rot', n);
     setClass($('#stick-r'), 'thr', n); setClass($('#stick-r'), 'rot', !n);
-    setText($('#sl-name'), n ? 'PIVOT' : 'THROTTLE'); setText($('#sl-ch'), n ? 'CH4' : 'CH2');
+    setText($('#sl-name'), n ? 'PIVOT' : 'THROTTLE');
     setText($('#sl-t'), n ? '' : g === 'R' ? 'BACK' : 'FWD');
     setText($('#sl-l'), n ? '⟲' : ''); setText($('#sl-r'), n ? '⟳' : '');
-    setText($('#sr-name'), n ? 'PIVOT SPEED' : 'STEER'); setText($('#sr-ch'), n ? 'CH3' : 'CH1');
+    setText($('#sr-name'), n ? 'PIVOT SPEED' : 'STEER');
     setText($('#sr-t'), n ? 'FAST' : '');
     setText($('#sr-l'), n ? '' : 'L'); setText($('#sr-r'), n ? '' : 'R');
 
     // the link: lit = what the vehicle is driven over now; the dot = its internet link
     const up = uplink(), rd = remoteDrives();
     $$('#net button').forEach(b => {
-      setClass(b, 'on', b.dataset.v === 'rf' ? rd : !rd && b.dataset.v === up);
+      setClass(b, 'on', !rd && b.dataset.v === up);
       setClass(b, 'uplink', b.dataset.v === up);
     });
 
@@ -1164,9 +1534,11 @@
     setClass($('#act-stop'), 'off', !['RUNNING', 'PAUSED', 'STARTING', 'READY'].includes(st));
     setClass($('#act-hold'), 'off', !driveFresh());
     setClass($('#act-rc'), 'off', !driveFresh());
+    setClass($('#act-rc'), 'lit', rd);                      // the remote drives (2.4 GHz)
 
     // the mission panel
     const ps = $('#p-state');
+    setClass($('#plan'), 'running', ['RUNNING', 'PAUSED', 'STARTING'].includes(st));   // the readouts, not the summary
     setText(ps, st || NO);
     ps.className = 'pstate ' + ({ RUNNING: 'ok', DONE: 'ok', READY: 'ok', PAUSED: 'warn', PLANNING: 'warn', STARTING: 'warn', FAILED: 'bad' }[st] || '');
     setText($('#p-sum'), st && st !== 'IDLE' && isNum(p.total_m) && p.total_m > 0
@@ -1207,7 +1579,7 @@
       else if (!ptzFresh() && now() - ptzSince > 4000) warns.push(['', 'No zoom control: restart ipcams.sh on the vehicle']);
     }
     const wk = warns.map(x => x.join(':')).join('|');
-    if (wk !== render.wk) {
+    if (cfg.mode !== 'drone' && wk !== render.wk) {             // DRONE: the drone's (drone.js)
       render.wk = wk;
       $('#warnings').innerHTML = warns.map(([k, txt]) => `<div class="chip ${k}">${icon('i-warn')}${txt}</div>`).join('');
     }
@@ -1221,7 +1593,7 @@
         const el = vehMk.getElement(), svg = el && el.querySelector('svg');
         if (svg) svg.style.transform = `rotate(${hd || 0}deg)`;
         if (firstFix) { map.setView(ll, Math.max(map.getZoom(), 17), { animate: false }); firstFix = false; }
-        else if (follow && !(cfg.mode === 'auto' && main === 'map' && plan.length)) map.panTo(ll, { animate: false });
+        else if (follow && cfg.mode !== 'drone' && !(cfg.mode === 'auto' && main === 'map' && plan.length)) map.panTo(ll, { animate: false });
       } else if (map.hasLayer(vehMk)) vehMk.remove();
       const sg = missionFresh() && M.subgoal;
       if (sg) { subMk.setLatLng(sg); if (!map.hasLayer(subMk)) subMk.addTo(map); } else if (map.hasLayer(subMk)) subMk.remove();
@@ -1229,6 +1601,23 @@
       if (G && G.route && G.route.length && st === 'READY' && !fitted) { fitted = true; fitRoute(); }
     }
     if (ptzName()) ptzShow();
+    // the override banner
+    setClass(app, 'overriding', !!ov);
+    if (ov) {
+      const el = Math.max(0, Math.floor((now() - ov.t0) / 1000));
+      setText($('#ov-time'), `${Math.floor(el / 60)}:${String(el % 60).padStart(2, '0')}`);
+      const back = ovBack();
+      setText($('#ov-resume-t'), back ? 'Resume AUTO' : 'Done · hold');
+      const pr = missionFresh() ? M.progress || {} : {};
+      setText($('#ov-text'), !rb.open ? 'Link lost: it stops by itself'
+        : back === 'mission' ? `Mission paused${pr.wp_total ? ` · waypoint ${pr.wp_next}/${pr.wp_total}` : ''}`
+        : back === 'auto' ? 'AUTO waits for you' : 'No mission to go back to');
+    }
+    // the rear window: its picture, or why there is none
+    setClass(app, 'no-rear', !cfg.rear);
+    const rearLive = now() - rear.last < Math.max(2500, 2.5 * (rear.ms || 500));
+    $('#v2-none').style.display = rearLive ? 'none' : '';
+    setText($('#v2-why'), !rb.open ? 'NO LINK' : rear.how === 'paused' ? 'SLOW LINK · PAUSED' : 'NO SIGNAL');
     // the camera: "No video" when frames stop
     const videoLive = now() - lastFrame < Math.max(2000, 2.5 * vidMs());
     $('#novideo').style.display = videoLive ? 'none' : '';
@@ -1238,6 +1627,12 @@
       : rtc ? `H.264 over WebRTC from ${cfg.host}:${RTC_PORT} (video_relay.sh on the vehicle; opening it takes a second or two)`
       : IPCAM[cfg.cam] ? `${camTopic} · ipcams.launch.py on the vehicle (opening it takes a few seconds)` : camTopic);
     setClass($('#videowrap'), 'h264', !!rtc && videoLive);
+    if (DR()) DR().render();                                    // the drones: on the map always; DRONE: all of it
+  }
+  /** A bottom readout (and the mission panel's copy). */
+  function tele(n, label, val, unit) {
+    setText($(`#t${n}-l`), label); setText($(`#t${n}`), val); setText($(`#t${n}-u`), val === NO ? '' : unit);
+    setText($(`#pn${n}-l`), label); setText($(`#pn${n}`), val === NO || !unit ? val : `${val} ${unit}`);
   }
 
   // ---------------- start ----------------
@@ -1247,9 +1642,18 @@
       if (c.host) cfg.host = c.host;
       if (c.port) cfg.port = c.port;
       if (c.camera_topic) { cfg.topic = c.camera_topic; $('#set-topic').value = cfg.topic; }
-      if (c.mode === 'teleop' || c.mode === 'auto') cfg.mode = c.mode;
+      if (c.mode === 'teleop' || c.mode === 'auto' || c.mode === 'drone') cfg.mode = c.mode;
     }
     initMap();
+    if (window.DRONE && window.DRONE.init) {
+      try {
+        window.DRONE.init({ app, cfg, store, $, $$, icon, setText, setClass, isNum, fmtDist, haversine, now, toast, log, onPress,
+          confirmAction, closeConfirm, closeSettings, map: () => map, main: () => main, setMain, layout, toggleLayer,
+          setCamera, tele, PX_DEG, CARD, whepOpen, whepWhy, H264, RTC_PORT, camName: c2 => CAM_NAME[c2] || 'Camera',
+          ugv: () => { const v = missionFresh() && M.vehicle; return v && v.fix ? { lat: v.lat, lon: v.lon, heading: v.heading } : null; },
+          onSettings: f => hooks.settings.push(f), onHost: f => hooks.host.push(f) });
+      } catch (e) { console.error('drone: ' + (e && e.stack || e)); }
+    }
     setClass(app, 'plan-hidden', cfg.panel === 'hidden');
     setMode(cfg.mode, false);
     if (!CAMS.includes(cfg.cam) && cfg.cam !== 'risk') cfg.cam = 'front';   // the old 'driver' and 'cctv': this CCTV
@@ -1266,10 +1670,12 @@
   window.gcsPad = js => {
     let p;
     try { p = JSON.parse(js); } catch (e) { return; }
-    if (p.gone) { pad = null; return; }
+    if (p.gone || cfg.mode === 'drone') { pad = null; return; }   // DRONE: a gamepad does not drive the UGV
     pad = { steer: clamp1(p.steer), thr: clamp1(p.thr), rotate: clamp1(p.rotate) };
-    if (GEARS.includes(p.gear)) setGear(p.gear);
-    if (p.shift) setGear(GEARS[Math.max(0, Math.min(2, GEARS.indexOf(gear) + (p.shift === 'up' ? -1 : 1)))]);
+    // A transmitter's gear switch: in autonomous only when it moves (it is not where the vehicle's gear is)
+    if (GEARS.includes(p.gear)) { const moved = p.gear !== padGear; padGear = p.gear; if (cfg.mode === 'teleop' || moved) setGear(p.gear, 'gamepad'); }
+    if (p.shift) setGear(GEARS[Math.max(0, Math.min(2, GEARS.indexOf(gear) + (p.shift === 'up' ? -1 : 1)))], 'gamepad');
+    if (cfg.mode === 'auto') maybeTakeOver('gamepad');
   };
   if (window.qt && window.qt.webChannelTransport && window.QWebChannel) {
     new QWebChannel(window.qt.webChannelTransport, ch => {

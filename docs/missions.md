@@ -126,7 +126,7 @@ In MANUAL the console is a remote: `/ugv/drive/sticks` carries the channels
 node passes them to the Teensy as they are, so its limits, ramps and gear cut
 treat them exactly as the remote's. The Teensy's status line also carries the
 remote's own sticks (`rgear rthr rsteer rspd rrot`), whoever drives: with the
-console's link on **2.4 GHz** the remote drives and the console shows its
+console's **Remote** button (its 2.4 GHz radio) the remote drives and the console shows its
 sticks live.
 
 ## The speed calibration ("I have not reverse-engineered speed") (firmware: remote)
@@ -310,11 +310,14 @@ Home is the first fix, or **SET HOME**.
 | `/ugv/drive/sticks` | `std_msgs/String` (JSON) | console → drive: `{gear, thr, steer, speed, rotate}`, stick % as the radio's, 10 Hz |
 | `/ugv/drive/state` | `std_msgs/String` (JSON) | drive → console, mission: mode, Teensy status, events |
 | `/ugv/estop` | `std_msgs/Bool` | console, anyone → drive |
-| `/ugv/mission/command` | `std_msgs/String` (JSON) | console → mission: plan, start, pause, resume, abort, rth, set_home, fetch_osm |
+| `/ugv/mission/command` | `std_msgs/String` (JSON) | console → mission: plan, start, pause, resume, abort, rth, set_home, fetch_osm; `override` (the operator took the sticks: paused without asking for HOLD) |
 | `/ugv/mission/status` | `std_msgs/String` (JSON) | mission → console, 2 Hz |
 | `/ugv/mission/geometry` | `std_msgs/String` (JSON) | mission → console: waypoints, route, path, trail, home |
 | `/ugv/cam/zoom/ptz/command` | `std_msgs/String` (JSON) | console → the zoom camera's lens (`ipcam_node.py`): `{zoom}` / `{focus}` -1..1 every 0.2 s while held, 0 to stop; `{wide: true}`; `{stop: true}`. Silent for 1 s: stopped |
 | `/ugv/cam/zoom/ptz/state` | `std_msgs/String` (JSON) | `ipcam_node.py` → console, 4 Hz while subscribed: `state`, `ok`, `error`, `moving`, `wide`, `focusing` |
+| `/ugv/horn` | `std_msgs/Bool` | console → the horn (nothing sounds it yet): `true` every 0.2 s while both horn circles (or `H`) are held, `false` at the release. Whatever drives the horn should stop 0.5 s after the last `true` |
+| `/ugv/override/event` | `std_msgs/String` (JSON) | console → `override_recorder_node.py`: `{event: start / reason / end, id, trigger, reason, note, outcome, ...}` when the operator takes the sticks from AUTO |
+| `/ugv/override/saved` | `std_msgs/String` (JSON) | `override_recorder_node.py` → console: the folder an override was kept in, and its summary |
 
 ## Tests
 
@@ -327,4 +330,5 @@ g++ -std=c++17 -Wall -Wextra alt_codes/combined_teensy/test_autonomous.cpp -o /t
 |---|---|
 | `test_autonomous` | the guards (as sbus_to_uart_safe's); `H 1` refused unless hands-off; a stick takes over in one frame and the DGX cannot take it back; silence and radio loss end the DGX's drive; the DGX's caps hold after `L 30`; a 300 000-frame fuzz |
 | `test_drive` | the status line (and the remote's own sticks); the console's sticks as the radio's; the calibration's inverse (dead band, saturation); pivot hysteresis; never a gear change with a speed stick up |
+| `test_override_log` | an override's record: the 5 s before (one picture a second, the newest last), the reason and note (the latest wins), the distance driven (odometry, else GPS), the LOG.md row and index.jsonl |
 | `test_mission` | geodesy and the GPS→map frame; OSM: junction / turn / spacing waypoints, off-road legs, the offline cache; A* round a wall and replanning when it grows; the sub-goal finds the gap and the dry way round |
