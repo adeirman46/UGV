@@ -10,7 +10,7 @@ The vehicle as it is now, and the semantic stack from
   QGroundControl ◄──UDP 14550 relay──┐  │            │
                                      │  ▼            │
                               ┌──────┴──────────────────────────────────────────────┐
-  CUAV V6X (PX4) ══USB MAVLink══ ugv_fcu        ugv_gcs_bridge  (was the Pi's listener.py)
+  CUAV V6X (PX4) ══eth MAVLink══ ugv_fcu        ugv_gcs_bridge  (was the Pi's listener.py)
     IMU, GNSS (read only)     │  /ugv/imu/data                                     
                               │  /ugv/gnss/fix                                      │
   Livox MID-360 ══ethernet═════ /livox/lidar ─► FAST-LIO2 ─► odom→base_link         │
@@ -70,9 +70,12 @@ cache.
 | 6 | `run/system/semantic_terrain.sh` | `/ugv/terrain/costmap` in rviz, lethal around obstacles. Starts FAST-LIO2 itself (via `fastlio2.sh`) |
 | 7 | `run/operate/gcs_bridge.sh` | Driving from the Android GCS works exactly as it did with the Pi (`semantic_terrain.sh` starts it too) |
 
-QGroundControl and `ugv_fcu` cannot both open the V6X's USB port. Close QGC,
-start the node, and reopen QGC: the node relays MAVLink both ways on UDP 14550,
-and QGC connects to that by itself.
+Since 2026-12-16 the V6X is on the vehicle's Ethernet switch (TP-Link TL-SG1016DE),
+PX4 at 10.41.10.2, MAVLink on UDP 14540; the DGX needs 10.41.10.1/24 once
+(`run/module/fcu.sh --setup-net`). `ugv_fcu` is its one partner and relays MAVLink
+both ways on UDP 14550, which QGroundControl connects to by itself. On USB (the
+bench) QGC and `ugv_fcu` cannot both open the port: close QGC, start the node,
+reopen QGC.
 
 ## The sensor cluster on the rear hoop
 

@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from ugv_drive.mixer import (STOP, Calibration, GearSequencer, Intent, TwistMapper, interp,  # noqa: E402
                              inverse, speed_steer, stick_from_output)
-from ugv_drive.protocol import NativeCmd, parse_status, why_text  # noqa: E402
+from ugv_drive.protocol import NativeCmd, hand_line, has_rf_remote, parse_status, why_text  # noqa: E402
 
 CAL = Calibration.from_dict({
     "calibrated": True,
@@ -48,6 +48,41 @@ def test_auto_teensy_status_parses():
                       "rlim=0 hlim=50 hsteer=80 hrlim=0 rgear=- fw=auto mode=PID want=D tgt=3.0 kmh=2.0 cmd=40 paused=0")
     assert st and st.host and st.armed and st.gear == "D" and st.thr == 12 and st.remote is None
     assert st.extra["fw"] == "auto" and st.extra["kmh"] == "2.0" and st.extra["tgt"] == "3.0"
+
+
+# auto_rf_teensy_safe.cpp's own lines (its PC test, 2026-12-16): the RF remote driving after "H 0", then the DGX.
+AUTO_RF_REMOTE = ("ST st=ARMED host=0 why=released ready=- rx=1 gear=D thr=5 spd=0 steer=20000 rot=20000 lim=10 "
+                  "rlim=30 hlim=35 hsteer=60 hrlim=0 rgear=D rthr=50 rsteer=0 rspd=0 rrot=0 fw=auto_rf mode=RF want=N "
+                  "tgt=0.0 kmh=- cmd=99999 paused=0 safe=1 ramp=0.0 glim=20 slim=60 max=5/2 src=RF eth=1 rfage=22 "
+                  "rfpk=251 rfbad=0 rfst=ARMED rfhost=0")
+AUTO_RF_DGX = ("ST st=ARMED host=1 why=- ready=- rx=1 gear=D thr=20 spd=0 steer=20000 rot=20000 lim=10 rlim=30 "
+               "hlim=35 hsteer=60 hrlim=0 rgear=N rthr=0 rsteer=0 rspd=0 rrot=0 fw=auto_rf mode=OPEN want=D tgt=0.0 "
+               "kmh=- cmd=44 paused=0 safe=1 ramp=0.0 glim=20 slim=60 max=5/2 src=DGX eth=1 rfage=22 rfpk=100 "
+               "rfbad=0 rfst=ARMED rfhost=0")
+AUTO_TEENSY = ("ST st=ARMED host=1 why=- ready=- rx=1 gear=D thr=12 spd=0 steer=21000 rot=20000 lim=50 rlim=0 hlim=50 "
+               "hsteer=80 hrlim=0 rgear=- fw=auto mode=PID want=D tgt=3.0 kmh=2.0 cmd=40 paused=0")
+
+
+def test_auto_rf_status_parses():
+    st = parse_status(AUTO_RF_REMOTE)
+    assert st and not st.host and st.rx and st.armed and st.why == "released" and st.gear == "D" and st.thr == 5
+    assert st.remote == {"gear": "D", "thr": 50, "steer": 0, "speed": 0, "rotate": 0}   # the console's live sticks
+    assert (st.lim, st.rlim, st.hlim) == (10, 30, 35)
+    assert st.extra["fw"] == "auto_rf" and st.extra["src"] == "RF" and st.extra["rfst"] == "ARMED"
+    assert has_rf_remote(st) and has_rf_remote(parse_status(AUTO_RF_DGX))
+    assert not has_rf_remote(parse_status(AUTO_TEENSY)) and not has_rf_remote(None)
+
+
+def test_remote_button_hands_over():
+    remote, dgx = parse_status(AUTO_RF_REMOTE), parse_status(AUTO_RF_DGX)
+    assert hand_line("RC", dgx) == "H 0"          # the Remote button: to the remote
+    assert hand_line("RC", remote) is None         # there already
+    for mode in ("MANUAL", "AUTO", "HOLD"):
+        assert hand_line(mode, remote) == "H 1"    # back to the DGX
+        assert hand_line(mode, dgx) is None
+    auto = parse_status(AUTO_TEENSY)               # auto_teensy.cpp: no remote, never an H
+    assert all(hand_line(m, auto) is None for m in ("RC", "MANUAL", "AUTO", "HOLD"))
+    assert hand_line("RC", None) is None and hand_line("MANUAL", None) is None
 
 
 # ── protocol ────────────────────────────────────────────────────────────────

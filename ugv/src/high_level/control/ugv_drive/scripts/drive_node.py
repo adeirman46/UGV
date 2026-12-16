@@ -13,6 +13,11 @@ pid_teensy.cpp's speed PID with the DGX in place of the keyboard, and NO remote.
 and the measured speed for the PID, "M <km/h>", as each one comes: the V6X's GNSS speed (/ugv/fcu/velocity,
 10 Hz) while it has a fix, else the UGV's own dashboard (/ugv/vehicle/status speed_kmh, RS485, ~1 Hz). No
 calibration needed; AUTO needs a measured speed. The Teensy stops by itself 0.5 s after the last command.
+The same with RE_UGV_UART/ethernet_combined/front/auto_rf_teensy*.cpp (status fw=auto_rf): auto_teensy.cpp plus
+the RF remote, through a second Teensy at the rear over Ethernet. Then RC (the console's Remote button) is real:
+    RC       "H 0": the remote drives, over its own 2.4 GHz radio (the video and the rest still over 4G /
+             Starlink); MANUAL, AUTO and HOLD send "H 1" first: the DGX drives again. Each only while the
+             Teensy's status says the drive is elsewhere (host=1 / host=0), at most every 0.3 s.
 
 firmware: remote (the older path, below): the Teensy runs alt_codes/combined_teensy/autonomous_safe.cpp, the
 remote is the safety pilot, and /cmd_vel goes through a measured stick calibration.
@@ -85,7 +90,7 @@ from std_msgs.msg import Bool, Float32, String
 
 from ugv_drive.link import TeensyLink
 from ugv_drive.mixer import STOP, Calibration, GearSequencer, TwistMapper, speed_steer, still
-from ugv_drive.protocol import NativeCmd, why_text
+from ugv_drive.protocol import NativeCmd, hand_line, has_rf_remote, why_text
 
 MODES = ("RC", "MANUAL", "AUTO", "HOLD")
 
@@ -272,8 +277,8 @@ class DriveNode(Node):
             if want != "RC" and self.estop:
                 self._event(f"{want} refused: e-stop is on", warn=True)
                 return
-            if self.firmware == "auto":           # no remote, no handing over: the DGX always drives
-                if want == "RC":
+            if self.firmware == "auto":           # auto_teensy.cpp: the DGX always drives; auto_rf_teensy.cpp: or the RF remote
+                if want == "RC" and not has_rf_remote(self.link.status):
                     want = "HOLD"
                     self._event("no remote with auto_teensy.cpp: holding instead")
                 if want == "AUTO":
@@ -283,7 +288,7 @@ class DriveNode(Node):
                         return
                 if want != self.mode:
                     self.mode = want
-                    self._event(f"mode {want}")
+                    self._event("mode RC: the RF remote drives, over its own radio" if want == "RC" else f"mode {want}")
                 return
             if want == "AUTO":
                 self.cal, self.cal_problems = self._load_calibration()
@@ -445,6 +450,16 @@ class DriveNode(Node):
             self.link.send(f"M {kmh:.2f}")
             self._m_sent_t = t_meas
         quiet = "" if st is not None else " (no Teensy status)"
+        hand = hand_line(self.mode, st)    # auto_rf_teensy.cpp: the drive to the RF remote (RC) or back to the DGX
+        if hand and self._every(hand, 0.3, now):
+            self.link.send(hand)
+        if self.mode == "RC":
+            if has_rf_remote(self.link.status):
+                self.sent = NativeCmd()
+                self.source = "RF remote (2.4 GHz)" + quiet
+                return
+            self.mode = "HOLD"                 # flashed back to auto_teensy.cpp meanwhile: no remote to give it to
+            self._event("the drive Teensy has no RF remote (auto_teensy.cpp): holding", warn=True)
         if self.mode == "MANUAL":
             cmd, t = self.sticks
             if now - t < self.manual_timeout:

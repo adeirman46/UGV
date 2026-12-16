@@ -1,6 +1,7 @@
 """One MAVLink connection to the flight controller. No ROS.
 
-    link = FcuLink("/dev/ttyACM0", gcs_url="udpout:127.0.0.1:14550")
+    link = FcuLink("eth:10.41.10.2:14540", gcs_url="udpout:127.0.0.1:14550")   # Ethernet, through the switch
+    link = FcuLink("/dev/ttyACM0", gcs_url="udpout:127.0.0.1:14550")           # USB
     link.open()
     while True:
         for msg in link.poll(0.05):
@@ -9,7 +10,7 @@
 Three jobs, and only three:
 
 1. Keep a connection to the CUAV V6X open — reopening it when the USB cable is
-   pulled or the board reboots, rather than dying.
+   pulled, or the board reboots or goes quiet on Ethernet, rather than dying.
 2. Ask for the streams we need at the rates we need (MAV_CMD_SET_MESSAGE_INTERVAL),
    and ask AGAIN when one goes quiet or slows down. A rebooted FCU forgets every
    request; a QGroundControl on the same link can lower a rate under us. Both
@@ -21,17 +22,37 @@ Three jobs, and only three:
 
 Works on PX4 and ArduPilot alike: both honour SET_MESSAGE_INTERVAL, and the
 message set requested here is common to both.
+
+THE V6X ON ETHERNET (since 2026-12-16: V6X -> TP-Link TL-SG1016DE switch -> DGX), url "eth:<V6X IP>:<port>".
+PX4 talks MAVLink on its Ethernet port as instance 2 (this V6X, PX4 1.17: MAV_2_CONFIG 1000, UDP 14540 both
+ways, MAV_2_BROADCAST 1). It sends to its network's broadcast address until someone speaks to it, then to that
+partner; and while no ground station's heartbeat comes in on that port, to the broadcast address as well. So
+EthLink, below:
+- listens on UDP <port> on all of this machine's addresses: it hears the broadcast, so the V6X is found at
+  whatever address it has, as long as this machine has an address on the V6X's network;
+- says hello (our heartbeat, once a second) to <V6X IP> until an autopilot speaks: 10.41.10.2 is where PX4 puts
+  itself when no DHCP server answers. Only if that address is on one of this machine's own networks: without
+  10.41.10.1/24 here (fcu.sh --setup-net), the hello would go out through the Wi-Fi's gateway instead;
+- from then on talks only to the address the autopilot spoke from, drops what comes from anywhere else, and drops
+  the second copy of each message (unicast + broadcast: the same bytes twice);
+- binds without SO_REUSEADDR: a second program on the port fails at once ("in use") instead of quietly taking
+  half the V6X's messages.
+PX4 keeps its first partner (heard 3 s or more after it started) until it reboots. The local port is fixed, so a
+restarted node is that same partner.
 """
 
 from __future__ import annotations
 
+import errno
 import fcntl
+import ipaddress
 import os
+import socket
 import termios
 import threading
 import time
-from collections import defaultdict
-from typing import Callable, Dict, List, Optional
+from collections import defaultdict, deque
+from typing import Callable, Dict, List, Optional, Tuple
 
 # MAVLink 2 parsing, BEFORE pymavlink is imported. Without it pymavlink loads
 # the MAVLink 1 dialect, which has no extension fields — and GPS_RAW_INT's
@@ -83,6 +104,120 @@ def exclusive(conn) -> bool:
         return False
 
 
+# ── The V6X on Ethernet ──────────────────────────────────────────────────────
+
+ETH_PREFIX = "eth:"
+
+
+def parse_eth_url(url: str) -> Tuple[str, int, int]:
+    """"eth:<V6X IP>:<its port>[:<our port>]" -> (ip, port, listen port). The V6X listens on MAV_2_UDP_PRT and
+    sends to MAV_2_REMOTE_PRT, both 14540 here, so our port is its port unless said:
+    "eth:10.41.10.2:14540" -> ("10.41.10.2", 14540, 14540)."""
+    parts = url[len(ETH_PREFIX):].split(":")
+    try:
+        if len(parts) not in (2, 3):
+            raise ValueError
+        ipaddress.IPv4Address(parts[0])
+        ports = [int(p) for p in parts[1:]]
+        if not all(0 < p < 65536 for p in ports):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"{url}: expected eth:<V6X IP>:<UDP port>, e.g. eth:10.41.10.2:14540") from None
+    return parts[0], ports[0], ports[-1]
+
+
+def local_address_for(ip: str) -> Optional[str]:
+    """This machine's own address on ip's network (the /24), or None when ip is reached through a gateway or not
+    at all. The source address the kernel would pick for ip; nothing is sent."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((ip, 9))
+        src = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return src if ipaddress.IPv4Address(src) in ipaddress.IPv4Network(f"{ip}/24", strict=False) else None
+
+
+class EthLink(mavutil.mavudp):
+    """The V6X on the vehicle Ethernet, as the module's docstring says. A pymavlink connection (fd, mav,
+    recv_msg, write, close) like the ones mavutil.mavlink_connection returns."""
+
+    DUP_WINDOW_S = 0.5           # the broadcast copy comes right after the unicast one
+    ROUTE_CHECK_S = 5.0          # how often the route to the hello address is looked at again
+
+    def __init__(self, url: str, source_system: int = 1,
+                 source_component: int = mavlink.MAV_COMP_ID_ONBOARD_COMPUTER) -> None:
+        ip, port, self.listen_port = parse_eth_url(url)
+        self.hint = (ip, port)                  # where to say hello
+        self.port = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.port.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            self.port.bind(("0.0.0.0", self.listen_port))
+        except OSError:
+            self.port.close()
+            raise
+        mavutil.set_close_on_exec(self.port.fileno())
+        self.port.setblocking(False)
+        # What mavudp's own recv_msg expects to find.
+        self.udp_server, self.broadcast, self.last_address, self.timeout = True, False, None, 0
+        self.clients, self.clients_last_alive, self.resolved_destination_addr = set(), {}, None
+        self.peer: Optional[Tuple[str, int]] = None   # the autopilot's address, once it has spoken
+        self.last_src: Optional[Tuple[str, int]] = None
+        self.duplicates = 0
+        self.ignored: Dict[Tuple[str, int], int] = {}  # datagrams from anywhere but the peer, by sender
+        self._recent: deque = deque(maxlen=8)          # (bytes, sender, time) of the last datagrams taken
+        self._route_ok, self._route_checked = False, -1e9
+        mavutil.mavfile.__init__(self, self.port.fileno(), url, source_system=source_system,
+                                 source_component=source_component)
+
+    def recv(self, n=None) -> bytes:
+        for _ in range(500):      # bounded: a flood from elsewhere must not hold up the reader
+            try:
+                data, src = self.port.recvfrom(65535)
+            except OSError as e:
+                if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.ECONNREFUSED):
+                    return b""
+                raise
+            if self.peer is not None and src != self.peer:
+                if src in self.ignored or len(self.ignored) < 16:
+                    self.ignored[src] = self.ignored.get(src, 0) + 1
+                continue
+            now = time.monotonic()
+            if any(d == data and s == src and now - t < self.DUP_WINDOW_S for d, s, t in self._recent):
+                self.duplicates += 1
+                continue
+            self._recent.append((data, src, now))
+            self.last_src = src
+            return data
+        return b""
+
+    def hello_allowed(self) -> bool:
+        """The hello address is on one of this machine's own networks (checked every few seconds)."""
+        now = time.monotonic()
+        if now - self._route_checked >= self.ROUTE_CHECK_S:
+            self._route_checked = now
+            self._route_ok = local_address_for(self.hint[0]) is not None
+        return self._route_ok
+
+    def write(self, buf) -> None:
+        to = self.peer or (self.hint if self.hello_allowed() else None)
+        if to is None:
+            return
+        try:
+            self.port.sendto(buf, to)
+        except OSError:
+            pass
+
+    def lock(self) -> bool:
+        """From now on, only the sender of the last datagram (the autopilot's heartbeat). True if that is new."""
+        if self.last_src is None or self.last_src == self.peer:
+            return False
+        self.peer = self.last_src
+        return True
+
+
 class FcuLink:
     """The FCU connection, its health, and an optional GCS relay."""
 
@@ -114,6 +249,8 @@ class FcuLink:
         self._log = log
 
         self.conn = None
+        self._retired = None   # the connection just closed, kept until the next one exists (see close())
+        self.last_error = ""
         self.gcs = None
         self.target_system = 0
         self.target_component = 0
@@ -153,6 +290,36 @@ class FcuLink:
         """Open AND the autopilot has spoken recently."""
         return self.is_open and (time.monotonic() - self.last_heartbeat) < self.heartbeat_timeout_s
 
+    @property
+    def is_eth(self) -> bool:
+        return self.url.startswith(ETH_PREFIX)
+
+    def where(self) -> str:
+        """Where the V6X is: its address once it has spoken on Ethernet, else the url."""
+        c = self.conn
+        if isinstance(c, EthLink) and c.peer is not None:
+            return f"{c.peer[0]}:{c.peer[1]} (Ethernet)"
+        return self.url
+
+    def problem(self) -> str:
+        """Why there is no V6X, in words; "" while it talks."""
+        if self.connected:
+            return ""
+        if not self.is_eth:
+            return "port not open" if self.conn is None else "no heartbeat"
+        try:
+            ip, _, port = parse_eth_url(self.url)
+        except ValueError as exc:
+            return str(exc)
+        if self.conn is None:
+            return f"UDP {port} not open: {self.last_error or 'not tried yet'}"
+        if local_address_for(ip) is None:
+            net = ipaddress.IPv4Network(f"{ip}/24", strict=False)
+            return (f"this machine has no address on {net}, the V6X's network ({ip}): "
+                    f"./scripts/run/module/fcu.sh --setup-net")
+        return (f"nothing from the V6X on UDP {port} ({ip}): its power, its Ethernet cable to the switch "
+                f"(./scripts/run/module/fcu.sh --find: what is on the wire)")
+
     def open(self) -> bool:
         now = time.monotonic()
         if now < self._next_open_attempt:
@@ -162,7 +329,10 @@ class FcuLink:
             kwargs = dict(source_system=self.source_system,
                           source_component=self.source_component,
                           robust_parsing=True, autoreconnect=False)
-            if self.url.startswith("/dev/") or self.url.startswith("serial:"):
+            if self.is_eth:
+                self.conn = EthLink(self.url, source_system=self.source_system,
+                                    source_component=self.source_component)
+            elif self.url.startswith("/dev/") or self.url.startswith("serial:"):
                 device = self.url.split(":", 1)[1] if self.url.startswith("serial:") else self.url
                 self.conn = mavutil.mavlink_connection(device, baud=self.baud, **kwargs)
                 exclusive(self.conn)
@@ -175,8 +345,15 @@ class FcuLink:
                 msg += (" — another program has the port open. QGroundControl on"
                         " this machine is the usual one: close it, and reconnect it"
                         " through the relay on UDP 14550 instead.")
-            self._log(f"cannot open {self.url}: {msg}")
+            elif isinstance(exc, OSError) and exc.errno == errno.EADDRINUSE:
+                msg = (f"UDP {parse_eth_url(self.url)[2]} is in use: another program reads the V6X already "
+                       "(the stack's ugv_fcu? its topics have it: ros2 topic echo /diagnostics)")
+            if msg != self.last_error:
+                self._log(f"cannot open {self.url}: {msg}")
+            self.last_error = msg
             return False
+        self._retired = None
+        self.last_error = ""
 
         if self.gcs_url and self.gcs is None:
             try:
@@ -199,6 +376,9 @@ class FcuLink:
                     c.close()
                 except Exception:
                     pass
+        # Kept until the next connection is made: px4_setup and compass tell a new connection by id(link.conn),
+        # and a new object made after the old one is freed can get the same id.
+        self._retired = self.conn or self._retired
         self.conn = None
         self.last_heartbeat = 0.0
 
@@ -250,6 +430,8 @@ class FcuLink:
 
         if mtype == "HEARTBEAT" and msg.get_srcComponent() == self._AUTOPILOT_COMPONENT \
                 and msg.type != mavlink.MAV_TYPE_GCS:
+            if isinstance(self.conn, EthLink) and self.conn.lock():
+                self._log(f"V6X on Ethernet at {self.conn.peer[0]}:{self.conn.peer[1]}")
             first = self.target_system == 0
             self.target_system = msg.get_srcSystem()
             self.target_component = msg.get_srcComponent()
@@ -283,6 +465,15 @@ class FcuLink:
 
     def _housekeeping(self) -> None:
         now = time.monotonic()
+
+        # On USB a rebooting V6X drops the port and poll() reopens it. On Ethernet the socket stays, so its silence
+        # does the same: closed here, reopened on the next poll as a new connection, and px4_setup and the compass
+        # check look again after the reboot. The address is learnt again too.
+        if self.is_eth and self.last_heartbeat and now - self.last_heartbeat > self.heartbeat_timeout_s:
+            self._log(f"the V6X went quiet ({self.heartbeat_timeout_s:.0f} s without a heartbeat): a reboot, or "
+                      f"its cable; listening again")
+            self.close()
+            return
 
         if now >= self._next_heartbeat:
             self._next_heartbeat = now + 1.0

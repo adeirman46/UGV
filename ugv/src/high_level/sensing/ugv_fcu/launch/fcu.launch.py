@@ -1,7 +1,7 @@
 """The CUAV V6X as ROS 2 sensors.
 
-    ros2 launch ugv_fcu fcu.launch.py
-    ros2 launch ugv_fcu fcu.launch.py url:=/dev/ttyACM0
+    ros2 launch ugv_fcu fcu.launch.py                              # Ethernet: eth:10.41.10.2:14540
+    ros2 launch ugv_fcu fcu.launch.py url:=/dev/ttyACM0            # USB
     ros2 launch ugv_fcu fcu.launch.py url:=udpin:0.0.0.0:14540 gcs_url:=none
 
 An argument overrides config/fcu.yaml only when given; `none` blanks a string
@@ -17,7 +17,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 _ARGS = (
-    ("url", "serial device, or a pymavlink URL such as udpin:0.0.0.0:14540"),
+    ("url", "eth:<V6X IP>:<port> (Ethernet), a serial device, or a pymavlink URL such as udpin:0.0.0.0:14540"),
     ("gcs_url", "QGroundControl relay, e.g. udpout:127.0.0.1:14550; none = off"),
 )
 

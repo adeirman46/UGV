@@ -20,7 +20,7 @@ that drives the tracks.
   Android GCS ──UDP 4210──┐                         ┌──UDP──► Teensy 4.1 ──► tracks, turret
   QGroundControl ◄─UDP 14550 relay─┐                │
                           ┌────────┴───────────────────────────────────────────┐
-  CUAV V6X (PX4) ══USB═══ │  ugv_fcu          IMU 100 Hz · GNSS (read only)      │
+  CUAV V6X (PX4) ══eth═══ │  ugv_fcu          IMU 100 Hz · GNSS (read only)      │
     IMU · GNSS            │  ugv_gcs_bridge   the operator's sticks -> Teensy    │
   Livox MID-360 ═eth═════ │  FAST-LIO2        odom -> base_link                  │
   IMX900 camera ═usb═════ │  vlm_node ──► vLLM: Cosmos-Reason2   (slow, on change)│

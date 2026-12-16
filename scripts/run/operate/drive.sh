@@ -7,7 +7,8 @@
 #                                                the CUAV V6X (IMU + NEO 3 Pro GNSS), open sky needed
 #   ./scripts/run/operate/drive.sh --calibrate --lio   ... measured with FAST-LIO2 instead
 #
-# The Teensy runs scripts/low_level_control/RE_UGV_UART/combined/ (USB name UGV-DRIVE).
+# The Teensy runs scripts/low_level_control/RE_UGV_UART/src/ (USB name UGV-DRIVE): since 2026-12-16 the front Teensy
+# of two, ethernet_combined/front (the RF remote comes over Ethernet from the rear one); one Teensy: combined/.
 # The remote (RC) is the safety pilot: the Teensy hands the drive to the DGX only
 # while the remote is on, gear switch at N and sticks at rest, and takes it back
 # the moment a stick or the gear switch moves.
@@ -81,7 +82,7 @@ if [ "${MODE}" = "calibrate" ]; then
     exec ros2 run ugv_drive drive_calibrate.py --out "${CAL}" --speed lio --odom /Odometry "${EXTRA[@]}"
   fi
   UGV_FCU_PID=""
-  ensure_fcu || die "the calibration measures speed with the CUAV V6X: no flight controller on USB"
+  ensure_fcu || die "the calibration measures speed with the CUAV V6X: ugv_fcu did not start"
   trap 'kill ${UGV_FCU_PID:-} 2>/dev/null || true' EXIT INT TERM
   ros2 run ugv_drive drive_calibrate.py --out "${CAL}" --speed fcu "${EXTRA[@]}"
 fi

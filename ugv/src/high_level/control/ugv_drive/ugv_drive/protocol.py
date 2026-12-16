@@ -12,6 +12,11 @@ scripts/low_level_control/RE_UGV_UART/combined/autonomous_safe.cpp is the other 
     ST st=ARMED host=1 why=- ready=- rx=1 gear=D thr=5 spd=0 steer=20000 rot=20000 lim=10 rlim=30
        hlim=10 hsteer=50 hrlim=30 ... rgear=N rthr=0 rsteer=0 rspd=0 rrot=0
 
+RE_UGV_UART/ethernet_combined/front/auto_rf_teensy*.cpp (fw=auto_rf) is
+auto_teensy.cpp (C T P G M X ?) plus the RF remote, through a second Teensy at the
+rear over Ethernet: "H 0" hands it the drive (the console's Remote button), "H 1"
+takes it back; host=0 while the remote drives, its sticks in rgear rthr ...
+
 thr / spd in the status are OUTPUT % of full speed (after the limit); in "D"
 they are STICK % (before it). That is the firmware's own split, kept here.
 rgear rthr rsteer rspd rrot are the remote's own sticks, % of travel (-100..100,
@@ -156,3 +161,19 @@ WHY_TEXT = {
 
 def why_text(code: str) -> str:
     return WHY_TEXT.get(code, code)
+
+
+def has_rf_remote(st: Optional[TeensyStatus]) -> bool:
+    """The drive Teensy runs auto_rf_teensy*.cpp: the RF remote (the rear Teensy, over Ethernet) can drive while
+    the DGX is on."""
+    return st is not None and st.extra.get("fw") == "auto_rf"
+
+
+def hand_line(mode: str, st: Optional[TeensyStatus]) -> Optional[str]:
+    """auto_rf_teensy*.cpp: the line that puts the drive where the mode wants it, or None when it is there already
+    (or the firmware has no RF remote, or no status). RC: the remote ("H 0"); MANUAL, AUTO, HOLD: the DGX ("H 1")."""
+    if not has_rf_remote(st):
+        return None
+    if mode == "RC":
+        return "H 0" if st.host else None
+    return None if st.host else "H 1"

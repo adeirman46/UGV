@@ -153,6 +153,17 @@ if [ "${GW}" = "1" ]; then
   fi
 fi
 
+# ── The V6X's network ───────────────────────────────────────────────────────
+# On Ethernet since 2026-12-16 (V6X -> the TL-SG1016DE switch -> enP7s7): the DGX needs an address on its network
+# (10.41.10.1/24 beside PX4's 10.41.10.2), or ugv_fcu hears nothing: no IMU, no GPS, no odometry. Added once to
+# the vehicle port's profile, as lidar.sh --setup-net does for the LiDAR.
+fcu_ip=""
+if ! fcu_ip="$(fcu_net_ok)"; then
+  heading "the V6X's network (${fcu_ip%.*}.0/24): not on this machine yet"
+  do_ "${UGV_REPO}/scripts/run/module/fcu.sh" --setup-net \
+    || warn "not added: no IMU or GPS from the V6X -> ./scripts/run/module/fcu.sh --setup-net"
+fi
+
 # ── Start ───────────────────────────────────────────────────────────────────
 heading "starting the vehicle (${SERVICE})"
 if ! service_installed; then
@@ -202,18 +213,21 @@ elif ss -ulpn 2>/dev/null | grep -q 'livox_ros_drive'; then
   ok "LiDAR driver holds its ports"
 fi
 
-# ── The V6X's serial port ───────────────────────────────────────────────────
-# One program at a time can hold it. QGroundControl auto-connects to a Pixhawk and keeps it: then ugv_fcu reads
-# nothing (no IMU, no GPS), the odometry never starts (no odom TF), and the LiDAR's scans cannot be placed
-# either (2026-12-14). QGC: Application Settings > General > AutoConnect: untick Pixhawk, or close it.
-for dev in /dev/serial/by-id/*PX4* /dev/serial/by-id/*Auterion*; do
-  [ -e "${dev}" ] || continue
-  holders="$(fuser "$(readlink -f "${dev}")" 2>/dev/null | xargs -r -n1 ps -o comm= -p 2>/dev/null | sort -u | tr '\n' ' ')"
-  if echo "${holders}" | grep -qi 'qgroundcontrol'; then
-    warn "QGroundControl holds the V6X (${dev##*/}): no IMU, GPS or odometry for the stack -> close QGroundControl"
-  fi
-  break
-done
+# ── The V6X on USB ──────────────────────────────────────────────────────────
+# A V6X on USB (the bench, UGV_FCU_URL=/dev/...): one program at a time can hold the port. QGroundControl
+# auto-connects to a Pixhawk and keeps it: then ugv_fcu reads nothing (2026-12-14). QGC: Application Settings >
+# General > AutoConnect: untick Pixhawk, or close it. On Ethernet QGC goes through ugv_fcu's relay (UDP 14550).
+case "$(fcu_url)" in
+  /dev/*)
+    for dev in /dev/serial/by-id/*PX4* /dev/serial/by-id/*Auterion*; do
+      [ -e "${dev}" ] || continue
+      holders="$(fuser "$(readlink -f "${dev}")" 2>/dev/null | xargs -r -n1 ps -o comm= -p 2>/dev/null | sort -u | tr '\n' ' ')"
+      if echo "${holders}" | grep -qi 'qgroundcontrol'; then
+        warn "QGroundControl holds the V6X (${dev##*/}): no IMU, GPS or odometry for the stack -> close QGroundControl"
+      fi
+      break
+    done ;;
+esac
 
 # ── New windows ─────────────────────────────────────────────────────────────
 if [ "${WIN}" = "1" ]; then

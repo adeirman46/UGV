@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The CUAV V6X's IMU and GNSS, as standard ROS 2 messages.
 
-    ros2 launch ugv_fcu fcu.launch.py                       # USB, /dev/ttyACM0
+    ros2 launch ugv_fcu fcu.launch.py                       # Ethernet (config/fcu.yaml: eth:10.41.10.2:14540)
+    ros2 launch ugv_fcu fcu.launch.py url:=/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00   # USB
     ros2 launch ugv_fcu fcu.launch.py url:=udpin:0.0.0.0:14540   # via a router
 
 The vehicle's IMU and GNSS, for robot_localization and everything downstream:
@@ -63,7 +64,7 @@ class FcuNode(Node):
     def __init__(self) -> None:
         super().__init__("fcu_node")
         p = self.declare_parameter
-        self.url = p("url", "/dev/ttyACM0").value
+        self.url = p("url", "eth:10.41.10.2:14540").value
         self.baud = p("baud", 921600).value
         self.gcs_url = p("gcs_url", "udpout:127.0.0.1:14550").value
         self.source_system = p("source_system", 1).value
@@ -133,6 +134,7 @@ class FcuNode(Node):
         self._best_snr = None
         self._sats_t = 0.0
         self._gps_state, self._gps_since, self._gps_warned = "", 0.0, False
+        self._started, self._said_problem = time.monotonic(), ""
         self._lock = threading.Lock()
 
         self._running = True
@@ -282,10 +284,16 @@ class FcuNode(Node):
         gps_rate = rates.get("GPS_RAW_INT", 0.0)
 
         st = DiagnosticStatus(name="ugv_fcu: link", hardware_id=self.url)
-        if not link.is_open:
-            st.level, st.message = DiagnosticStatus.ERROR, "port not open"
-        elif not link.connected:
-            st.level, st.message = DiagnosticStatus.ERROR, "no heartbeat"
+        problem = link.problem()
+        # Said in the log too, once it has lasted 10 s (the V6X boots slower than this node) and when it changes.
+        if problem != self._said_problem and (not problem or time.monotonic() - self._started > 10.0):
+            if problem:
+                self.get_logger().warn(f"no V6X: {problem}")
+            elif self._said_problem:
+                self.get_logger().info(f"V6X back: {link.where()}")
+            self._said_problem = problem
+        if problem:
+            st.level, st.message = DiagnosticStatus.ERROR, problem
         elif imu_rate < 0.5 * self.imu_hz:
             st.level, st.message = DiagnosticStatus.WARN, f"IMU slow: {imu_rate:.0f} Hz"
         else:
@@ -303,6 +311,7 @@ class FcuNode(Node):
             "sigma_h_m": f"{g.sigma_h:.2f}" if g and g.sigma_h is not None else "n/a",
             "battery_v": f"{self._battery_v:.2f}", "battery_pct": str(self._battery_pct),
             "speed_m_s": f"{self._speed:.2f}" if self._speed == self._speed else "no fix",
+            "where": link.where(),
             "relayed_to_gcs": str(link.relayed_to_gcs),
             "relayed_from_gcs": str(link.relayed_from_gcs),
             "px4_setup": self.setup.summary if self.px4_setup else "off",
@@ -343,7 +352,7 @@ class FcuNode(Node):
             # GPS_RAW_INT fix_type 0 = GPS_FIX_TYPE_NO_GPS: PX4 has NO receiver (it still sends the message at
             # 1 Hz). 2026-12-14 after the V6X dropped off USB and came back, with the parameters all right.
             state, text = "absent", ("PX4 sees NO GPS receiver: check the GPS module's cable on the V6X "
-                                     "(GPS1 / CAN1) and its LED, then replug the V6X's USB once")
+                                     "(GPS1 / CAN1) and its LED, then power the V6X off and on once")
         else:
             state, text = "nofix", "no fix: the receiver talks, 0 satellites used"
         if state != self._gps_state:

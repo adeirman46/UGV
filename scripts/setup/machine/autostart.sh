@@ -20,6 +20,9 @@
 # running ours (it says USB_Serial, not UGV-DRIVE: a new or erased board) or sits in its bootloader. Put the
 # firmware you want in src/ (ONE .cpp + usb_names.c), reboot (or --flash) and it goes on. A failed flash is
 # logged and the vehicle starts with the firmware it had.
+# TWO TEENSYS (since 2026-12-16: the RF remote on a rear Teensy, ethernet_combined/): only the drive Teensy is ever
+# flashed from here, and only while it is the ONE Teensy on USB. The upload's soft reboot takes whichever Teensy
+# it finds first, so with the rear one (UGV-RF-REAR) on USB too nothing is flashed: unplug it, then --flash.
 # The upload is teensy_loader_cli (PlatformIO's teensy-cli, also in platformio.ini now): the default Teensy
 # Loader is a GUI app that stays open and grabs the Teensy whenever it enters its bootloader.
 #
@@ -56,7 +59,24 @@ done
 
 # ── The drive Teensy ────────────────────────────────────────────────────────
 
-teensy_dev() { ls /dev/serial/by-id/*Teensyduino* 2>/dev/null | head -1; }
+# The rear Teensy of the RF remote (ethernet_combined/rear, UGV-RF-REAR) is never the one.
+teensy_dev() { { ls /dev/serial/by-id/*Teensyduino* 2>/dev/null | grep -v '_UGV-RF-REAR_' | head -1; } || true; }
+
+# Every Teensy on USB, running (a serial port) or in its bootloader.
+teensy_count() {
+  local n=0 d
+  for d in /dev/serial/by-id/*Teensyduino*; do
+    if [ -e "${d}" ]; then n=$((n + 1)); fi
+  done
+  for d in /sys/bus/usb/devices/*; do
+    if [ "$(cat "${d}/idVendor" 2>/dev/null)" = "16c0" ] && [ "$(cat "${d}/idProduct" 2>/dev/null)" = "0478" ]; then
+      n=$((n + 1))
+    fi
+  done
+  echo "${n}"
+}
+
+rear_on_usb() { ls /dev/serial/by-id/*_UGV-RF-REAR_* >/dev/null 2>&1; }
 
 # The board's USB serial number (usb-Teensyduino_<name>_<serial>-if00): a swapped Teensy is a new one.
 teensy_serial() { local d; d="$(teensy_dev)"; d="${d%-if??}"; [ -n "${d}" ] && echo "${d##*_}"; }
@@ -105,6 +125,13 @@ flash_if_changed() {   # 0: the Teensy has src/'s firmware (now or already); 1: 
   fi
   if [ "$(echo "${cpp}" | wc -w)" != "1" ]; then
     warn "drive Teensy: src/ must hold ONE firmware .cpp (it has: ${cpp:-none}): not flashed"
+    return 1
+  fi
+  # The upload's soft reboot (-s below) reboots the first Teensy it finds: with two on USB, perhaps the rear one,
+  # which would then run the drive firmware. Only with the drive Teensy alone on USB.
+  if rear_on_usb || [ "$(teensy_count)" -gt 1 ]; then
+    warn "drive Teensy: $(teensy_count) Teensys on USB$(rear_on_usb && echo ', the rear one (UGV-RF-REAR) among them' || true): not flashed (${why})"
+    warn "  the flash could land on the wrong one: unplug every Teensy but the drive one, then --flash"
     return 1
   fi
   if [ "${DRY}" = "1" ]; then
@@ -166,6 +193,7 @@ case "${MODE}" in
     stamp="$(stamp_file)"
     if [ -f "${stamp}" ]; then step "Teensy flashed last: $(cut -d' ' -f2- "${stamp}")"
     else step "Teensy: no flash recorded by this script"; fi
+    if rear_on_usb; then warn "the rear Teensy (UGV-RF-REAR) is on USB: the drive Teensy is not flashed until it is unplugged"; fi
     if teensy_in_bootloader; then warn "Teensy: in its bootloader, running nothing: --flash"
     elif [ -z "$(teensy_dev)" ]; then warn "Teensy: not on USB"
     elif ! teensy_ours; then warn "Teensy: not our firmware ($(basename "$(teensy_dev)")): the next boot (or --flash) flashes it"

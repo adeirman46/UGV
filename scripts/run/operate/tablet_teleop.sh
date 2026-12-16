@@ -167,8 +167,8 @@ trap cleanup INT TERM EXIT
 #
 # ugv_fcu, started here for exactly the reason the cameras are: the console's
 # map has no position without it, and running it in a second terminal is the
-# thing this script exists to remove. It owns the V6X's USB port and publishes
-# /ugv/imu/data and /ugv/gnss/fix.
+# thing this script exists to remove. It reads the V6X (on the vehicle Ethernet
+# since 2026-12-16, UDP 14540) and publishes /ugv/imu/data and /ugv/gnss/fix.
 #
 # Started only if nobody publishes the IMU yet — the console subscribing to a
 # topic creates it, so the names are always present and the publisher count is
@@ -181,7 +181,7 @@ trap cleanup INT TERM EXIT
 if [ "${START_BOARD}" = "1" ]; then
   if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
     ok "the V6X is already on the graph"
-  elif find_fcu >/dev/null 2>&1; then
+  else
     ensure_fcu || true
     [ -n "${UGV_FCU_PID}" ] && PIDS+=("${UGV_FCU_PID}")
   fi
@@ -198,8 +198,8 @@ if [ "${START_BOARD}" = "1" ]; then
       step "the receiver needs a sky view; check it:  ./scripts/run/module/fcu.sh --probe"
     fi
   else
-    warn "no V6X on USB — no position on the map"
-    step "plug the V6X in (and close QGroundControl, which holds its port), then restart this."
+    warn "no V6X — no position on the map"
+    step "the V6X's power and its Ethernet cable to the switch; ./scripts/run/module/fcu.sh --probe says more."
     step "Or --no-board to say you meant it."
   fi
 fi

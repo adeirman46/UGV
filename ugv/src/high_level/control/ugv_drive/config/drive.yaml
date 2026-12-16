@@ -3,6 +3,8 @@ drive_node:
   ros__parameters:
     # auto: RE_UGV_UART/combined/auto_teensy.cpp (pid_teensy.cpp's speed PID, no remote): the DGX sends
     #       "C <km/h> <steer %>" (AUTO) / "T <throttle %> <steer %>" (console) and the measured speed "M <km/h>".
+    #       Also RE_UGV_UART/ethernet_combined/front/auto_rf_teensy*.cpp: the same plus the RF remote (a rear Teensy,
+    #       over Ethernet); the console's Remote button (RC) then sends "H 0", the other modes "H 1".
     # remote: alt_codes/combined_teensy/autonomous_safe.cpp (the remote as safety pilot, stick calibration).
     firmware: auto
     max_kmh: 5.0                  # AUTO: the fastest Nav2 may make it go (auto_teensy.cpp caps at 8 km/h itself)

@@ -1,15 +1,22 @@
 fcu_node:
   ros__parameters:
-    # Where the V6X is. On USB it enumerates as "PX4 FMU v6X" — the by-id path
-    # survives a reboot and a second USB serial device; /dev/ttyACM0 does not.
-    #   /dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00   USB, direct
+    # Where the V6X is. Since 2026-12-16 on ETHERNET: V6X -> the vehicle's switch (TP-Link TL-SG1016DE) -> the
+    # DGX's enP7s7, beside the LiDAR and the cameras. PX4 1.17 on this V6X: MAVLink on Ethernet = instance 2
+    # (MAV_2_CONFIG 1000, UDP 14540 both ways, broadcast on); the V6X takes 10.41.10.2/24 when no DHCP server
+    # answers. This machine needs an address on that network: ./scripts/run/module/fcu.sh --setup-net
+    # (10.41.10.1/24 in the profile of the vehicle's port). How the link works: ugv_fcu/link.py, "ON ETHERNET".
+    #   eth:10.41.10.2:14540                                   Ethernet: listen on UDP 14540, say hello to 10.41.10.2
+    #   /dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00   USB, direct (the bench; the by-id path survives a
+    #                                                          reboot and a second USB serial device, ttyACM0 not)
     #   udpin:0.0.0.0:14540                                    through mavlink-router / MAVProxy
-    url: /dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00
-    baud: 921600                  # ignored on USB; matters on a TELEM UART
+    url: eth:10.41.10.2:14540
+    baud: 921600                  # only for a serial url: ignored on USB; matters on a TELEM UART
 
-    # QGroundControl auto-connects to UDP 14550. This node owns the serial port,
-    # so it passes the traffic on — both ways — and QGC works as it did on the
-    # cable. Empty string turns the relay off.
+    # QGroundControl auto-connects to UDP 14550. This node is the V6X's one
+    # partner (its USB port, or on Ethernet the one address PX4 answers), so it
+    # passes the traffic on — both ways — and QGC works as it did on the cable.
+    # The V6X itself talks on 14540, so QGC never connects to it directly.
+    # Empty string turns the relay off.
     gcs_url: udpout:127.0.0.1:14550
 
     # Who we are on the MAVLink network: the vehicle's system id, component

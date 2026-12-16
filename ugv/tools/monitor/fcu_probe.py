@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Is the flight controller talking, and what is it saying? No ROS needed.
 
-    python3 ugv/tools/monitor/fcu_probe.py                         # USB, auto-detect
+    python3 ugv/tools/monitor/fcu_probe.py                         # the url in ugv_fcu's fcu.yaml (Ethernet)
+    python3 ugv/tools/monitor/fcu_probe.py --url usb               # the first flight controller on USB
     python3 ugv/tools/monitor/fcu_probe.py --url /dev/ttyACM0
     python3 ugv/tools/monitor/fcu_probe.py --url udpin:0.0.0.0:14550 --seconds 20
     python3 ugv/tools/monitor/fcu_probe.py --relay udpout:127.0.0.1:14550   # keep QGC alive
+    sudo python3 ugv/tools/monitor/fcu_probe.py --find             # who sends MAVLink on the wire, at any address
+
+--find is for a V6X on Ethernet that says nothing: it reads every wired port raw (root), so it sees the V6X's
+packets even when this machine has no address on its network, and says the address and the port it uses.
 
 Needs only pymavlink (`pip install pymavlink`). Uses the same link and the same
 conversions as ugv_fcu/fcu_node.py, so what it prints is exactly what ROS gets:
@@ -18,16 +23,31 @@ from __future__ import annotations
 
 import argparse
 import glob
+import ipaddress
 import math
 import os
+import re
+import socket
+import struct
 import sys
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(_HERE, "..", "..", "src", "high_level", "sensing", "ugv_fcu"))
+_FCU = os.path.join(_HERE, "..", "..", "src", "high_level", "sensing", "ugv_fcu")
+sys.path.insert(0, _FCU)
+# ugv_fcu (and pymavlink) are imported in main(), after --find: that one needs neither.
 
-from ugv_fcu import conversions as cv  # noqa: E402
-from ugv_fcu.link import FcuLink  # noqa: E402
+DEFAULT_URL = "eth:10.41.10.2:14540"
+
+
+def config_url() -> str:
+    """The url in ugv_fcu's config/fcu.yaml: what the stack uses."""
+    try:
+        with open(os.path.join(_FCU, "config", "fcu.yaml")) as f:
+            m = re.search(r"^\s*url:\s*(\S+)", f.read(), re.M)
+        return m.group(1) if m else DEFAULT_URL
+    except OSError:
+        return DEFAULT_URL
 
 
 def find_fcu() -> str:
@@ -40,26 +60,112 @@ def find_fcu() -> str:
     return acm[0] if acm else ""
 
 
+def _mavlink_header(p: bytes):
+    """(sysid, compid, msgid) if the UDP payload p is exactly one MAVLink packet, else None."""
+    if len(p) >= 12 and p[0] == 0xFD:                       # MAVLink 2
+        if len(p) == 12 + p[1] + (13 if p[2] & 0x01 else 0):
+            return p[5], p[6], p[7] | p[8] << 8 | p[9] << 16
+    elif len(p) >= 8 and p[0] == 0xFE and len(p) == 8 + p[1]:  # MAVLink 1
+        return p[3], p[4], p[5]
+    return None
+
+
+def find_on_the_wire(seconds: float, url: str) -> int:
+    """Every MAVLink sender on this machine's ports (not lo), whatever its address: raw sockets, root."""
+    try:
+        sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))   # IPv4, no Ethernet header
+    except PermissionError:
+        print("--find reads the ports raw: run it as root (fcu.sh --find does)")
+        return 2
+    sock.settimeout(0.2)
+    print(f"listening on every port for MAVLink, {seconds:.0f} s ...")
+    seen = {}
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            ip, (ifname, _, pkttype, _, mac) = sock.recvfrom(65535)
+        except socket.timeout:
+            continue
+        if ifname == "lo" or pkttype == socket.PACKET_OUTGOING or len(ip) < 28 or ip[0] >> 4 != 4 or ip[9] != 17:
+            continue
+        ihl = (ip[0] & 0x0F) * 4
+        sport, dport = struct.unpack("!HH", ip[ihl:ihl + 4])
+        head = _mavlink_header(ip[ihl + 8:])
+        if head is None:
+            continue
+        key = (socket.inet_ntoa(ip[12:16]), sport, socket.inet_ntoa(ip[16:20]), dport, ifname)
+        e = seen.setdefault(key, {"n": 0, "who": set(), "autopilot": False, "mac": mac.hex(":")})
+        e["n"] += 1
+        e["who"].add(head[:2])
+        e["autopilot"] |= head[1] == 1 and head[2] == 0          # a heartbeat from component 1
+    if not seen:
+        print("no MAVLink on any port. The V6X's power and its Ethernet cable to the switch (its port's LED);")
+        print("  the switch; then MAVLink on its Ethernet port at all (PX4: MAV_2_CONFIG 1000).")
+        return 1
+    want = tuple(url[4:].split(":")[:2]) if url.startswith("eth:") else ()
+    for (src, sport, dst, dport, ifname), e in sorted(seen.items(), key=lambda kv: -kv[1]["n"]):
+        who = ", ".join(f"sys {s} comp {c}" for s, c in sorted(e["who"]))
+        tag = "  <- an autopilot (heartbeat from component 1)" if e["autopilot"] else ""
+        print(f"  {src}:{sport} -> {dst}:{dport} on {ifname} (mac {e['mac']}): {e['n']} packets, {who}{tag}")
+        if not e["autopilot"]:
+            continue
+        net = ipaddress.IPv4Network(f"{src}/24", strict=False)
+        here = _local_address_for(src)
+        if here is None:
+            print(f"      this machine has NO address on {net}: ./scripts/run/module/fcu.sh --setup-net {src}")
+        else:
+            print(f"      this machine is {here} on {net}: fine")
+        if want != (src, str(sport)):
+            print(f"      ugv_fcu looks for {url}: say eth:{src}:{sport} (fcu.yaml's url, or fcu.sh --url)")
+    return 0
+
+
+def _local_address_for(ip: str):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((ip, 9))
+        src = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return src if ipaddress.IPv4Address(src) in ipaddress.IPv4Network(f"{ip}/24", strict=False) else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--url", default="", help="serial device or pymavlink URL (default: auto-detect USB)")
+    ap.add_argument("--url", default="",
+                    help="eth:<ip>:<port>, a serial device, 'usb', or a pymavlink URL (default: fcu.yaml's url)")
     ap.add_argument("--relay", default="", help="also relay to a GCS, e.g. udpout:127.0.0.1:14550")
     ap.add_argument("--seconds", type=float, default=10.0, help="how long to listen")
     ap.add_argument("--imu-hz", type=float, default=100.0)
     ap.add_argument("--gps-hz", type=float, default=10.0)
+    ap.add_argument("--find", action="store_true", help="who sends MAVLink on the wire (root)")
     args = ap.parse_args()
 
-    url = args.url or find_fcu()
-    if not url:
-        print("no flight controller found: nothing under /dev/serial/by-id, no /dev/ttyACM*")
-        print("  lsusb | grep -i -E 'px4|cuav|ardupilot'   — is it enumerated at all?")
-        return 2
+    if args.find:
+        return find_on_the_wire(args.seconds, args.url or config_url())
+
+    from ugv_fcu import conversions as cv
+    from ugv_fcu.link import FcuLink
+
+    url = args.url or config_url()
+    if url == "usb":
+        url = find_fcu()
+        if not url:
+            print("no flight controller on USB: nothing under /dev/serial/by-id, no /dev/ttyACM*")
+            print("  lsusb | grep -i -E 'px4|cuav|ardupilot'   — is it enumerated at all?")
+            return 2
 
     link = FcuLink(url, gcs_url=args.relay,
                    streams_hz={"HIGHRES_IMU": args.imu_hz, "ATTITUDE_QUATERNION": args.imu_hz,
                                "GPS_RAW_INT": args.gps_hz, "GLOBAL_POSITION_INT": args.gps_hz,
                                "SYS_STATUS": 2.0},
                    log=lambda s: print(f"[link] {s}"))
+    if not link.open() and "in use" in link.last_error:
+        print("the stack's ugv_fcu has the V6X (one program at a time on its port). What it sees:")
+        print("  docker exec -u ugv <the stack's container> ... ros2 topic echo /diagnostics, or stop the stack first")
+        return 3
     print(f"listening on {url} for {args.seconds:.0f} s ...")
 
     att = acc = gyr = None
@@ -109,6 +215,7 @@ def main() -> int:
         pass
     finally:
         rates = link.rates()
+        why = link.problem()
         link.shutdown()
 
     print()
@@ -119,6 +226,10 @@ def main() -> int:
     verdict = {"heartbeat": seen_hb, "IMU": seen_imu, "GNSS message": seen_gps}
     for k, v in verdict.items():
         print(f"{k:13s} {'ok' if v else 'MISSING'}")
+    if not seen_hb:
+        print(f"              why: {why or 'no heartbeat'}")
+        if url.startswith("eth:") and find_fcu():
+            print(f"              a flight controller is on USB too: --url usb")
     if fix is not None and fix.status == cv.STATUS_NO_FIX:
         print("              GNSS answers but has no fix — indoors that is the sky, not a fault")
     if acc is not None and abs(acc[2] - cv.GRAVITY) > 1.5:

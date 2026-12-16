@@ -195,7 +195,7 @@ elif ls /dev/serial/by-id/*Teensyduino_USB_Serial* >/dev/null 2>&1; then
   warn "a Teensy is on USB but not named UGV-DRIVE ($(ls /dev/serial/by-id/*Teensyduino_USB_Serial* | head -1)):"
   warn "  flash combined/auto_teensy.cpp WITH combined/usb_names.c (both in RE_UGV_UART/src/), pio run -t upload"
 else
-  warn "no drive Teensy (UGV-DRIVE) on USB — flash scripts/low_level_control/RE_UGV_UART/combined (moved into its src/)"
+  warn "no drive Teensy (UGV-DRIVE) on USB — flash scripts/low_level_control/RE_UGV_UART/src/ (two Teensys: ethernet_combined/front)"
 fi
 if [ "${BUS}" = "1" ] && [ -n "${BUS_PORT}" ]; then
   [ -e "${BUS_PORT}" ] && ok "RS485 adapter: ${BUS_PORT}" \

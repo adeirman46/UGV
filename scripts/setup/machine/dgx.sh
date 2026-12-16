@@ -66,10 +66,11 @@ else
   sudo "${UGV_REPO}/scripts/setup/machine/nvidia.sh"
 fi
 
-# ── 3. Access to the flight controller ───────────────────────────────────────
-# The CUAV V6X enumerates as /dev/ttyACM*, group dialout. No udev rule is
-# needed: /dev/serial/by-id/usb-*PX4*_v6X* is already a stable name.
-heading "3/5  Serial access (CUAV V6X)"
+# ── 3. Access to the Teensy (and a V6X on USB) ──────────────────────────────
+# The drive Teensy (and a CUAV V6X on USB, at the bench) enumerate as /dev/ttyACM*,
+# group dialout. No udev rule is needed: the by-id names are stable. On the vehicle
+# the V6X is on Ethernet (since 2026-12-16): ./scripts/run/module/fcu.sh --setup-net, once.
+heading "3/5  Serial access (the drive Teensy; a V6X on USB)"
 if id -nG | grep -qw dialout; then
   ok "in group dialout"
 else

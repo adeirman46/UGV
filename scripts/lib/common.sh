@@ -840,7 +840,7 @@ ensure_lio() {
 
 
 # ── The flight controller ────────────────────────────────────────────────────
-# The CUAV V6X (or any PX4/ArduPilot board), by its by-id name — stable across
+# A CUAV V6X (or any PX4/ArduPilot board) on USB, by its by-id name — stable across
 # reboots and other USB serial devices, unlike /dev/ttyACM0.
 find_fcu() {
   local d
@@ -851,30 +851,63 @@ find_fcu() {
   return 1
 }
 
+# Where the stack reads the V6X: UGV_FCU_URL if set, else the url in ugv_fcu's
+# config/fcu.yaml. Since 2026-12-16 that is ETHERNET, eth:10.41.10.2:14540: the
+# V6X -> the vehicle's switch (TP-Link TL-SG1016DE) -> the DGX. A V6X on USB (the
+# bench): UGV_FCU_URL=/dev/serial/by-id/usb-Auterion_PX4_FMU_v6X.x_0-if00.
+fcu_url() {
+  if [ -n "${UGV_FCU_URL:-}" ]; then echo "${UGV_FCU_URL}"; return 0; fi
+  local y="${UGV_HIGH_LEVEL:-${UGV_REPO:-.}/ugv/src/high_level}/sensing/ugv_fcu/config/fcu.yaml"
+  sed -n -E 's/^[[:space:]]*url:[[:space:]]*([^[:space:]#]+).*/\1/p' "${y}" 2>/dev/null | head -1
+}
+
+# For an eth: url: does this machine hold an address on the V6X's network (the /24)?
+# Prints the V6X's IP; returns 1 when the machine has no address there.
+fcu_net_ok() {
+  local url="${1:-$(fcu_url)}" ip
+  case "${url}" in eth:*) ;; *) return 0 ;; esac
+  ip="${url#eth:}"; ip="${ip%%:*}"
+  echo "${ip}"
+  ip -4 -o addr show 2>/dev/null \
+    | awk -v n="${ip%.*}." '{ split($4, a, "/"); if (index(a[1], n) == 1) f = 1 } END { exit !f }'
+}
+
 # IMU and GNSS on the graph, from the V6X: starts ugv_fcu in the background
 # unless /ugv/imu/data already has a publisher. Sets UGV_FCU_PID to what it
 # started (empty if it started nothing) so the caller can stop it on exit.
-# Needs source_ros first. Returns 1 when there is no flight controller.
+# Needs source_ros first. Returns 1 when it cannot start it. On Ethernet the node
+# starts whether or not the V6X is there yet: it finds it when it comes, and says
+# in its log (and /diagnostics) what is missing meanwhile.
 ensure_fcu() {
   UGV_FCU_PID=""
   if out_matches 'Publisher count: [1-9]' timeout 5 ros2 topic info /ugv/imu/data; then
     ok "IMU already on the graph"
     return 0
   fi
-  local dev
-  dev="$(find_fcu)" || { warn "no flight controller on USB (lsusb | grep -i px4)"; return 1; }
+  local url ip
+  url="$(fcu_url)"
+  [ -n "${url}" ] || { warn "no url for the V6X in ugv_fcu's fcu.yaml"; return 1; }
   ros2 pkg prefix ugv_fcu >/dev/null 2>&1 \
     || { warn "ugv_fcu is not built: ./scripts/ugv.sh build ugv_fcu"; return 1; }
-  if pgrep -x QGroundControl >/dev/null 2>&1; then
-    warn "QGroundControl holds the V6X's port — close it; it reconnects via UDP 14550"
-  fi
-  step "starting ugv_fcu on ${dev}"
-  ros2 launch ugv_fcu fcu.launch.py url:="${dev}" >/dev/null 2>&1 &
+  case "${url}" in
+    eth:*)
+      if ! ip="$(fcu_net_ok "${url}")"; then
+        warn "this machine has no address on the V6X's network (${ip%.*}.0/24): no IMU or GPS until it has"
+        step "once, on the host: ./scripts/run/module/fcu.sh --setup-net"
+      fi ;;
+    /dev/*)
+      [ -e "${url}" ] || { warn "no V6X at ${url} (lsusb | grep -i px4)"; return 1; }
+      if pgrep -x QGroundControl >/dev/null 2>&1; then
+        warn "QGroundControl holds the V6X's port — close it; it reconnects via UDP 14550"
+      fi ;;
+  esac
+  step "starting ugv_fcu on ${url}"
+  ros2 launch ugv_fcu fcu.launch.py url:="${url}" >/dev/null 2>&1 &
   UGV_FCU_PID=$!
   local _
   for _ in $(seq 1 15); do
     if out_matches 'Publisher count: [1-9]' timeout 2 ros2 topic info /ugv/imu/data; then
-      ok "V6X: /ugv/imu/data, /ugv/gnss/fix"
+      ok "ugv_fcu up: /ugv/imu/data, /ugv/gnss/fix as soon as the V6X talks (its log says when)"
       return 0
     fi
     sleep 1
