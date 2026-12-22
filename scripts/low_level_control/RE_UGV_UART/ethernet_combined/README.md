@@ -8,15 +8,33 @@ BAYCKRC receiver --S.Bus--> [REAR Teensy] ==Ethernet==+                 +==> [FR
                                                     DGX  CUAV V6X  LiDAR, cameras
 ```
 
-**Now in `../src/`** (since 2026-12-16): `auto_rf_teensy_safe.cpp` + `usb_names.c`, so the DGX's boot service puts it
-on the front Teensy at its next start. Back to one Teensy, no remote: `../combined/` into `../src/` again.
+**Now in `../src/`** (since 2026-12-22): `auto_rf_teensy.cpp` + `usb_names.c` (2026-12-16 to 22: the safe one), so
+the DGX's boot service puts it on the front Teensy at its next start. Back to one Teensy, no remote: `../combined/`
+into `../src/` again.
 
 | | front: the drive Teensy (UGV controller, DGX USB) | rear: at the remote's receiver |
 |---|---|---|
-| normal | `front/auto_rf_teensy.cpp` (auto_teensy.cpp) | `rear/sbus_to_ethernet.cpp` (sbus_to_uart.cpp, every cap 100 %) |
+| normal | `front/auto_rf_teensy.cpp` (auto_teensy.cpp, but the console's sticks at full throttle and pivot power, not 30 %) | `rear/sbus_to_ethernet.cpp` (sbus_to_uart.cpp, every cap 100 %) |
 | safe | `front/auto_rf_teensy_safe.cpp` (auto_teensy_safe.cpp) | `rear/sbus_to_ethernet_safe.cpp` (sbus_to_uart_safe.cpp, 10 %) |
 
-The front's build limits the DGX, the rear's build limits the remote: pick both safe or both normal.
+The front's build limits the DGX, the rear's build limits the remote: pick both safe or both normal. The rear's limit
+shows in the drive status as `lim` (10: the safe build, 100: the normal one).
+
+Speed with the normal front build (2026-12-22): the console's sticks (TELEOPERATION) up to full throttle, and in N
+full pivot power (rotation speed, rising 50 %/s as on the remote; at 30 % the pivot stalled), as the remote. The app's
+Settings › Throttle scale (default 100 %) comes before it. **At most 30 km/h** (`MANUAL_MAX_KMH`), the console's
+sticks and the remote alike: over it, by the speed the DGX sends (`M`), the throttle's ceiling comes down (10 % of
+full a second per km/h over), and goes back up 10 %/s once under 29 km/h; the ST line's `vmax` and `gcap` (the
+console's SPEED CAP). A wrong speed (a GNSS jump by a building) must not hold the UGV back: the speed it goes by rises
+at most 8 km/h per second, the ceiling never goes under 30 %, and `odom_node` takes a speed above 14.4 km/h only if the
+UGV's dashboard is within 10 km/h of it. With the DGX off, or no speed, there is no km/h limit. The remote's own % cap
+is the rear's build: `sbus_to_ethernet_safe` 10 % (`lim=10`), `sbus_to_ethernet` 100 %.
+
+Measured 2026-12-22 on the flat, forward: 30 % throttle = 5.5 km/h (the old cap, which felt like "limited to 5 km/h");
+the dashboard has shown 20 km/h under the original remote, so full throttle is likely about 18-20 km/h. AUTONOMOUS is limited on the DGX, not here:
+`ugv_drive/config/drive.yaml` `max_kmh` (5) and Nav2's `vx_max` / `desired_linear_vel`
+(`ugv_navigation/config/nav2.yaml`); this firmware still stops autonomy at 8 km/h and 50 % throttle under the PID
+(`MAX_KMH`, `OUT_MAX_PCT`), a ceiling should the speed reading go wrong.
 
 **Who drives**
 - DGX off, or `ugv_drive` not running: the remote.

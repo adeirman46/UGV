@@ -33,7 +33,8 @@ class OdomNode(Node):
         p = lambda n, d: self.declare_parameter(n, d).value  # noqa: E731
         self.odom_frame = p("odom_frame", "odom")
         self.base_frame = p("base_frame", "base_link")
-        self.dr = DeadReckoning(tau_s=float(p("speed_tau_s", 0.3)), hold_s=float(p("coast_s", 1.5)))
+        self.dr = DeadReckoning(tau_s=float(p("speed_tau_s", 0.3)), hold_s=float(p("coast_s", 1.5)),
+                                max_speed_mps=float(p("max_speed_mps", 11.5)))
         self.tfb = TransformBroadcaster(self)
         self.pub = self.create_publisher(Odometry, p("odom_topic", "/odometry/local"), 10)
         self.create_subscription(Imu, p("imu_topic", "/ugv/imu/data"), self._on_imu, qos_profile_sensor_data)

@@ -41,6 +41,7 @@ output would fuse the same IMU twice and make the filter overconfident.
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
@@ -116,11 +117,26 @@ class FcuNode(Node):
         self.setup = Px4Setup(self.link, log=lambda s: self.get_logger().info(s), enabled=self.px4_setup)
         # The heading from the NEO 3's compass, not the V6X's internal one (ugv_fcu/compass.py, 2026-12-14);
         # /ugv/fcu/mag_cal_yaw (deg, the vehicle's TRUE heading): PX4's fixed-heading compass calibration.
+        # How the calibration went, on /ugv/fcu/mag_cal (String JSON {state, text, yaw, t}, the last one latched):
+        # for the console's Calibrate and the mission's check (ugv_mission/heading_cal.py), 2026-12-17.
+        from std_msgs.msg import Float64, String
+        from rclpy.qos import DurabilityPolicy
+        self.pub_mag_cal = self.create_publisher(
+            String, "/ugv/fcu/mag_cal", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self._mag_cal_yaw = None
+
+        def said(state: str, text: str) -> None:
+            self.pub_mag_cal.publish(String(data=json.dumps(
+                {"state": state, "text": text, "yaw": self._mag_cal_yaw, "t": round(time.time(), 1)})))
+
+        def mag_cal(m) -> None:
+            self._mag_cal_yaw = round(m.data % 360.0, 1) if math.isfinite(m.data) else None
+            if self._mag_cal_yaw is not None:
+                self.compasses.quick_cal(m.data)
+
         self.compasses = Compasses(self.link, log=lambda s: self.get_logger().info(s),
-                                   prefer_external=bool(p("mag_prefer_external", True).value))
-        from std_msgs.msg import Float64
-        self.create_subscription(Float64, "/ugv/fcu/mag_cal_yaw",
-                                 lambda m: self.compasses.quick_cal(m.data), 1)
+                                   prefer_external=bool(p("mag_prefer_external", True).value), on_cal=said)
+        self.create_subscription(Float64, "/ugv/fcu/mag_cal_yaw", mag_cal, 1)
 
         self._orientation = None          # FLU-in-ENU quaternion
         self._orientation_t = None

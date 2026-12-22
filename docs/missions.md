@@ -176,6 +176,21 @@ From the console: **EDIT POINTS ON MAP**, click the points, **PLAN ROUTE**, look
 at it, **START**. The vehicle drives it on its own; a dropped link does not stop
 it (the remote and the E-STOP still do).
 
+**The heading calibration comes first** (2026-12-17). After each start of the
+stack, the operator turns an arrow on the console's map to where the vehicle
+really points and presses Calibrate (`ugv/tools/gcs/README.md`, "Heading
+calibration"; or `scripts/run/inspect/mag_cal.sh <deg>`). That true heading goes
+on `/ugv/fcu/mag_cal_yaw`; `ugv_fcu` calibrates the V6X's compass to it (PX4's
+fixed-heading calibration, `ugv_fcu/compass.py`) and says how it went on
+`/ugv/fcu/mag_cal`; the mission node checks that the compass heading then reads
+it (`ugv_mission/heading_cal.py`: within `heading_cal_tol_deg` 10 for
+`heading_cal_hold_s` 1.5 s, within `heading_cal_timeout_s` 30 s). Until it has,
+`start`, `resume` and `rth` are refused ("refused: calibrate the heading first").
+`require_heading_cal: false` turns that off; with `heading_source: track` it is
+not needed. It lasts until the stack restarts, or `heading_cal_valid_s`. The
+status' `heading_cal`: `{state: none | checking | ok | failed | expired,
+required, yaw, heading, err, age_s, tol_deg, why, fcu}`.
+
 **There is no mode to choose.** The route is a chain of segments, decided per
 stretch: every stretch OpenStreetMap can route is a **road** segment (drawn
 solid blue); every stretch it cannot — a point more than 15 m off the road
@@ -313,8 +328,11 @@ Home is the first fix, or **SET HOME**.
 | `/ugv/mission/command` | `std_msgs/String` (JSON) | console → mission: plan, start, pause, resume, abort, rth, set_home, fetch_osm; `override` (the operator took the sticks: paused without asking for HOLD) |
 | `/ugv/mission/status` | `std_msgs/String` (JSON) | mission → console, 2 Hz |
 | `/ugv/mission/geometry` | `std_msgs/String` (JSON) | mission → console: waypoints, route, path, trail, home |
+| `/ugv/fcu/mag_cal_yaw` | `std_msgs/Float64` | console (Calibrate), `mag_cal.sh` → `ugv_fcu` (PX4's fixed-heading compass calibration) and the mission's check: the vehicle's true heading, deg from north |
+| `/ugv/fcu/mag_cal` | `std_msgs/String` (JSON) | `ugv_fcu` → mission, console: how the calibration went, `{state: sent / accepted / done / refused / failed, text, yaw, t}`, the last one latched |
 | `/ugv/cam/zoom/ptz/command` | `std_msgs/String` (JSON) | console → the zoom camera's lens (`ipcam_node.py`): `{zoom}` / `{focus}` -1..1 every 0.2 s while held, 0 to stop; `{wide: true}`; `{stop: true}`. Silent for 1 s: stopped |
 | `/ugv/cam/zoom/ptz/state` | `std_msgs/String` (JSON) | `ipcam_node.py` → console, 4 Hz while subscribed: `state`, `ok`, `error`, `moving`, `wide`, `focusing` |
+| `/ugv/drive/driver` | `std_msgs/String` (JSON) | console → drive (and the other consoles): `{op: claim / beat / release, id, name}`: D (driver) / S (subscriber). The drive node keeps one driver (`ugv_drive/driver_lock.py`): a claim is granted only while nobody else is, a beat every second keeps it, a release or 5 s of silence ends it (in MANUAL the vehicle then holds). Its state says who: `driver: {id, name, age_s, since_s}` or null, `driver_lock`. Sticks only from the driver (`src`), MANUAL only with one; mission commands carry `src` and are taken only from the driver (2026-12-17; before: `/ugv/drive/owner`, 2026-12-16) |
 | `/ugv/horn` | `std_msgs/Bool` | console → the horn (nothing sounds it yet): `true` every 0.2 s while both horn circles (or `H`) are held, `false` at the release. Whatever drives the horn should stop 0.5 s after the last `true` |
 | `/ugv/override/event` | `std_msgs/String` (JSON) | console → `override_recorder_node.py`: `{event: start / reason / end, id, trigger, reason, note, outcome, ...}` when the operator takes the sticks from AUTO |
 | `/ugv/override/saved` | `std_msgs/String` (JSON) | `override_recorder_node.py` → console: the folder an override was kept in, and its summary |
@@ -331,4 +349,7 @@ g++ -std=c++17 -Wall -Wextra alt_codes/combined_teensy/test_autonomous.cpp -o /t
 | `test_autonomous` | the guards (as sbus_to_uart_safe's); `H 1` refused unless hands-off; a stick takes over in one frame and the DGX cannot take it back; silence and radio loss end the DGX's drive; the DGX's caps hold after `L 30`; a 300 000-frame fuzz |
 | `test_drive` | the status line (and the remote's own sticks); the console's sticks as the radio's; the calibration's inverse (dead band, saturation); pivot hysteresis; never a gear change with a speed stick up |
 | `test_override_log` | an override's record: the 5 s before (one picture a second, the newest last), the reason and note (the latest wins), the distance driven (odometry, else GPS), the LOG.md row and index.jsonl |
+| `test_driver_lock` | D / S: the first claim wins, the second is refused; beats keep it; a release or 5 s of silence frees it; a driver back before anyone else keeps it |
+| `test_heading_cal` | the heading calibration: refused until the compass holds the heading set; across north; a swing restarts the hold; the V6X's refusal fails it at once; no heading or no change fails it after 30 s; `valid_s` |
+| `test_logging` | no line of any node logs at two severities: rclpy kills the node for it (2026-12-22: `mission_node`, and with it the console's GPS) |
 | `test_mission` | geodesy and the GPS→map frame; OSM: junction / turn / spacing waypoints, off-road legs, the offline cache; A* round a wall and replanning when it grows; the sub-goal finds the gap and the dry way round |

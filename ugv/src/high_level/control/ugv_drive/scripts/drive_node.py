@@ -57,15 +57,22 @@ Safety, in this node (the Teensy has its own, which do not depend on this one):
   - no status from the Teensy for status_timeout_s: nothing is sent; its own
     0.5 s silence stop takes over.
 
+One console drives (2026-12-17, ugv_drive/driver_lock.py): D (the driver) or S (a subscriber). A console asks to be
+the driver on /ugv/drive/driver and is granted it only while nobody else is; it says it is there every second and
+loses it after driver_timeout_s of silence. With require_driver, the sticks are taken only from the driver (their
+"src"), MANUAL only while there is one, and when the driver lets go or goes silent in MANUAL the vehicle holds.
+
 Topics:
   in   /ugv/drive/mode    std_msgs/String     RC | MANUAL | AUTO | HOLD
        /ugv/drive/sticks  std_msgs/String     the console's remote, JSON (above), 10 Hz, zeros included
+       /ugv/drive/driver  std_msgs/String     JSON {op: claim | beat | release, id, name}: who is the driver (D)
        /cmd_vel           geometry_msgs/Twist Nav2 (velocity_smoother output)
        /ugv/estop         std_msgs/Bool       true = stop, false = release
        /ugv/fcu/velocity  TwistWithCovarianceStamped  measured speed from the CUAV V6X (default;
                           speed_source: odom reads odom_topic, nav_msgs/Odometry, instead)
   out  /ugv/drive/state   std_msgs/String     JSON, 10 Hz: mode, Teensy status (with the remote's own
-                                              sticks, teensy.remote), what is sent, events
+                                              sticks, teensy.remote), what is sent, events, the driver
+                                              (driver: {id, name, age_s, since_s} or null; driver_lock)
        /diagnostics
 """
 
@@ -88,6 +95,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, Float32, String
 
+from ugv_drive.driver_lock import DriverLock
 from ugv_drive.link import TeensyLink
 from ugv_drive.mixer import STOP, Calibration, GearSequencer, TwistMapper, speed_steer, still
 from ugv_drive.protocol import NativeCmd, hand_line, has_rf_remote, why_text
@@ -134,6 +142,10 @@ class DriveNode(Node):
         self.reverse_steer_sign = float(p("reverse_steer_sign", 1.0).value)
         bus_topic = p("vehicle_status_topic", "/ugv/vehicle/status").value
         self.bus_timeout = float(p("bus_timeout_s", 3.0).value)
+        # one console drives: D / S (driver_lock.py). require_driver false: any console's sticks, as before.
+        self.require_driver = bool(p("require_driver", True).value)
+        self.drivers = DriverLock(float(p("driver_timeout_s", 5.0).value))
+        self._driver_was = ""
 
         self._lock = threading.Lock()
         self.mode = "RC"
@@ -141,6 +153,7 @@ class DriveNode(Node):
         self.engage_until = 0.0
         self.mode = "HOLD" if self.firmware == "auto" else "RC"
         self.bus_speed = (0.0, -1e9)       # the UGV's dashboard speed, km/h, time
+        self.dash_error = ("", 0.0)        # the UGV's own fault on its dashboard (ERROR07 ...), and since when
         self._m_sent_t = -1e9              # the measurement last forwarded to the Teensy
         self.sticks = (NativeCmd(), -1e9)  # the console's remote, time
         self.twist = (0.0, 0.0, -1e9)      # v, w, time
@@ -149,7 +162,8 @@ class DriveNode(Node):
         self.gnss = (0.0, 0.0, -1e9)       # the V6X's speed: the backup when speed_source is odom
         # An odometry speed above this is not the vehicle (FAST-LIO2 diverged on 2026-12-13 when the LiDAR's
         # scans came empty, and its speed went to hundreds of km/h): the V6X's speed instead until it is sane.
-        self.max_plausible_kmh = float(p("max_plausible_kmh", 15.0).value)
+        # 15 -> 40 on 2026-12-22: the sticks may now go to 30 km/h (auto_rf_teensy.cpp's limit, from this speed).
+        self.max_plausible_kmh = float(p("max_plausible_kmh", 40.0).value)
         self.events: deque = deque(maxlen=8)
         self.sent = NativeCmd()
         self.source = "none"
@@ -165,6 +179,7 @@ class DriveNode(Node):
 
         self.create_subscription(String, "/ugv/drive/mode", self._on_mode, 10)
         self.create_subscription(String, "/ugv/drive/sticks", self._on_sticks, 10)
+        self.create_subscription(String, "/ugv/drive/driver", self._on_driver, 10)
         self.create_subscription(Twist, "/cmd_vel", self._on_cmd_vel, 10)
         self.create_subscription(Float32, "/ugv/drive/pivot", self._on_pivot, 10)
         # VOLATILE + RELIABLE matches both a latched publisher (the tablet, rosbridge latch) and a plain one.
@@ -192,7 +207,11 @@ class DriveNode(Node):
 
     def _event(self, text: str, warn: bool = False) -> None:
         self.events.append({"t": time.time(), "text": text})
-        (self.get_logger().warn if warn else self.get_logger().info)(text)
+        # two call sites: rclpy raises (and the node dies) when one call site changes its severity
+        if warn:
+            self.get_logger().warn(text)
+        else:
+            self.get_logger().info(text)
 
     def _load_calibration(self):
         try:
@@ -243,12 +262,32 @@ class DriveNode(Node):
     def _on_vehicle_status(self, msg: String) -> None:
         try:
             d = json.loads(msg.data)
+            self._note_dash_error(str(d.get("error") or ""))
             kmh = float(d.get("speed_kmh"))
         except (ValueError, TypeError, AttributeError):
             return
         if d.get("bus") in ("ok", "replay") and math.isfinite(kmh) and kmh >= 0:
             with self._lock:
                 self.bus_speed = (kmh, time.monotonic())
+
+    def _note_dash_error(self, error: str) -> None:
+        """The UGV's own fault code, in the log with what the vehicle was asked to do right then. ERROR07 came 36 times
+        on 2026-12-22, while driving, when the operator felt it weak; what sets it off is not known yet."""
+        was, since = self.dash_error
+        if error == was:
+            return
+        now = time.monotonic()
+        self.dash_error = (error, now)
+        if not error:
+            self.get_logger().info(f"UGV dashboard: {was} gone after {now - since:.1f} s")
+            return
+        with self._lock:
+            st, c, (kmh, _t, _src) = self._status(), self.sent, self._measured(now)
+        self.get_logger().warn(
+            f"UGV dashboard: {error} in {self.mode}: asked gear {c.gear}, throttle {c.thr} %, steering {c.steer} %, pivot "
+            f"{c.speed} % / {c.rotate} %; the Teensy sent " + ("nothing" if st is None else
+                                                             f"gear {st.gear}, throttle {st.thr} %, pivot {st.spd} %")
+            + "; speed " + ("unknown" if kmh is None else f"{kmh:.1f} km/h"))
 
     def _on_connect(self) -> None:
         if self.firmware == "auto":
@@ -276,6 +315,10 @@ class DriveNode(Node):
                 return
             if want != "RC" and self.estop:
                 self._event(f"{want} refused: e-stop is on", warn=True)
+                return
+            if want == "MANUAL" and self.require_driver and not self.drivers.holder(now):
+                if self._every("manual_no_driver", 2.0, now):
+                    self._event("MANUAL refused: no console is the driver (D)", warn=True)
                 return
             if self.firmware == "auto":           # auto_teensy.cpp: the DGX always drives; auto_rf_teensy.cpp: or the RF remote
                 if want == "RC" and not has_rf_remote(self.link.status):
@@ -309,15 +352,49 @@ class DriveNode(Node):
 
     def _on_sticks(self, msg: String) -> None:
         try:
-            cmd = NativeCmd.from_sticks(json.loads(msg.data))
+            d = json.loads(msg.data)
+            cmd = NativeCmd.from_sticks(d)
         except ValueError:
-            cmd = None
+            d, cmd = {}, None
+        now = time.monotonic()
         with self._lock:
             if cmd is None:
-                if self._every("bad_sticks", 5.0, time.monotonic()):
+                if self._every("bad_sticks", 5.0, now):
                     self._event(f"/ugv/drive/sticks: not the remote's sticks: {msg.data[:80]}", warn=True)
                 return
-            self.sticks = (cmd, time.monotonic())
+            if self.require_driver:
+                src = str(d.get("src", "")) if isinstance(d, dict) else ""
+                holder = self.drivers.holder(now)
+                if not holder or src != holder:
+                    if self._every("not_driver", 5.0, now):
+                        who = f"console {src}" if src else "a console without an id (an older app)"
+                        self._event(f"sticks from {who}, not the driver: ignored"
+                                    + (f" ({self.drivers.name} drives)" if holder else " (no driver)"), warn=True)
+                    return
+            self.sticks = (cmd, now)
+
+    def _on_driver(self, msg: String) -> None:
+        try:
+            d = json.loads(msg.data)
+            op, cid, name = str(d.get("op", "")), str(d.get("id", "")), str(d.get("name", ""))
+        except (ValueError, AttributeError):
+            return
+        now = time.monotonic()
+        with self._lock:
+            ok, why = self.drivers.request(op, cid, name, now)
+            if why and (ok or self._every("refused_" + cid, 5.0, now)):
+                self._event(why, warn=not ok)
+            if op == "release" and ok:
+                self._driver_left(f"{name or cid} let go")
+            self._driver_was = self.drivers.holder(now)
+
+    def _driver_left(self, why: str) -> None:
+        """No driver any more (it let go, or went silent): in MANUAL the vehicle holds. Under self._lock."""
+        self.sticks = (NativeCmd(), -1e9)
+        if self.mode == "MANUAL":
+            self.mode = "HOLD"
+            self.mapper.reset()
+            self._event(f"{why}: holding (nobody drives from a console)")
 
     def _on_cmd_vel(self, msg: Twist) -> None:
         with self._lock:
@@ -361,6 +438,10 @@ class DriveNode(Node):
     def _tick(self) -> None:
         now = time.monotonic()
         with self._lock:
+            if self._driver_was and not self.drivers.holder(now):      # the driver went silent
+                self._driver_was = ""
+                self._driver_left(f"the driver ({self.drivers.name}) went silent for "
+                                  f"{self.drivers.timeout:g} s")
             st = self._status()
             if self.firmware == "auto":
                 self._tick_auto(now, st)
@@ -525,9 +606,20 @@ class DriveNode(Node):
                               lim=st.lim, hlim=st.hlim, hsteer=st.hsteer, hrlim=st.hrlim, armed=st.armed,
                               remote=st.remote, fw=st.extra.get("fw", "remote"),
                               pid={k: st.extra.get(k) for k in ("mode", "tgt", "kmh", "want", "cmd", "paused")})
+                # auto_rf_teensy*.cpp: the RF remote over Ethernet, as the front Teensy sees it (src DGX|RF, eth link,
+                # ms since the rear Teensy's last packet, packets taken / dropped, the rear Teensy's guard)
+                if st.extra.get("fw") == "auto_rf":
+                    teensy["rf"] = {k: st.extra.get(k) for k in ("src", "eth", "rfage", "rfpk", "rfbad", "rfst", "rfhost")}
+                # auto_rf_teensy.cpp (2026-12-22): the sticks' speed limit, km/h, and its throttle ceiling now, %
+                for k in ("vmax", "gcap"):
+                    try:
+                        teensy[k] = float(st.extra[k])
+                    except (KeyError, ValueError):
+                        pass
             v, w, t = self.odom
             state = {
                 "mode": self.mode, "estop": self.estop, "engaging": time.monotonic() < self.engage_until,
+                "auto_max_kmh": self.max_kmh,   # AUTO: the fastest Nav2 may make it go (drive.yaml max_kmh)
                 "source": self.source, "phase": self.seq.phase, "teensy": teensy,
                 "sent": {"gear": self.sent.gear, "thr": self.sent.thr, "steer": self.sent.steer,
                          "speed": self.sent.speed, "rotate": self.sent.rotate},
@@ -536,6 +628,7 @@ class DriveNode(Node):
                 "auto_problems": self._auto_problems(time.monotonic()),
                 "odom": {"v": round(v, 3), "w": round(w, 3)} if time.monotonic() - t < 1.0 else None,
                 "events": list(self.events),
+                "driver": self.drivers.status(time.monotonic()), "driver_lock": self.require_driver,
             }
         self.pub_state.publish(String(data=json.dumps(state, separators=(",", ":"))))
 

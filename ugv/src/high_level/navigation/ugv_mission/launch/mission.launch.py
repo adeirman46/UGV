@@ -14,8 +14,10 @@ from launch_ros.actions import Node
 def generate_launch_description():
     params = os.path.join(get_package_share_directory("ugv_mission"), "config", "mission.yaml")
     nodes = [
+        # Died (a bug): started again in 2 s, idle, the mission cleared. The console's GPS, position and AUTONOMOUS all
+        # come through it; on 2026-12-22 it died and they were gone until the next restart of the stack.
         Node(package="ugv_mission", executable="mission_node.py", name="mission_node", output="screen",
-             parameters=[params]),
+             parameters=[params], respawn=True, respawn_delay=2.0),
         # Vision navigation: SAM's road mask -> /ugv/vision/path, which the mission follows (follow_source).
         Node(package="ugv_mission", executable="vision_path_node.py", name="vision_path_node", output="screen",
              parameters=[params]),

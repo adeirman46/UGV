@@ -68,6 +68,31 @@ def test_nonsense_speeds_are_ignored():
     assert dr.x == 0.0
 
 
+def test_driving_fast_is_followed():
+    """2026-12-22: the console's sticks may go to 30 km/h. Above 14.4 km/h the speed froze (max_speed 4 m/s): the
+    vehicle fell behind on the map and the drive Teensy's 30 km/h limit never saw it."""
+    for dash in (28.0, 22.0, None):                       # the dashboard agrees; lags a little; is silent
+        dr = DeadReckoning()
+        dr.heading(0.0)
+        t = _run(dr, 0.0, 3.0, v=1.5, thr=30.0, dash=None if dash is None else 5.0)
+        x = dr.x
+        _run(dr, t, t + 10.0, v=8.0, thr=100.0, dash=dash)
+        assert abs(dr.v * 3.6 - 28.8) < 0.1, (dash, dr.v * 3.6)
+        assert 70.0 < dr.x - x < 80.5, (dash, dr.x - x)
+
+
+def test_a_gnss_jump_is_not_driving_fast():
+    """At 5 km/h by a building the V6X jumps to 35 km/h: the dashboard says 5, the speed stays where it was."""
+    dr = DeadReckoning()
+    dr.heading(0.0)
+    t = _run(dr, 0.0, 5.0, v=1.5, thr=30.0, dash=5.0)
+    x = dr.x
+    t = _run(dr, t, t + 3.0, v=9.7, thr=30.0, dash=5.0)
+    assert abs(dr.v - 1.5) < 0.05 and dr.x - x < 5.0, (dr.v, dr.x - x)
+    _run(dr, t, t + 1.0, v=1.4, thr=30.0, dash=5.0)       # over: the readings count again
+    assert abs(dr.v - 1.4) < 0.05
+
+
 def test_yaw_from_a_quaternion():
     a = 0.7
     assert abs(yaw_of(0.0, 0.0, math.sin(a / 2), math.cos(a / 2)) - a) < 1e-9

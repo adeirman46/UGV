@@ -77,13 +77,18 @@
       else if (m.t === 'hello') link.hello = m;
     };
   }
+  // D / S (app.js, 2026-12-17): only the driver flies; a subscriber watches (the video, the readouts, the map)
+  const CONTROL = new Set(['sticks', 'command', 'mission', 'swarm', 'clearMission', 'set', 'limits']);
+  const subscriber = () => !!(G && G.isD && !G.isD());
   function send(o) {
+    if (CONTROL.has(o.op) && subscriber()) return false;
     if (!link.open || !link.ws || link.ws.readyState !== 1) return false;
     link.ws.send(JSON.stringify(o));
     return true;
   }
   /** A request with an answer: cb({error, data}). */
   function request(o, cb) {
+    if (CONTROL.has(o.op) && subscriber()) { if (cb) cb({ error: 'Subscriber (S): only the driver (D) controls the drones. D at the top left.' }); return; }
     const id = ++link.n;
     if (cb) link.calls.set(id, cb);
     if (!send(Object.assign({ id }, o))) {
@@ -116,6 +121,7 @@
     });
   }
   function ready(needDrone) {
+    if (subscriber()) { G.canDrive(); return false; }       // before any question: a subscriber does not fly
     if (!link.open) { toast(`No drone link: start it on the DGX (scripts/run/module/drone_link.sh), then it connects here by itself.`, 'bad'); return false; }
     const d = dr();
     if (!d) { toast('Waiting for the drones\' state…', 'bad'); return false; }
@@ -177,7 +183,7 @@
     const L = st.l, R = st.r;
     return dcfg.mode === 1 ? [L[0], R[1], R[0], L[1]] : [L[0], L[1], R[0], R[1]];
   }
-  const canFly = () => inMode() && dview === 'fly' && link.open;
+  const canFly = () => inMode() && dview === 'fly' && link.open && !subscriber();
   function sendSticks(force) {
     if (!canFly()) return;
     const t = now();
@@ -199,6 +205,7 @@
     }
     el.addEventListener('pointerdown', e => {
       if (id !== null) return;
+      if (subscriber()) { G.canDrive(); return; }
       if (!link.open) toast('No drone link: the sticks do nothing.', 'bad');
       else if (!(dr() && dr().d.fresh)) toast(`${(dr() || { name: 'The drone' }).name}: no live data, the sticks do nothing.`, 'bad');
       id = e.pointerId;
@@ -264,7 +271,9 @@
   function dvWanted() {
     const d = dr();
     if (d && d.video && d.video.active) dv.activeAt = now();     // a short gap in the drone's video does not close it
-    return inMode() && dview === 'fly' && d && d.link.connected && d.link.videoOn && now() - dv.activeAt < 10000 ? A : -1;
+    // shown big, or (Settings › Camera windows 2 or more) in the second small window: else no stream at all
+    return inMode() && dview === 'fly' && (big || G.cfg.camwin >= 2) && d && d.link.connected && d.link.videoOn
+      && now() - dv.activeAt < 10000 ? A : -1;
   }
   function dvClose() {
     const h = dv.hold;
@@ -577,10 +586,14 @@
     if (left !== null && need > left) warns.push(`It needs about ${Math.ceil(need)} min with the way home, but the battery (${d.batPct} %) has roughly ${Math.floor(left)} min left: the drone turns home on its own when the battery gets low.`);
     if (m.far > RADIO_RANGE) warns.push('Beyond about 6 km the remote loses the drone; it then flies home on its own.');
     if (plan.speed > 4 && m.far > 1000) warns.push('The official app always flies missions at 4 m/s; faster is not yet tested on this drone: watch its speed.');
-    const dz = plan.alt - (d.alt || 0);
-    const first = Math.abs(dz) > 0.8 ? `First ${dz > 0 ? 'climbs' : 'descends'} from ${Math.round(d.alt || 0)} m to ${plan.alt} m, then ` : 'At ';
+    // The drone flies the waypoints itself (the ground station sends them and stays off the sticks, as in the drone
+    // app 1.5: 2026-12-16 the 1.6 climb with the throttle stick went again). It never goes above its own maximum
+    // altitude: confirmed (Settings › Drone) the drone link refuses a mission above it; not known, it is 30 m in the
+    // drone's beginner mode, and the pilot's own climb stopped at 27 m on 2026-12-16.
+    const l = x.limits || {}, maxAlt = l.dAlt > 0 ? l.dAlt : 0;
+    if (!maxAlt && plan.alt > 30) warns.push(`The drone's maximum altitude is not known here: in its beginner mode it is 30 m, and it does not fly higher than that. For ${plan.alt} m, set Max altitude in Settings › Drone first (the drone answers what it accepts).`);
     G.confirmAction({ title: `${x.name}: fly ${n} waypoint${n > 1 ? 's' : ''}?`, icon: 'i-flag', kind: warns.length ? 'bad' : 'warn', label: 'Slide to start the mission',
-      text: `${first}${Math.abs(dz) > 0.8 ? `${plan.speed} m/s at ${plan.alt} m` : `${plan.alt} m and ${plan.speed} m/s`}: ${fmtDist(m.path)} along the waypoints, then ${fmtDist(m.back)} back home, about ${fmtMin(m.secs)} min. Stop (left) ends it at any time; then you fly.`,
+      text: `At ${plan.alt} m and ${plan.speed} m/s: ${fmtDist(m.path)} along the waypoints, then ${fmtDist(m.back)} back home, about ${fmtMin(m.secs)} min. The drone flies them itself; Stop (left) ends it at any time, then you fly.`,
       warn: warns.join(' '), action: () => sendMission(plan.pts, plan.alt, plan.speed, plan.hover) });
   }
   function renderMission(x) {
@@ -944,6 +957,8 @@
     else toast('No drone or UGV position yet.');
   };
   DRONE.search = openSearch;
+  /** The map's Clear: the drone's trail too. */
+  DRONE.clearTrail = () => { trailPts.length = 0; if (trail) trail.setLatLngs([]); };
   function openSheet() { $('#dsheet').classList.add('show'); renderSheet(dr()); }
   function closeSheet() { $('#dsheet').classList.remove('show'); }
   DRONE.sheet = () => ($('#dsheet').classList.contains('show') ? closeSheet() : openSheet());

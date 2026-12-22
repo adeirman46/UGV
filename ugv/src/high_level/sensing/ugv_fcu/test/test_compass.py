@@ -126,3 +126,34 @@ def test_quick_cal_sends_the_fixed_heading_command():
     c = Compasses(link, log=lambda s: None)
     assert c.quick_cal(108.0)
     assert link.commands == [(42006, 108.0)]
+
+
+def test_quick_cal_says_how_it_went():
+    """on_cal (2026-12-17): fcu_node publishes it on /ugv/fcu/mag_cal for the console and the mission's check."""
+    t = [100.0]
+    said = []
+    link = _Link()
+    c = Compasses(link, log=lambda s: None, clock=lambda: t[0], on_cal=lambda st, tx: said.append((st, tx)))
+    assert c.quick_cal(108.0)
+    c.feed(_Msg("COMMAND_ACK", command=42006, result=0))
+    c.feed(_Msg("STATUSTEXT", text="[cal] calibration done: mag"))
+    assert [s for s, _ in said] == ["sent", "accepted", "done"]
+    said.clear()
+    c.feed(_Msg("COMMAND_ACK", command=42006, result=1))
+    assert said == [("refused", "the V6X refused it: temporarily rejected (armed or busy)")]
+    said.clear()
+    c.feed(_Msg("STATUSTEXT", text="GPS required for mag quick cal"))
+    assert said == [("failed", "GPS required for mag quick cal")]
+    said.clear()
+    t[0] += 60.0                                        # long after: the V6X's words are not its answer
+    c.feed(_Msg("STATUSTEXT", text="[cal] calibration failed: mag"))
+    assert said == []
+
+
+def test_quick_cal_refusals_are_said():
+    said = []
+    link = _Link(armed=True)
+    c = Compasses(link, log=lambda s: None, on_cal=lambda st, tx: said.append((st, tx)))
+    assert c.quick_cal(10.0) is False and said[-1][0] == "refused" and "ARMED" in said[-1][1]
+    link.conn = None
+    assert c.quick_cal(10.0) is False and "no V6X" in said[-1][1]

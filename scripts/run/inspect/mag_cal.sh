@@ -5,6 +5,8 @@
 #   2. ./scripts/run/inspect/mag_cal.sh 108      # that true heading, degrees from north
 # PX4 takes its GPS position and the world magnetic model there and sets the compass offsets so it reads that
 # heading. Needs a GPS fix, the V6X disarmed. The FCU node logs the result (journalctl -u ugv-autonomy -f).
+# The console does the same from the map (AUTONOMOUS: Calibrate, an arrow turned to where the vehicle points);
+# the mission refuses start / resume / rth until one has held (ugv_mission/heading_cal.py, 2026-12-17).
 set -euo pipefail
 yaw="${1:?usage: mag_cal.sh <true heading, deg from north>}"
 c="$(docker ps --format '{{.Names}}' | grep '^ugv-run-' | head -1)"

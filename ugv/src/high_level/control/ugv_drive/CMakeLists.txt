@@ -12,6 +12,7 @@ install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_drive test/test_drive.py)
+  ament_add_pytest_test(test_driver_lock test/test_driver_lock.py)
 endif()
 
 ament_package()

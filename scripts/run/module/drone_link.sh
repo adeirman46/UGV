@@ -31,7 +31,7 @@ RUN_DIR="${HOME}/.cache/ugv/drone"
 PIDFILE="${RUN_DIR}/drone_link.pid"
 LOG="${RUN_DIR}/drone_link.log"
 PORT=9092
-LINKS="tcp://192.168.50.2:9000 tcp://192.168.50.4:9000"
+LINKS="tcp://192.168.50.2:9000?mac=e8:f6:0a:e8:c6:43 tcp://192.168.50.4:9000"   # drone 1's board also found by its MAC (a router's DHCP address)
 MODE=run
 ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
@@ -114,7 +114,8 @@ else die "--links: one or two links (tcp://HOST:9000)"; fi
 # a bridge serves one ground station: not while the DGX's own drone window has it
 for l in "${links[@]}"; do
   [ "${l}" = sim ] && continue
-  if other="$(pgrep -f -- "[p]indad_gcs .*${l}" | while read -r p; do tr '\0' ' ' < "/proc/${p}/cmdline" | grep -q -- "--serve" || echo "${p}"; done | head -n 1)" \
+  pat="$(printf '%s' "${l}" | sed 's/[][\\.*^$?+(){}|]/\\&/g')"   # the link as plain text (it may hold ?mac=)
+  if other="$(pgrep -f -- "[p]indad_gcs .*${pat}" | while read -r p; do tr '\0' ' ' < "/proc/${p}/cmdline" | grep -q -- "--serve" || echo "${p}"; done | head -n 1)" \
      && [ -n "${other}" ]; then
     die "the drone window on this computer has ${l} (process ${other}): close it first (a bridge serves one ground station)"
   fi
@@ -123,7 +124,7 @@ done
 heading "drone link: ws://<this machine>:${PORT}/ws for the console's DRONE mode (${LINKS})"
 cd "${REPO}/dgx-spark"
 if [ "${MODE}" = run ]; then
-  exec "${py}" -m pindad_gcs --serve "${PORT}" "$@"
+  exec "${py}" -m pindad_gcs --serve "${PORT}" --rtsp-port 8564 "$@"
 fi
 # supervised (--background): started again if it ends by itself (a crash: the drones hover meanwhile)
 mkdir -p "${RUN_DIR}" && chmod 700 "${RUN_DIR}"
@@ -132,7 +133,7 @@ child=""
 stopping=0
 trap 'stopping=1; [ -n "${child}" ] && kill -TERM "${child}" 2>/dev/null; wait "${child}" 2>/dev/null; rm -f "${PIDFILE}"; exit 0' TERM INT
 while :; do
-  "${py}" -m pindad_gcs --serve "${PORT}" "$@" &
+  "${py}" -m pindad_gcs --serve "${PORT}" --rtsp-port 8564 "$@" &   # the drones' RTSP from 8564: not 8554
   child=$!
   wait "${child}"
   code=$?

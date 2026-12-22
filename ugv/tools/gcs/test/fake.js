@@ -8,6 +8,7 @@
     localStorage.setItem('ugv.mode', JSON.stringify(P.mode || 'teleop'));
     localStorage.setItem('ugv.panel', JSON.stringify(P.panel || 'open'));
     localStorage.setItem('ugv.cam', JSON.stringify('front'));
+    if (P.camwin) localStorage.setItem('ugv.camwin', JSON.stringify(P.camwin));
   }
   window.__sent = [];
   window.__subs = {};
@@ -20,6 +21,14 @@
       progress: {}, home: [-6.9352, 107.6502], subgoal: null },
   };
   const S = window.__state;
+  // D / S (2026-12-17): the drive node's driver lock (ugv_drive/driver_lock.py); P.oldDrive: a drive node without it
+  if (!P.oldDrive) { S.drive.driver = null; S.drive.driver_lock = true; }
+  // The heading calibration (2026-12-17): mission_node's heading_cal, ugv_fcu taking /ugv/fcu/mag_cal_yaw. P.hcal:
+  // 'ok' done already; 'old' an older mission node (no heading_cal: the console checks the heading itself); 'fail'
+  // the V6X refuses (no GPS); else not calibrated yet, and a calibration takes (PX4 sets the compass, it holds).
+  const HC0 = { required: true, yaw: null, err: null, heading: null, age_s: null, tol_deg: 10, why: '', fcu: '' };
+  if (P.hcal !== 'old') S.mission.heading_cal = P.hcal === 'ok' ? Object.assign({}, HC0, { state: 'ok', yaw: 40, err: 0, heading: 40, age_s: 30 })
+    : Object.assign({}, HC0, { state: 'none' });
   // ---- a fake drone link (drone_link.sh, ws://<DGX>:9092/ws): two drones, the swarm, as the DGX would answer ----
   const base = [-6.93530, 107.65080];
   const drone = (i, name) => ({ name, spec: `tcp://192.168.50.${i ? 4 : 2}:9000`,
@@ -90,10 +99,32 @@
       if (m.op === 'subscribe') window.__subs[m.topic] = m;
       if (m.op === 'unsubscribe') delete window.__subs[m.topic];
       if (m.op === 'call_service') setTimeout(() => this.onmessage && this.onmessage({ data: JSON.stringify({ op: 'service_response', id: m.id, values: {}, result: true }) }), 30);
-      if (m.op === 'publish' && m.topic === '/ugv/drive/mode' && !S.drive.estop) S.drive.mode = m.msg.data === 'RC' ? 'HOLD' : m.msg.data;
+      if (m.op === 'publish' && m.topic === '/ugv/drive/driver' && S.drive.driver_lock) {
+        const o = JSON.parse(m.msg.data), d = S.drive.driver;
+        if (o.op === 'release') { if (d && d.id === o.id) { S.drive.driver = null; if (S.drive.mode === 'MANUAL') S.drive.mode = 'HOLD'; } }
+        else if (!d || d.id === o.id) S.drive.driver = { id: o.id, name: o.name, age_s: 0, since_s: 0 };
+      }
+      const noDriver = S.drive.driver_lock && !S.drive.driver;      // the drive node: MANUAL only with a driver
+      if (m.op === 'publish' && m.topic === '/ugv/drive/mode' && !S.drive.estop && !(m.msg.data === 'MANUAL' && noDriver))
+        S.drive.mode = m.msg.data === 'RC' ? 'HOLD' : m.msg.data;
       if (m.op === 'publish' && m.topic === '/ugv/estop') { S.drive.estop = m.msg.data; if (m.msg.data) S.drive.mode = 'HOLD'; }
+      if (m.op === 'publish' && m.topic === '/ugv/fcu/mag_cal_yaw') {
+        const y = ((m.msg.data % 360) + 360) % 360;
+        if (P.hcal !== 'old') S.mission.heading_cal = Object.assign({}, HC0, { state: 'checking', yaw: y, heading: S.mission.vehicle.heading });
+        clearTimeout(window.__calT1); clearTimeout(window.__calT2);
+        if (P.hcal === 'fail') window.__calT1 = setTimeout(() => Object.assign(S.mission.heading_cal, { state: 'failed', why: 'the V6X: GPS required for mag quick cal', fcu: 'GPS required for mag quick cal' }), 700);
+        else {
+          window.__calT1 = setTimeout(() => { S.mission.vehicle.heading = y + 0.4; }, 500);           // PX4 took it
+          if (P.hcal !== 'old') window.__calT2 = setTimeout(() => Object.assign(S.mission.heading_cal, { state: 'ok', err: 0.4, heading: y + 0.4, age_s: 0 }), 1600);
+        }
+      }
       if (m.op === 'publish' && m.topic === '/ugv/mission/command') {
         const c = JSON.parse(m.msg.data);
+        if (c.cmd === 'start' && ['READY', 'DONE', 'FAILED'].includes(S.mission.state)) {
+          const hc = S.mission.heading_cal;
+          if (hc && hc.required && hc.state !== 'ok') S.mission.message = 'refused: calibrate the heading first (AUTONOMOUS: Calibrate)';
+          else { S.mission.state = 'RUNNING'; S.mission.message = 'mission running'; S.drive.mode = 'AUTO'; }
+        }
         if (c.cmd === 'override' && ['RUNNING', 'STARTING'].includes(S.mission.state)) { S.mission.state = 'PAUSED'; S.mission.message = 'paused: the operator took over'; }
         if (c.cmd === 'pause' && S.mission.state === 'RUNNING') { S.mission.state = 'PAUSED'; if (S.drive.mode === 'AUTO') S.drive.mode = 'HOLD'; }
         if (c.cmd === 'resume' && S.mission.state === 'PAUSED') { S.mission.state = 'RUNNING'; S.mission.message = 'resumed'; S.drive.mode = 'AUTO'; }

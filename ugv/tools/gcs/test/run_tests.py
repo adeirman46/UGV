@@ -4,7 +4,8 @@
     python3 ugv/tools/gcs/test/run_tests.py phone tablet          some sizes (redmi phone smallphone phone800 pixel5 tablet
                                                                   desk1280 desk1366 desk1920)
     python3 ugv/tools/gcs/test/run_tests.py phone:multitouch      one scenario at one size (shots multitouch sticks
-                                                                  horn override rear drone dronefly settings remote)
+                                                                  horn override rear drone dronefly settings remote
+                                                                  onedriver estop trail hcal)
     python3 ugv/tools/gcs/test/probe_map_keys.py                  the map's own touch, the arrow keys, a mouse
 
 Real touches (CDP Input.dispatchTouchEvent: the browser's own gesture handling, so a second finger's tap makes no
@@ -50,6 +51,9 @@ def page(w, h, preset, touch=True, mobile=False):
            init_js=f'window.__PRESET = {json.dumps(preset)};\n' + FAKE)
     c.js(f'window.__jpeg = {json.dumps(IMG)}')
     time.sleep(1.0)
+    if preset.get('role', 'D') == 'D':          # every console starts as S (2026-12-17): the scenarios drive, so D first
+        c.js("document.querySelector('#role button[data-v=D]').click()")
+        time.sleep(0.6)
     return c
 
 
@@ -98,7 +102,7 @@ def overlaps(c, sels):
     return bad
 
 
-LAYOUT = ['#stick-l', '#stick-r', '#gear', '#horn-l', '#horn-r', '#stick-l .shead', '#stick-r .shead', '#gear .shead', '#pip', '#pip2', '.tgroup:first-child', '#bottom .tgroup:last-child',
+LAYOUT = ['#stick-l', '#stick-r', '#gear', '#horn-l', '#horn-r', '#stick-l .shead', '#stick-r .shead', '#gear .shead', '#pip', '#pip2', '#pip3', '.tgroup:first-child', '#bottom .tgroup:last-child',
           '#plan', '#flytools', '#plan-tab', '#override', '#maptools', '#zoompad', '#toolbar', '#camtools']
 
 PROGRESS = dict(total_m=820, remaining_m=515, road_m=700, offroad_m=120, wp_next=4, wp_total=14, segment_kind='road')
@@ -165,6 +169,26 @@ def scenario_two_sticks(tag, w, h):
     time.sleep(0.3)
     last = json.loads(pubs(c, '/ugv/drive/sticks')[-1]['data'])
     check(f'{tag}: both released = zeros', last['thr'] == 0 and last['steer'] == 0, json.dumps(last))
+    # Full stick = full power (the throttle scale's default, 100 % since 2026-12-22): D, then the pivot in N
+    big = 4 * (w + h)
+    c.touch('touchStart', [(0, lx, ly)])
+    c.touch('touchMove', [(0, lx, ly - big)])
+    time.sleep(0.4)
+    last = json.loads(pubs(c, '/ugv/drive/sticks')[-1]['data'])
+    check(f'{tag}: full stick in D = 100 % throttle', last['gear'] == 'D' and last['thr'] == 100, json.dumps(last))
+    c.touch('touchEnd', [])
+    time.sleep(0.2)
+    gx, gy = center(c, '#gear button[data-g=N]')
+    c.touch('touchStart', [(9, gx, gy)])
+    c.touch('touchEnd', [])
+    time.sleep(0.2)
+    c.touch('touchStart', [(0, lx, ly), (1, rx, ry)])
+    c.touch('touchMove', [(0, lx - big, ly), (1, rx, ry - big)])
+    time.sleep(0.4)
+    last = json.loads(pubs(c, '/ugv/drive/sticks')[-1]['data'])
+    check(f'{tag}: full pivot = 100 % rotation speed, full rotate', last['gear'] == 'N' and last['speed'] == 100 and
+          last['rotate'] == -100 and last['thr'] == 0, json.dumps(last))
+    c.touch('touchEnd', [])
     c.close()
 
 
@@ -345,7 +369,7 @@ def shown(c, sel):
 
 
 def scenario_drone_shots(tag, w, h, touch):
-    c = page(w, h, {'mode': 'drone'}, touch=touch)
+    c = page(w, h, {'mode': 'drone', 'camwin': 2}, touch=touch)
     drive(c, mode='HOLD')
     time.sleep(0.8)
     check(f'{tag}: DRONE: the drone link up, the drone flown named', c.js("document.querySelector('#state-text').textContent").startswith('D1'),
@@ -384,9 +408,10 @@ def scenario_drone_shots(tag, w, h, touch):
 
 
 def scenario_drone_fly(tag, w, h, touch=True):
-    c = page(w, h, {'mode': 'teleop'}, touch=touch)
+    c = page(w, h, {'mode': 'teleop', 'camwin': 2}, touch=touch)
     drive(c, mode='MANUAL')
     time.sleep(0.6)
+    tap(c, '#gear button[data-g=N]', touch)        # this console drives the UGV (it has the drive)
     # TELEOP -> DRONE: asks, then the UGV holds
     tap(c, '#mode button[data-v=drone]', touch)
     check(f'{tag}: DRONE asks first (slide)', c.js("document.querySelector('#confirm').classList.contains('show')"))
@@ -579,39 +604,491 @@ def scenario_remote(tag, w, h, touch):
     time.sleep(0.6)
     check(f'{tag}: Remote lit while the remote drives', c.js("document.querySelector('#act-rc').classList.contains('lit')"))
     check(f'{tag}: Remote still there in teleoperation', shown(c, '#act-rc'))
+    # auto_rf_teensy.cpp (2026-12-22): the sticks at most 30 km/h; the remote's own safe build (lim < 100) shows its %
+    tile = "[document.querySelector('#t4').textContent, document.querySelector('#t4-u').textContent].join(' ')"
+    c.js("Object.assign(window.__state.drive.teensy, {fw: 'auto_rf', vmax: 30, gcap: 100, lim: 100, host: true})")
+    time.sleep(0.6)
+    check(f'{tag}: SPEED CAP = 30 km/h (auto_rf)', c.js(tile) == '30 km/h', c.js(tile))
+    c.js("Object.assign(window.__state.drive.teensy, {host: false, lim: 10})")
+    time.sleep(0.6)
+    check(f'{tag}: SPEED CAP = the remote\'s 10 % (rear safe build)', c.js(tile) == '10 %', c.js(tile))
     errs = c.exceptions()
     check(f'{tag}: remote: no page errors', not errs, ' | '.join(errs)[:300])
     c.close()
 
 
+def _role(c):
+    return c.js("({ d: document.querySelector('#role button[data-v=D]').classList.contains('on'),"
+                " s: document.querySelector('#role button[data-v=S]').classList.contains('on'),"
+                " taken: document.querySelector('#role button[data-v=D]').classList.contains('taken'),"
+                " cls: document.querySelector('#app').classList.contains('role-s') ? 'S' : 'D' })")
+
+
+def _toasts(c):
+    return c.js("document.querySelector('#toasts').textContent")
+
+
+def scenario_one_driver(tag, w, h, touch):
+    """D / S (2026-12-17): every console starts as S and sends nothing that moves the vehicle; D only while no other
+    console is the driver; the driver's sticks carry its id; S lets go (the vehicle holds); another console taking
+    it over; the E-STOP: pressed by anyone, released by the driver; with an older drive node the consoles keep it."""
+    c = page(w, h, {'mode': 'teleop', 'role': 'S'}, touch=touch)
+    drive(c, mode='HOLD')
+    time.sleep(0.4)
+    r = _role(c)
+    check(f'{tag}: starts as S (subscriber)', r['s'] and not r['d'] and r['cls'] == 'S', r)
+    check(f'{tag}: S: the sticks dimmed, no horn circles', c.js("document.querySelector('#stick-l').classList.contains('off')")
+          and not shown(c, '#horn-l') and not shown(c, '#horn-r'))
+    n_st, n_mode = len(pubs(c, '/ugv/drive/sticks')), len(pubs(c, '/ugv/drive/mode'))
+    tap(c, '#gear button[data-g=D]', touch)
+    sx, sy = center(c, '#stick-l')
+    if touch:
+        c.touch('touchStart', [(3, sx, sy)])
+        c.touch('touchMove', [(3, sx, sy - 40)])
+        c.touch('touchEnd', [])
+    time.sleep(0.4)
+    tap(c, '#mode button[data-v="auto"]', touch)
+    time.sleep(0.4)
+    check(f'{tag}: S: sticks, gear and mode send nothing; the mode is only the view, without asking',
+          len(pubs(c, '/ugv/drive/sticks')) == n_st and len(pubs(c, '/ugv/drive/mode')) == n_mode
+          and c.js("document.querySelector('#app').classList.contains('mode-auto')")
+          and not c.js("document.querySelector('#confirm').classList.contains('show')"),
+          (len(pubs(c, '/ugv/drive/sticks')) - n_st, len(pubs(c, '/ugv/drive/mode')) - n_mode))
+    check(f'{tag}: S: says why', 'Subscriber (S)' in _toasts(c), _toasts(c))
+    mission(c, state='READY', message='route ready')
+    time.sleep(0.3)
+    tap(c, '#act-start', touch)
+    time.sleep(0.3)
+    check(f'{tag}: S: Start sends nothing, asks nothing', not pubs(c, '/ugv/mission/command')
+          and not c.js("document.querySelector('#confirm').classList.contains('show')"))
+    wt = c.js("document.querySelector('#warnings').textContent")
+    check(f'{tag}: S: says nobody drives', 'nobody drives' in wt, wt)
+    # another console is the driver: D refused
+    c.js("window.__state.drive.driver = {id: 'other1', name: 'POCO X7', age_s: 0.2, since_s: 30}")
+    time.sleep(0.4)
+    r = _role(c)
+    wt = c.js("document.querySelector('#warnings').textContent")
+    check(f'{tag}: another console drives: the amber dot on D, its name', r['taken'] and 'POCO X7 drives' in wt, (r, wt))
+    tap(c, '#role button[data-v=D]', touch)
+    time.sleep(0.5)
+    claims = [json.loads(m['data']) for m in pubs(c, '/ugv/drive/driver')]
+    check(f'{tag}: D while it drives: refused, no claim sent, still S', not claims and _role(c)['s']
+          and 'POCO X7 is the driver' in _toasts(c), (claims, _toasts(c)))
+    # it lets go: D granted by the vehicle
+    c.js("window.__state.drive.driver = null")
+    time.sleep(0.3)
+    tap(c, '#role button[data-v=D]', touch)
+    time.sleep(0.7)
+    claims = [json.loads(m['data']) for m in pubs(c, '/ugv/drive/driver')]
+    me = claims[0]['id'] if claims else ''
+    r = _role(c)
+    check(f'{tag}: free: D asked (claim) and granted', claims and claims[0]['op'] == 'claim' and r['d'] and r['cls'] == 'D'
+          and c.js('window.__state.drive.driver && window.__state.drive.driver.id') == me, (claims[:2], r))
+    time.sleep(1.2)
+    beats = [x for x in (json.loads(m['data']) for m in pubs(c, '/ugv/drive/driver')) if x['op'] == 'beat']
+    check(f'{tag}: the driver says it is there every second', len(beats) >= 1, len(beats))
+    # the driver: TELEOP drives, sticks with its id
+    tap(c, '#mode button[data-v="teleop"]', touch)
+    if c.js("document.querySelector('#confirm').classList.contains('show')"):
+        slide(c, touch)
+    time.sleep(0.5)
+    tap(c, '#gear button[data-g=D]', touch)
+    time.sleep(0.5)
+    st = [json.loads(m['data']) for m in pubs(c, '/ugv/drive/sticks')]
+    check(f'{tag}: D: MANUAL, sticks with its id', c.js('window.__state.drive.mode') == 'MANUAL' and st and st[-1]['src'] == me
+          and st[-1]['gear'] == 'D', (c.js('window.__state.drive.mode'), st[-1:]))
+    check(f'{tag}: D: the horn circles back', shown(c, '#horn-l') and shown(c, '#horn-r'))
+    # the vehicle gives it to another console (this one's link dropped for 5 s): S here
+    c.js("window.__state.drive.driver = {id: 'other1', name: 'POCO X7', age_s: 0, since_s: 0}")
+    time.sleep(0.8)
+    n = len(pubs(c, '/ugv/drive/sticks'))
+    time.sleep(0.6)
+    check(f'{tag}: taken over: S here, sticks stop, it says who', _role(c)['s'] and len(pubs(c, '/ugv/drive/sticks')) == n
+          and 'POCO X7 is the driver now' in _toasts(c), (_role(c), len(pubs(c, '/ugv/drive/sticks')) - n))
+    # free again: D; then S in MANUAL: asks, the vehicle holds, release
+    c.js("window.__state.drive.driver = null")
+    time.sleep(0.3)
+    tap(c, '#role button[data-v=D]', touch)
+    time.sleep(0.7)
+    drive(c, mode='MANUAL')
+    time.sleep(0.3)
+    tap(c, '#role button[data-v=S]', touch)
+    time.sleep(0.3)
+    asked = c.js("document.querySelector('#confirm').classList.contains('show')")
+    slide(c, touch)
+    time.sleep(0.5)
+    rel = [x for x in (json.loads(m['data']) for m in pubs(c, '/ugv/drive/driver')) if x['op'] == 'release']
+    check(f'{tag}: S while driving: asks, HOLD, lets go', asked and pubs(c, '/ugv/drive/mode')[-1]['data'] == 'HOLD' and rel
+          and _role(c)['s'] and c.js('window.__state.drive.driver') is None, (asked, pubs(c, '/ugv/drive/mode')[-1:], rel))
+    # the E-STOP: a subscriber presses it, only the driver releases it
+    tap(c, '#btn-estop', touch)
+    time.sleep(0.4)
+    es = [m['data'] for m in pubs(c, '/ugv/estop')]
+    check(f'{tag}: S: E-STOP pressed', es and es[-1] is True, es[-3:])
+    time.sleep(0.6)
+    tap(c, '#btn-estop', touch)
+    time.sleep(0.4)
+    check(f'{tag}: S: E-STOP not released (the driver does)', not c.js("document.querySelector('#confirm').classList.contains('show')")
+          and pubs(c, '/ugv/estop')[-1]['data'] is True)
+    # DRONE: a subscriber does not fly
+    c.js("window.__state.drive.estop = false")
+    tap(c, '#mode button[data-v="drone"]', touch)
+    time.sleep(1.0)
+    if shown(c, '#d-fly'):
+        tap(c, '#d-fly', touch)
+        time.sleep(0.4)
+        check(f'{tag}: S in DRONE: Take off sends nothing, asks nothing', not dsent(c, 'command')
+              and not c.js("document.querySelector('#confirm').classList.contains('show')"), dsent(c, 'command'))
+    errs = c.exceptions()
+    check(f'{tag}: D / S: no page errors', not errs, ' | '.join(errs)[:300])
+    c.close()
+    # a drive node from before (no lock): D at once; another console's beats keep this one S
+    c = page(w, h, {'mode': 'teleop', 'role': 'S', 'oldDrive': True}, touch=touch)
+    time.sleep(0.3)
+    c.js("window.__push('/ugv/drive/driver', {data: JSON.stringify({op: 'beat', id: 'other2', name: 'Galaxy Tab'})})")
+    time.sleep(0.3)
+    tap(c, '#role button[data-v=D]', touch)
+    time.sleep(0.4)
+    check(f'{tag}: older drive node: another console beats: D refused', _role(c)['s'] and 'Galaxy Tab is the driver' in _toasts(c), _toasts(c))
+    c.js("window.__push('/ugv/drive/driver', {data: JSON.stringify({op: 'release', id: 'other2', name: 'Galaxy Tab'})})")
+    time.sleep(0.3)
+    tap(c, '#role button[data-v=D]', touch)
+    time.sleep(0.4)
+    check(f'{tag}: older drive node: free: D at once', _role(c)['d'], _role(c))
+    errs = c.exceptions()
+    check(f'{tag}: older drive node: no page errors', not errs, ' | '.join(errs)[:300])
+    c.close()
+
+
+def scenario_estop_sync(tag, w, h, touch):
+    """E-STOP: sent until the vehicle has it, then not again; every console follows the vehicle's E-STOP (2026-12-16:
+    a console left with its E-STOP on sent it every 0.5 s and locked the vehicle for the others)."""
+    c = page(w, h, {'mode': 'teleop'}, touch=touch)
+    drive(c, mode='MANUAL')
+    time.sleep(0.5)
+    tap(c, '#btn-estop', touch)
+    time.sleep(1.2)
+    n = len(pubs(c, '/ugv/estop'))
+    time.sleep(1.5)
+    check(f'{tag}: E-STOP: sent until the vehicle has it, then no more', c.js('window.__state.drive.estop') is True
+          and len(pubs(c, '/ugv/estop')) == n, len(pubs(c, '/ugv/estop')) - n)
+    c.js("window.__state.drive.estop = false")       # released on another console
+    time.sleep(0.6)
+    check(f'{tag}: released on another console: off here too, not sent again', not c.js("document.querySelector('#btn-estop').classList.contains('on')")
+          and c.js('window.__state.drive.estop') is False)
+    c.js("window.__state.drive.estop = true; window.__state.drive.mode = 'HOLD'")   # pressed on another console
+    time.sleep(0.6)
+    check(f'{tag}: pressed on another console: shown here', c.js("document.querySelector('#btn-estop').classList.contains('on')")
+          and 'another console' in c.js("document.querySelector('#toasts').textContent"))
+    tap(c, '#btn-estop', touch)
+    check(f'{tag}: and released from here (slide)', c.js("document.querySelector('#confirm').classList.contains('show')"))
+    slide(c, touch)
+    time.sleep(0.4)
+    check(f'{tag}: released: the vehicle too', c.js('window.__state.drive.estop') is False
+          and not c.js("document.querySelector('#btn-estop').classList.contains('on')"))
+    tap(c, '#mode button[data-v=teleop]', touch)
+    slide(c, touch)
+    time.sleep(0.4)
+    check(f'{tag}: a mode again after the release', c.js('window.__state.drive.mode') == 'MANUAL', c.js('window.__state.drive.mode'))
+    # an older app somewhere keeps sending true every 0.5 s
+    c.js("window.__stuck = setInterval(() => { window.__state.drive.estop = true; window.__state.drive.mode = 'HOLD'; }, 500)")
+    time.sleep(2.2)
+    check(f'{tag}: a console that keeps sending E-STOP: shown, and said', c.js("document.querySelector('#btn-estop').classList.contains('on')")
+          and 'keeps sending' in c.js("document.querySelector('#toasts').textContent"), c.js("document.querySelector('#toasts').textContent")[-200:])
+    c.js("clearInterval(window.__stuck)")
+    errs = c.exceptions()
+    check(f'{tag}: estop sync: no page errors', not errs, ' | '.join(errs)[:300])
+    c.close()
+
+
+def scenario_trail_and_remote(tag, w, h, touch):
+    """The map's Clear: the trail goes, then draws again from the vehicle's moves, also after a reload. The remote
+    over Ethernet: what the front Teensy reports says why it is lost."""
+    c = page(w, h, {'mode': 'auto', 'panel': 'hidden'}, touch=touch)
+    drive(c, mode='AUTO')
+    trail = [[-6.93503 + i * 0.00005, 107.65045] for i in range(30)]
+    c.js("window.__push('/ugv/mission/geometry', {data: JSON.stringify({trail: %s, segments: [], waypoints: []})})" % json.dumps(trail))
+    time.sleep(0.6)
+    plen = lambda: c.js("Math.round(Math.max(0, ...[...document.querySelectorAll('path')].filter(p => p.getAttribute('stroke') === '#2ee6a6').map(p => { try { return p.getTotalLength(); } catch (e) { return 0; } })))")  # noqa: E731
+    before = plen()
+    tap(c, '#mt-clear' if shown(c, '#mt-clear') else '#plan-tab', touch)     # on a phone: from the mission panel
+    if not shown(c, '#pt-trail') or shown(c, '#mt-clear'):
+        pass
+    else:
+        tap(c, '#pt-trail', touch)
+    time.sleep(0.4)
+    after = plen()
+    check(f'{tag}: Clear: the trail goes from the map', before > 40 and after < 2, (before, after))
+    c.js("window.__push('/ugv/mission/geometry', {data: JSON.stringify({trail: %s, segments: [], waypoints: []})})" % json.dumps(trail))
+    for k in range(1, 6):
+        c.js(f"window.__state.mission.vehicle.lat = -6.93503 + {k} * 0.0001")
+        time.sleep(0.35)
+    grown = plen()
+    check(f'{tag}: then it draws again from the vehicle, not the old trail', 5 < grown < before, (grown, before))
+    c.goto(c.url if hasattr(c, 'url') else c.js('location.href'))
+    time.sleep(1.2)
+    check(f'{tag}: still cleared after a reload', 5 < plen() < before, plen())
+    c.close()
+    # the remote over Ethernet: auto_rf's fields
+    c = page(w, h, {'mode': 'teleop'}, touch=touch)
+    c.js("Object.assign(window.__state.drive.teensy, {fw: 'auto_rf', rx: false, rf: {src: 'DGX', eth: '1', rfage: '99999', rfpk: '0', rfbad: '0', rfst: 'LOST', rfhost: '0'}})")
+    time.sleep(0.6)
+    wt = c.js("document.querySelector('#warnings').textContent")
+    check(f'{tag}: remote lost, no packets at the front: said so', 'no packets from the rear Teensy' in wt, wt)
+    c.js("Object.assign(window.__state.drive.teensy.rf, {eth: '0'})")
+    time.sleep(0.5)
+    wt = c.js("document.querySelector('#warnings').textContent")
+    check(f'{tag}: the front with no Ethernet link: said so', 'no Ethernet link' in wt, wt)
+    c.js("Object.assign(window.__state.drive.teensy.rf, {eth: '1', rfpk: '500', rfage: '20', rfst: 'LOST'})")
+    time.sleep(0.5)
+    wt = c.js("document.querySelector('#warnings').textContent")
+    check(f'{tag}: packets, but the rear hears no TX16S: said so', 'hears no TX16S' in wt, wt)
+    errs = c.exceptions()
+    check(f'{tag}: trail / remote: no page errors', not errs, ' | '.join(errs)[:300])
+    c.close()
+
+
 def scenario_rear(tag, w, h):
+    """Settings › Camera windows: 1 (the default) streams only the big camera; 2 adds the rear one, 3 one more."""
     c = page(w, h, {'mode': 'teleop'})
     drive(c, mode='MANUAL')
     time.sleep(1.0)
     subs = c.js('Object.keys(window.__subs)')
-    check(f'{tag}: rear window subscribes the rear camera', '/ugv/cam/rear/image_raw/compressed' in subs, str(subs))
+    cams = sorted(t for t in subs if t.startswith('/ugv/cam/'))
+    check(f'{tag}: camera windows 1 (default): only the big camera streams', cams == ['/ugv/cam/cctv/image_raw/compressed']
+          and rect(c, '#pip2')[4] == 'none' and rect(c, '#pip3')[4] == 'none', str(cams))
+    c.js("document.querySelector('#set-camwin button[data-v=\"2\"]').click()")
+    time.sleep(1.0)
+    subs = c.js('Object.keys(window.__subs)')
+    check(f'{tag}: camera windows 2: the rear camera in the second window', '/ugv/cam/rear/image_raw/compressed' in subs
+          and rect(c, '#pip2')[4] != 'none', str(subs))
     shown = c.js("(() => { const i = document.querySelector('#v2img'); return !!i.getAttribute('src') && document.querySelector('#v2-none').style.display === 'none'; })()")
     check(f'{tag}: rear picture shown', shown)
-    c.shot(f'{OUT}/{tag}_teleop.png')
     bad = overlaps(c, LAYOUT)
-    check(f'{tag}: teleoperation layout without overlaps', not bad, '; '.join(bad))
+    check(f'{tag}: camera windows 2: layout without overlaps', not bad, '; '.join(bad))
     px, py = center(c, '#pip2')
     c.touch('touchStart', [(0, px, py)])
     c.touch('touchEnd', [])
     time.sleep(0.8)
     subs = c.js('Object.keys(window.__subs)')
-    name = c.js("document.querySelector('#v2-name').textContent")
-    check(f'{tag}: tap = rear big, the window shows front', 'rear' in c.js("JSON.parse(localStorage.getItem('ugv.cam'))") and name == 'FRONT'
-          and '/ugv/cam/cctv/image_raw/compressed' in subs and '/ugv/cam/rear/image_raw/compressed' in subs, f'{name} {subs}')
-    c.js("document.querySelector('[data-key=rear]').click()")
-    time.sleep(0.6)
+    check(f'{tag}: tap = rear big, the window shows front', c.js("document.querySelector('#v2-name').textContent") == 'FRONT'
+          and '/ugv/cam/rear/image_raw/compressed' in subs and '/ugv/cam/cctv/image_raw/compressed' in subs,
+          str(subs))
+    c.js("document.querySelector('#set-camwin button[data-v=\"3\"]').click()")
+    time.sleep(1.0)
     subs = c.js('Object.keys(window.__subs)')
-    check(f'{tag}: rear window off = its subscription gone, the big one kept',
-          '/ugv/cam/cctv/image_raw/compressed' not in subs and '/ugv/cam/rear/image_raw/compressed' in subs
-          and rect(c, '#pip2')[4] == 'none', str(subs))
+    cams = sorted(t for t in subs if t.startswith('/ugv/cam/'))
+    check(f'{tag}: camera windows 3: three cameras, each once', len(cams) == 3 and rect(c, '#pip3')[4] != 'none', str(cams))
+    c.shot(f'{OUT}/{tag}_camwin3.png')
+    bad = overlaps(c, LAYOUT)
+    check(f'{tag}: camera windows 3: layout without overlaps', not bad, '; '.join(bad))
+    c.js("document.querySelector('#set-camwin button[data-v=\"1\"]').click()")
+    time.sleep(0.8)
+    subs = c.js('Object.keys(window.__subs)')
+    cams = sorted(t for t in subs if t.startswith('/ugv/cam/'))
+    check(f'{tag}: back to 1: the small windows stop streaming', cams == ['/ugv/cam/rear/image_raw/compressed']
+          and rect(c, '#pip2')[4] == 'none', str(cams))
     errs = c.exceptions()
     check(f'{tag}: no page errors', not errs, ' | '.join(errs)[:500])
     c.close()
+    for mode, panel in (('auto', 'open'), ('auto', 'hidden')):
+        c = page(w, h, {'mode': mode, 'panel': panel, 'camwin': 3})
+        drive(c, mode='AUTO')
+        mission(c, state='RUNNING', message='following the road: 515 m to go', progress=PROGRESS)
+        time.sleep(0.8)
+        c.shot(f'{OUT}/{tag}_camwin3_{mode}_{panel}.png')
+        bad = overlaps(c, LAYOUT)
+        check(f'{tag}: camera windows 3, {mode}/{panel}: without overlaps', not bad, '; '.join(bad))
+        c.close()
+
+
+def _hcal_state(c):
+    return c.js("({ open: !!document.querySelector('#app.hcal-on'), set: document.querySelector('#hc-set').textContent,"
+                " state: document.querySelector('#hc-state').textContent, msg: document.querySelector('#hc-msg').textContent,"
+                " ring: !!document.querySelector('.hcal-ring svg') })")
+
+
+def _ring_drag(c, touch, pts):
+    """A finger (or the mouse) on the ring at its edge, along the bearings given (deg from north)."""
+    import math
+    r = rect(c, '.hcal-ring svg')
+    cx, cy, rr = r[0] + r[2] / 2, r[1] + r[3] / 2, r[2] / 2 * 0.85
+    xy = [(cx + rr * math.sin(math.radians(b)), cy - rr * math.cos(math.radians(b))) for b in pts]
+    if touch:
+        c.touch('touchStart', [(9, *xy[0])])
+        for p in xy[1:]:
+            c.touch('touchMove', [(9, *p)])
+        c.touch('touchEnd', [])
+    else:
+        c.mouse('mousePressed', *xy[0])
+        for p in xy[1:]:
+            c.s('Input.dispatchMouseEvent', type='mouseMoved', x=p[0], y=p[1], button='left')
+        c.mouse('mouseReleased', *xy[-1])
+    time.sleep(0.3)
+
+
+def _tap_xy(c, x, y, touch):
+    if touch:
+        c.touch('touchStart', [(6, x, y)])
+        c.touch('touchEnd', [])
+    else:
+        c.mouse('mousePressed', x, y)
+        c.mouse('mouseReleased', x, y)
+    time.sleep(0.4)
+
+
+HCAL_LAYOUT = ['#hcal', '.hcal-ring', '#pip', '#toolbar', '#tape']
+
+
+def scenario_hcal(tag, w, h, touch):
+    """The heading calibration (2026-12-17): required before Start; the amber arrow turned on the ring round the UGV or
+    by tapping a spot ahead of it; Calibrate sends the true heading on /ugv/fcu/mag_cal_yaw; the vehicle's heading_cal
+    (or, with an older mission node, the console's own check) lets Start go."""
+    for panel in ('open', 'hidden'):
+        t = f'{tag}/{panel}'
+        c = page(w, h, {'mode': 'auto', 'panel': panel}, touch=touch)
+        drive(c, mode='AUTO')
+        mission(c, state='READY', message='route ready', progress=dict(PROGRESS, remaining_m=None))
+        c.js('window.__state.mission.vehicle.speed = 0')          # standing still (moving: Calibrate refuses)
+        time.sleep(0.9)
+        check(f'{t}: not calibrated: CALIBRATE under the UGV', shown(c, '.hcal-chip.need'))
+        wt = c.js("document.querySelector('#warnings').textContent")
+        check(f'{t}: not calibrated: a warning says so', 'Heading not calibrated' in wt, wt)
+        check(f'{t}: Start marked', c.js("document.querySelector('#act-start').classList.contains('need-cal')"))
+        tap(c, '#act-start', touch)
+        time.sleep(0.6)
+        st = _hcal_state(c)
+        cmds = [json.loads(m['data']).get('cmd') for m in pubs(c, '/ugv/mission/command')]
+        check(f'{t}: Start refused: the calibration opens, nothing sent, no slide', st['open'] and st['ring'] and 'start' not in cmds
+              and not c.js("document.querySelector('#confirm').classList.contains('show')"), (st, cmds))
+        check(f'{t}: the arrow starts at the compass (040)', st['set'].startswith('040'), st['set'])
+        c.shot(f'{OUT}/{tag}_hcal_{panel}.png')
+        bad = overlaps(c, HCAL_LAYOUT)
+        check(f'{t}: calibration layout without overlaps', not bad, '; '.join(bad))
+        ring, card = rect(c, '.hcal-ring'), rect(c, '#hcal')
+        tb = rect(c, '#toolbar')
+        check(f'{t}: the ring on the screen, left of the card, under the toolbar', ring[0] >= 0 and ring[1] >= tb[1] + tb[3]
+              and ring[1] + ring[3] <= h and ring[0] + ring[2] <= card[0] and card[1] + card[3] <= h + 0.5, (ring, card))
+        check(f'{t}: the camera window stays (the front, to match)', shown(c, '#pip') and shown(c, '#videowrap'), rect(c, '#pip'))
+        (ux, uy), (rx, ry) = center(c, '.mk-ugv svg'), center(c, '.hcal-ring')
+        check(f'{t}: the ring round the UGV', abs(ux - rx) < 2 and abs(uy - ry) < 2, ((ux, uy), (rx, ry)))
+        hidden = c.js("['#flytools', '#plan', '#bottom .tgroup', '#maptools', '#stick-l', '#stick-r'].filter(s => { const e = document.querySelector(s);"
+                      " return e && getComputedStyle(e).display !== 'none'; })")
+        check(f'{t}: the actions, panel, sticks and readouts make room', not hidden, hidden)
+        # drag round the ring: east, then on to south
+        _ring_drag(c, touch, [80, 85, 90])
+        s1 = _hcal_state(c)['set']
+        _ring_drag(c, touch, [150, 170, 180])
+        s2 = _hcal_state(c)['set']
+        check(f'{t}: dragging round the ring turns the arrow (090 E, then 180 S)', s1.startswith('090') and s2.startswith('180'), (s1, s2))
+        # a tap on the map straight ahead: north-west of the UGV, outside the ring
+        ring = rect(c, '.hcal-ring')
+        cx, cy = ring[0] + ring[2] / 2, ring[1] + ring[3] / 2
+        d = ring[2] / 2 + 25
+        _tap_xy(c, cx - d * 0.7071, cy - d * 0.7071, touch)
+        s3 = _hcal_state(c)['set']
+        pts = c.js("JSON.parse(localStorage.getItem('ugv.plan') || '[]').length")
+        check(f'{t}: a tap on the map points the arrow there (~315), no waypoint', 305 <= int(s3[:3]) <= 325 and pts == 0, (s3, pts))
+        tap(c, '.hcfine button[data-d="5"]', touch)
+        s4 = int(_hcal_state(c)['set'][:3])
+        check(f'{t}: +5 deg', s4 == (int(s3[:3]) + 5) % 360, (s3, s4))
+        tap(c, '#hc-apply', touch)
+        sent = pubs(c, '/ugv/fcu/mag_cal_yaw')
+        check(f'{t}: Calibrate sends the true heading on /ugv/fcu/mag_cal_yaw', sent and sent[0]['data'] == s4, sent)
+        time.sleep(0.3)
+        check(f'{t}: checking meanwhile', _hcal_state(c)['state'] == 'CHECKING', _hcal_state(c))
+        time.sleep(2.0)
+        st = _hcal_state(c)
+        check(f'{t}: the vehicle says ok: DONE', st['state'] == 'DONE' and 'Calibrated' in st['msg'], st)
+        time.sleep(2.8)
+        st = _hcal_state(c)
+        check(f'{t}: closes by itself; the chip is a small compass; Start unmarked', not st['open'] and not st['ring']
+              and shown(c, '.hcal-chip:not(.need)') and not shown(c, '.hcal-chip.need')
+              and not c.js("document.querySelector('#act-start').classList.contains('need-cal')"), st)
+        check(f'{t}: everything back after it', shown(c, '#flytools') and (panel == 'hidden' or shown(c, '#plan')))
+        tap(c, '#act-start', touch)
+        time.sleep(0.4)
+        check(f'{t}: now Start asks (slide)', c.js("document.querySelector('#confirm').classList.contains('show')")
+              and 'Heading calibrated' in c.js("document.querySelector('#cf-text').textContent"))
+        slide(c, touch)
+        time.sleep(0.5)
+        cmds = [json.loads(m['data']).get('cmd') for m in pubs(c, '/ugv/mission/command')]
+        check(f'{t}: and starts', 'start' in cmds and c.js('window.__state.mission.state') == 'RUNNING', cmds)
+        errs = c.exceptions()
+        check(f'{t}: no page errors', not errs, ' | '.join(errs)[:400])
+        c.close()
+    # the V6X refuses: failed, Start still refused
+    c = page(w, h, {'mode': 'auto', 'panel': 'open', 'hcal': 'fail'}, touch=touch)
+    drive(c, mode='AUTO')
+    mission(c, state='READY', message='route ready')
+    c.js('window.__state.mission.vehicle.speed = 0')
+    time.sleep(0.8)
+    tap(c, '#warnings .act-hcal', touch)
+    time.sleep(0.5)
+    check(f'{tag}: the warning opens it', _hcal_state(c)['open'])
+    tap(c, '#hc-apply', touch)
+    time.sleep(1.5)
+    st = _hcal_state(c)
+    check(f'{tag}: the V6X refuses: FAILED, with its reason', st['state'] == 'FAILED' and 'GPS required' in st['msg']
+          and c.js("document.querySelector('#hc-apply span').textContent") == 'Try again', st)
+    tap(c, '#hc-cancel', touch)
+    tap(c, '#act-start', touch)
+    time.sleep(0.5)
+    check(f'{tag}: failed: Start still refused (the calibration opens again)', _hcal_state(c)['open']
+          and not c.js("document.querySelector('#confirm').classList.contains('show')"))
+    # leaving AUTONOMOUS closes it
+    tap(c, '#mode button[data-v="teleop"]', touch)
+    slide(c, touch)
+    time.sleep(0.4)
+    st = _hcal_state(c)
+    check(f'{tag}: TELEOPERATION closes the calibration', not st['open'] and not st['ring'], st)
+    errs = c.exceptions()
+    check(f'{tag}: failed case: no page errors', not errs, ' | '.join(errs)[:400])
+    c.close()
+    # an older mission node: the console checks the heading itself
+    c = page(w, h, {'mode': 'auto', 'panel': 'open', 'hcal': 'old'}, touch=touch)
+    drive(c, mode='AUTO')
+    mission(c, state='READY', message='route ready')
+    c.js('window.__state.mission.vehicle.speed = 0')
+    time.sleep(0.8)
+    check(f'{tag}: older mission node: still required', c.js("document.querySelector('#act-start').classList.contains('need-cal')"))
+    if shown(c, '#p-hcal-b'):
+        tap(c, '#p-hcal-b', touch)
+    else:
+        tap(c, '.hcal-chip.need', touch)
+    time.sleep(0.5)
+    _ring_drag(c, touch, [100, 110, 120])
+    tap(c, '#hc-apply', touch)
+    time.sleep(2.8)
+    st = _hcal_state(c)
+    check(f'{tag}: older mission node: the console sees the compass follow: DONE', st['state'] == 'DONE' or not st['open'], st)
+    time.sleep(2.6)
+    check(f'{tag}: older mission node: Start goes', not c.js("document.querySelector('#act-start').classList.contains('need-cal')")
+          and c.js("JSON.parse(localStorage.getItem('ugv.hcal')).state") == 'ok')
+    errs = c.exceptions()
+    check(f'{tag}: older node: no page errors', not errs, ' | '.join(errs)[:400])
+    c.close()
+
+
+ESTOP_FIT = """(() => { const tb = document.querySelector('#toolbar').getBoundingClientRect(),
+  e = document.querySelector('#btn-estop'), b = e.getBoundingClientRect();
+  const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+  return { ok: b.left >= 0 && b.right <= innerWidth && b.right <= tb.right + 0.5 && b.width >= 70 && e.scrollWidth <= e.clientWidth + 1
+           && (hit === e || e.contains(hit)), r: Math.round(b.right), vw: innerWidth, w: Math.round(b.width),
+           fit: document.querySelector('#toolbar').dataset.fit || '0' }; })()"""
+
+
+def scenario_estop_fit(tag, w, h, touch):
+    """The E-STOP whole on the screen in every mode (2026-12-22: on tablets the toolbar pushed it off the edge)."""
+    sizes = [(w, h)] + ([(1024, 700), (1133, 744), (1200, 752), (1333, 800)] if tag == 'tablet' else [])
+    for (sw, sh) in sizes:
+        for mode in ('teleop', 'auto', 'drone'):
+            c = page(sw, sh, {'mode': mode}, touch=touch)
+            drive(c, mode='MANUAL' if mode == 'teleop' else 'AUTO')
+            time.sleep(0.5)
+            d = c.js(ESTOP_FIT)
+            check(f'{tag}: {sw}x{sh} {mode}: E-STOP whole on the screen', d['ok'], json.dumps(d))
+            c.close()
 
 
 def scenario_shots(tag, w, h, touch):
@@ -664,12 +1141,22 @@ if __name__ == '__main__':
             scenario_drone_fly(name, w, h, t)
             if t and name in ('redmi', 'tablet'):
                 scenario_drone_nolink(name, w, h)
+        if run('onedriver'):
+            scenario_one_driver(name, w, h, t)
+        if run('estop'):
+            scenario_estop_sync(name, w, h, t)
+        if run('trail'):
+            scenario_trail_and_remote(name, w, h, t)
+        if run('hcal'):
+            scenario_hcal(name, w, h, t)
         if run('settings'):
             scenario_settings(name, w, h, t)
         if run('remote'):
             scenario_remote(name, w, h, t)
         if run('rear'):
             scenario_rear(name, w, h)
+        if run('estopfit'):
+            scenario_estop_fit(name, w, h, t)
 
     bad = [r for r in RESULTS if not r[1]]
     print(f'\n{len(RESULTS) - len(bad)}/{len(RESULTS)} passed')

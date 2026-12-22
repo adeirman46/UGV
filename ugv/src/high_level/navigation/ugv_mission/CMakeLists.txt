@@ -15,6 +15,8 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_mission test/test_mission.py)
   ament_add_pytest_test(test_vision_path test/test_vision_path.py)
   ament_add_pytest_test(test_override_log test/test_override_log.py)
+  ament_add_pytest_test(test_heading_cal test/test_heading_cal.py)
+  ament_add_pytest_test(test_logging test/test_logging.py)
 endif()
 
 ament_package()

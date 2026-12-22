@@ -183,6 +183,148 @@ static void test_the_dgx_connects()
   CHECK(has(st, " rthr=79 ") || has(st, " rthr=80 "), "the remote's throttle, %% of travel: %s", st.c_str());
 }
 
+// The console's sticks, full forward ("T 100"): the throttle rises to the firmware's ceiling and stays there.
+// auto_rf_teensy.cpp (STICKS_FULL): that ceiling is full throttle, as the remote's (2026-12-22: it was 30 %, ~5 km/h).
+static void test_console_full_stick()
+{
+  Sim s;
+  s.run(ARM);
+  s.usb = true;
+  s.frame();
+  s.repeat = "T 100 0";
+  s.run((uint32_t)(autot::MANUAL_MAX_PCT * 1000 / autot::RISE_PCT_PER_S) + autot::GEAR_WAIT_MS + 1500);
+  CHECK(gear_of(s.f) == 'D' && thr_of(s.f) == autot::MANUAL_MAX_PCT, "T 100: throttle at the ceiling, %d %% (%c %d)",
+        autot::MANUAL_MAX_PCT, gear_of(s.f), thr_of(s.f));
+#ifdef STICKS_FULL
+  CHECK(autot::MANUAL_MAX_PCT == 100 && thr_of(s.f) == 100, "the console's sticks at full throttle (%d)", thr_of(s.f));
+#endif
+}
+
+// The console's pivot, full ("G N", "P 100 100"): the rotation speed (the pivot's power) rises to the firmware's
+// ceiling and stays there, the rotate channel at full right. auto_rf_teensy.cpp (STICKS_FULL): full power, as the
+// remote (2026-12-22: it was 30 %, and pivoting stalled).
+static void test_console_full_pivot()
+{
+  Sim s;
+  s.run(ARM);
+  s.usb = true;
+  s.frame();
+  s.line("G N");
+  s.repeat = "P 100 100";
+  s.run((uint32_t)(autot::ROT_SPEED_MAX_PCT * 1000 / autot::PIVOT_RISE_PCT_PER_S) + autot::GEAR_WAIT_MS + 1500);
+  CHECK(gear_of(s.f) == 'N' && rspd_of(s.f) == autot::ROT_SPEED_MAX_PCT && thr_of(s.f) == 0,
+        "P 100: rotation speed at the ceiling, %d %% (%c rspd %d thr %d)", autot::ROT_SPEED_MAX_PCT, gear_of(s.f),
+        rspd_of(s.f), thr_of(s.f));
+  CHECK(ch_of(s.f, 2) == 40000, "rotate at full right (%u)", ch_of(s.f, 2));
+#ifdef STICKS_FULL
+  CHECK(autot::ROT_SPEED_MAX_PCT == 100 && rspd_of(s.f) == 100, "the console's pivot at full power (%d)", rspd_of(s.f));
+#endif
+}
+
+#ifdef STICKS_FULL
+// Run ms, the DGX sending "M <kmh>" every 100 ms (ugv_drive sends each reading as it comes).
+static void run_at(Sim & s, float kmh, uint32_t ms)
+{
+  char m[24];
+  std::snprintf(m, sizeof m, "M %.2f", kmh);
+  for (uint32_t t = 0; t < ms; t += 100) {
+    s.line(m);
+    s.run(100);
+  }
+}
+
+// auto_rf_teensy.cpp: the sticks at most MANUAL_MAX_KMH (30 km/h, measured), the console's T: the throttle's ceiling
+// comes down while over it, back up under it, whole at a standstill; no reading, no km/h limit.
+static void test_console_speed_limit()
+{
+  Sim s;
+  s.run(ARM);
+  s.usb = true;
+  s.frame();
+  s.repeat = "T 100 0";
+  run_at(s, 0.0f, 1000);   // into gear D at a standstill (a new direction waits for 0 km/h)
+  run_at(s, 20.0f, 6000);
+  CHECK(gear_of(s.f) == 'D' && thr_of(s.f) == 100, "20 km/h: full throttle (%c %d)", gear_of(s.f), thr_of(s.f));
+  std::string st = s.status();
+  CHECK(has(st, " vmax=30 ") && has(st, " gcap=100"), "status: the limit and its ceiling: %s", st.c_str());
+  run_at(s, 33.0f, 2000);
+  const int cut = thr_of(s.f);
+  CHECK(cut < 100 && cut >= 50, "33 km/h for 2 s: the throttle comes down, not to stop (%d)", cut);
+  run_at(s, 33.0f, 1000);
+  CHECK(thr_of(s.f) < cut, "still over: further down (%d < %d)", thr_of(s.f), cut);
+  run_at(s, 29.5f, 2000);
+  const int held = thr_of(s.f);
+  CHECK(held == (int)(s.fr.drive.gov.cap) || held == (int)(s.fr.drive.gov.cap + 0.5f), "in the band: held (%d)", held);
+  run_at(s, 25.0f, 2000);
+  CHECK(thr_of(s.f) > held, "25 km/h: back up (%d > %d)", thr_of(s.f), held);
+  st = s.status();
+  CHECK(has(st, " gcap=") && !has(st, " gcap=100 "), "status: the ceiling under 100: %s", st.c_str());
+  s.repeat = "T 0 0";
+  run_at(s, 0.0f, 1500);
+  CHECK(s.fr.drive.gov.cap == 100.0f, "at a standstill: the ceiling whole again (%.1f)", s.fr.drive.gov.cap);
+  // A wrong speed must not hold the UGV back: at 5 km/h, full stick, the reading jumps to 60 for a second
+  Sim j;
+  j.run(ARM);
+  j.usb = true;
+  j.frame();
+  j.repeat = "T 100 0";
+  run_at(j, 0.0f, 1000);
+  run_at(j, 5.0f, 6000);
+  int least = 100;
+  for (int i = 0; i < 10; i++) {
+    run_at(j, 60.0f, 100);
+    if (thr_of(j.f) < least) least = thr_of(j.f);
+  }
+  run_at(j, 5.0f, 1000);
+  CHECK(least == 100 && thr_of(j.f) == 100, "a jump to 60 km/h for 1 s: full throttle throughout (%d, %d)", least, thr_of(j.f));
+  // ... and stuck there it never takes the throttle under GOV_MIN_PCT, and lets go in seconds once it reads right
+  run_at(j, 60.0f, 15000);
+  CHECK(thr_of(j.f) == (int)autot::GOV_MIN_PCT, "stuck at 60 km/h: %d %% left (%d)", (int)autot::GOV_MIN_PCT, thr_of(j.f));
+  run_at(j, 5.0f, 8000);
+  CHECK(thr_of(j.f) == 100, "right again for 8 s: full throttle (%d)", thr_of(j.f));
+  // no reading at all: no km/h limit (the throttle's own ceiling only)
+  Sim n;
+  n.run(ARM);
+  n.usb = true;
+  n.frame();
+  n.repeat = "T 100 0";
+  n.run(7000);
+  CHECK(thr_of(n.f) == 100, "no speed reading: full throttle (%d)", thr_of(n.f));
+}
+
+// auto_rf_teensy.cpp: the remote too (H 0, the DGX still sending its speed): its throttle trimmed over 30 km/h,
+// passed as it is under it; its frame still valid.
+static void test_remote_speed_limit()
+{
+  Sim s;
+  s.usb = true;
+  s.repeat = "C 0 0";
+  s.run(ARM);
+  s.repeat.clear();
+  s.line("H 0");
+  s.sticks = Sticks();
+  s.run(ARM + 500);
+  CHECK(s.f[12] == autot::kLinkOk && s.fr.src == front::kRf, "the remote drives");
+  s.sticks.gear = 'D';
+  s.run(300);
+  s.sticks.throttle = 100;
+  run_at(s, 20.0f, 3000);
+  const int full = thr_of(s.f);
+  CHECK(full >= 95 && front::frame_ok(s.f), "20 km/h: the remote's throttle as it is (%d)", full);
+  run_at(s, 34.0f, 2500);
+  const int cut = thr_of(s.f);
+  CHECK(cut < full && cut > 0 && front::frame_ok(s.f) && gear_of(s.f) == 'D',
+        "34 km/h: the remote's throttle trimmed (%d < %d), the frame valid", cut, full);
+  std::string st = s.status();
+  CHECK(has(st, " src=RF ") && has(st, " vmax=30 ") && !has(st, " gcap=100 "), "status: %s", st.c_str());
+  run_at(s, 22.0f, 6000);
+  CHECK(thr_of(s.f) > cut && front::frame_ok(s.f), "22 km/h: back up (%d > %d)", thr_of(s.f), cut);
+  s.sticks.throttle = 0;
+  run_at(s, 0.0f, 2000);
+  CHECK(s.fr.rgov.cap == 100.0f && !moving(s.f), "stopped: the ceiling whole again (%.1f)", s.fr.rgov.cap);
+}
+#endif
+
 static void test_remote_button()
 {
   Sim s;
@@ -521,6 +663,12 @@ int main()
   test_dgx_off_the_remote_drives();
   test_sticks_up_at_power_up();
   test_the_dgx_connects();
+  test_console_full_stick();
+  test_console_full_pivot();
+#ifdef STICKS_FULL
+  test_console_speed_limit();
+  test_remote_speed_limit();
+#endif
   test_remote_button();
   test_the_dgx_takes_it_back();
   test_rear_teensy_lost();

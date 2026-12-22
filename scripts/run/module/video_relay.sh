@@ -38,6 +38,7 @@ while [ $# -gt 0 ]; do
     --status)     MODE=status ;;
     --stop)       MODE=stop ;;
     --check)      MODE=check ;;
+    --supervised) MODE=supervised ;;   # (internal: --background runs this)
     -h|--help)    sed -n '2,/^# ── Load/{/^# ── Load/!p}' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 0 ;;
     *)            die "unknown option: ${1}" ;;
   esac
@@ -49,7 +50,7 @@ in_container && die "video_relay.sh runs on the host (MediaMTX is not in the con
 running_pid() {
   local pid
   pid="$(cat "${PIDFILE}" 2>/dev/null || true)"
-  [ -n "${pid}" ] && [ -r "/proc/${pid}/cmdline" ] && tr '\0' ' ' < "/proc/${pid}/cmdline" | grep -q "mediamtx" \
+  [ -n "${pid}" ] && [ -r "/proc/${pid}/cmdline" ] && tr '\0' ' ' < "/proc/${pid}/cmdline" | grep -q "mediamtx\|video_relay.sh --supervised" \
     && { echo "${pid}"; return 0; }
   return 1
 }
@@ -98,10 +99,40 @@ for p in json.load(sys.stdin).get("items", []):
   background)
     if pid="$(running_pid)"; then ok "video relay (MediaMTX): up (pid ${pid})"; exit 0; fi
     mkdir -p "${RUN_DIR}" && chmod 700 "${RUN_DIR}"
-    setsid nohup "${BASH_SOURCE[0]}" > "${LOG}" 2>&1 < /dev/null &
+    setsid nohup "${BASH_SOURCE[0]}" --supervised > "${LOG}" 2>&1 < /dev/null &
     step "video relay (MediaMTX, H.264 for the phone): starting in the background (log: ~/.cache/ugv/mediamtx/mediamtx.log)"
     exit 0 ;;
 esac
+
+# supervised (--background): MediaMTX kept running: started again 5 s after it ends (2026-12-17: it could not bind a
+# port after a reboot and simply was not there), its config written again each time (cameras that came back), and
+# every minute the cameras it was started without added once they answer (its API: nobody watching is interrupted).
+if [ "${MODE}" = supervised ]; then
+  if pid="$(running_pid)"; then die "MediaMTX already runs (pid ${pid}): --stop first"; fi
+  fetch_mediamtx
+  mkdir -p "${RUN_DIR}" && chmod 700 "${RUN_DIR}"
+  echo $$ > "${PIDFILE}"
+  child=""
+  stopping=0
+  trap 'stopping=1; [ -n "${child}" ] && kill -TERM "${child}" 2>/dev/null; wait "${child}" 2>/dev/null; rm -f "${PIDFILE}"; exit 0' TERM INT
+  cd "${RUN_DIR}"                       # whatever it writes beside itself (a certificate) goes there, not in the repo
+  while :; do
+    heading "video relay: the IP cameras' H.264 -> WebRTC (http://<vehicle>:8889/<camera>/whep)"
+    python3 "${UGV_PROJECT}/tools/video/video_relay.py" --write "${CONF}" || warn "no camera to relay now"
+    "${MTX_BIN}" "${CONF}" &
+    child=$!
+    while kill -0 "${child}" 2>/dev/null; do
+      for _ in $(seq 1 12); do kill -0 "${child}" 2>/dev/null || break; sleep 5; done
+      kill -0 "${child}" 2>/dev/null && python3 "${UGV_PROJECT}/tools/video/video_relay.py" --add-missing >/dev/null 2>&1
+    done
+    wait "${child}" 2>/dev/null
+    code=$?
+    [ "${stopping}" = 1 ] && break
+    warn "MediaMTX ended (exit ${code}): starting it again in 5 s"
+    sleep 5
+  done
+  exit 0
+fi
 
 # run: in the foreground
 if pid="$(running_pid)"; then die "MediaMTX already runs (pid ${pid}): --stop first"; fi

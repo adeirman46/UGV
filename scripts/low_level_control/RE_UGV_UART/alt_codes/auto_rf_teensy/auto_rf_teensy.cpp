@@ -1,10 +1,11 @@
 // auto_rf_teensy.cpp: the drive Teensy (at the front), driven by the DGX or by the RF remote. The DGX side is
-// auto_teensy.cpp, unchanged (autonomy and the console, over 4G / Starlink). The remote's receiver sits on a second
+// auto_teensy.cpp but the sticks' cap (autonomy, the console; 4G / Starlink). The remote's receiver sits on a second
 // Teensy at the rear, which runs sbus_to_uart's guard and sends its UGV frame here over Ethernet
 // (ethernet_combined/rear: sbus_to_ethernet.cpp or sbus_to_ethernet_safe.cpp); this Teensy passes it on to the UGV
-// while the remote has the drive. auto_teensy.cpp's limits for the DGX (8 km/h, 50 % throttle under the PID, 30 % from
-// the console's sticks); the remote's limits are the rear Teensy's (sbus_to_ethernet.cpp: FULL SPEED, every cap at
-// 100 %). auto_rf_teensy_safe.cpp is this file with auto_teensy_safe.cpp's SAFE limits, for driving near people.
+// while the remote has the drive. The DGX's limits: auto_teensy.cpp's for autonomy (8 km/h, 50 % throttle under the
+// PID), but the console's sticks at FULL throttle and pivot power (auto_teensy.cpp: 30 % each); the remote's limits
+// are the rear Teensy's (sbus_to_ethernet.cpp: FULL SPEED, every cap at 100 %). auto_rf_teensy_safe.cpp is this
+// file with auto_teensy_safe.cpp's SAFE limits, for driving near people.
 //
 //   BAYCKRC receiver --S.Bus--> [rear Teensy 4.1] ==Ethernet (UDP)==> [THIS Teensy 4.1] pin 8 (TX2) --UART--> UGV
 //                                        DGX --USB (UGV-DRIVE)-------------^          GND shared with the UGV controller
@@ -81,10 +82,22 @@ namespace autot {
 // ── Settings: change, rebuild, flash ─────────────────────────────────────────
 constexpr float MAX_KMH = 8.0f;                // C: the fastest the DGX may ask for, either way
 constexpr float OUT_MAX_PCT = 50.0f;           // PID: the throttle's ceiling, % of full
-constexpr int MANUAL_MAX_PCT = 30;             // T: the throttle's ceiling, % of full
+constexpr int MANUAL_MAX_PCT = 100;            // T: the throttle's ceiling, % of full (30 -> 100 on 2026-12-22:
+                                               // the console's sticks at full speed, as the remote; it was ~5 km/h)
 constexpr int STEER_MAX_PCT = 80;              // steering: at most this % of its travel
-constexpr int ROT_SPEED_MAX_PCT = 30;          // P: rotation speed, at most this % of full
+constexpr int ROT_SPEED_MAX_PCT = 100;         // P: rotation speed (the pivot's power), at most this % of full (30 -> 100
+                                               // on 2026-12-22: pivoting stalled, "no power"; as the remote)
 constexpr int ROTATE_MAX_PCT = 100;            // P: the rotate channel, at most this % of its travel
+// The sticks' speed limit (2026-12-22, "max 30 km/h"): the console's T and the RF remote alike. Over it, measured, the
+// throttle's ceiling comes down; under it again, back up. It needs the DGX's speed (M): without one, no km/h limit.
+constexpr float MANUAL_MAX_KMH = 30.0f;        // the sticks: at most this fast, either way (with a speed reading)
+constexpr float GOV_CUT_PCT_PER_KMH_S = 10.0f; // over it: the ceiling falls this % of full per second, per km/h over
+constexpr float GOV_RECOVER_PCT_PER_S = 10.0f; // GOV_BAND_KMH under it: the ceiling comes back this fast
+constexpr float GOV_BAND_KMH = 1.0f;
+// It must never hold the UGV back on a wrong speed (a GNSS jump by a building):
+constexpr float GOV_SLEW_KMH_PER_S = 8.0f;     // the speed it goes by rises at most this fast (the UGV gains about 4)
+constexpr float GOV_MIN_PCT = 30.0f;           // and the ceiling stays at least this: 5.5 km/h on the flat (2026-12-22)
+constexpr float GOV_STILL_KMH = 1.0f;          // throttle at stop and slower than this (or no reading): ceiling whole
 // The gains: pid_teensy.cpp's, tuned on blocks first (KI 0, raise KP until the speed nears the target without
 // swinging, then add KI).
 constexpr float KP = 1.5f;                     // throttle % per km/h of error (1.0 -> 1.5 on 2026-12-14: "motor not reactive enough")
@@ -100,6 +113,8 @@ constexpr float DT_MIN = 0.02f, DT_MAX = 4.0f; // the time between two readings,
 constexpr float MIN_KMH = 0.05f;               // C below this: 0
 constexpr int RISE_PCT_PER_S = 20;             // the throttle sent rises at most this % of full per second
 constexpr int FALL_PCT_PER_S = 60;             // ... and falls at most this fast
+constexpr int PIVOT_RISE_PCT_PER_S = 50;       // P: the rotation speed rises at most this fast (the remote's ramp,
+                                               // sbus_to_ethernet.cpp; 0 -> 100 %: 2 s; was the throttle's 20 %/s)
 constexpr int STEER_MS = 500;                  // steering: straight to full travel takes this long, both ways
 constexpr uint32_t GEAR_WAIT_MS = 500;         // a new direction: throttle at stop this long (and 0 km/h) first
 constexpr uint32_t USB_SETTLE_MS = 300;        // DTR up this long = the DGX is there
@@ -189,6 +204,31 @@ private:
   bool have_prev_ = false;
 };
 
+// ── The sticks' speed limit ─────────────────────────────────────────────────
+// A throttle ceiling, % of full: down while the speed is over MANUAL_MAX_KMH (from the throttle being sent, so it
+// bites at once), back up once it is GOV_BAND_KMH under; whole again with the throttle at stop and the UGV (nearly)
+// still. With the reading stale it holds where it is.
+struct Governor
+{
+  float cap = 100.0f;
+  float v = 0.0f;  // the speed it goes by, km/h: the reading, but rising no faster than GOV_SLEW_KMH_PER_S
+  // Every frame: the throttle being sent (%), the speed (km/h) and whether it is fresh, ms since the frame before.
+  void update(float thr, float kmh, bool fresh, uint32_t dt_ms)
+  {
+    const float dt = (float)dt_ms / 1000.0f;
+    if (fresh) v = clampf(kmh, 0.0f, v + GOV_SLEW_KMH_PER_S * dt);
+    if (thr <= 0.0f && (!fresh || kmh < GOV_STILL_KMH)) {
+      cap = 100.0f;
+    } else if (fresh && v > MANUAL_MAX_KMH) {
+      const float from = cap < thr ? cap : thr;
+      cap = clampf(from - GOV_CUT_PCT_PER_KMH_S * (v - MANUAL_MAX_KMH) * dt, GOV_MIN_PCT, 100.0f);
+    } else if (fresh && v < MANUAL_MAX_KMH - GOV_BAND_KMH) {
+      cap = clampf(cap + GOV_RECOVER_PCT_PER_S * dt, GOV_MIN_PCT, 100.0f);
+    }
+  }
+  void reset() { cap = 100.0f; }
+};
+
 // ── Commands -> what to send ─────────────────────────────────────────────────
 enum Mode { kStop, kPid, kOpen, kPivot };
 inline const char * mode_name(Mode m)
@@ -223,6 +263,7 @@ struct Drive
   uint32_t pid_since = 0;   // when the PID last started (for NO_SPEED_STOP_MS with no reading at all)
   bool paused = false;      // PID driving, no reading: throttle held
   Pid pid;
+  Governor gov;             // T: the sticks' speed limit (MANUAL_MAX_KMH)
 
   uint8_t want() const { return dir > 0 ? kGearD : dir < 0 ? kGearR : kGearN; }
   bool in_gear() const { return dir != 0 && gear == want(); }
@@ -377,6 +418,7 @@ struct Drive
       moved_ms = now;
       commanded = silent = paused = false;
       pid.reset();
+      gov.reset();
       return false;
     }
     if (estop && !estopped(now)) estop = false;
@@ -405,6 +447,9 @@ struct Drive
       }
     }
 
+    // The sticks' speed limit: T's throttle ceiling from the measured speed
+    if (mode == kOpen) gov.update((float)out / kPerPct, speed, fresh(now), dt);
+    else gov.reset();
     // Gear: only with the throttle at stop for GEAR_WAIT_MS and, if the speed is known, the UGV at 0 km/h.
     int32_t goal = 0;
     bool gear_changed = false;
@@ -417,7 +462,8 @@ struct Drive
     } else if (dir == 0) {
       goal = 0;
     } else if (mode == kOpen) {
-      goal = open_pct * kPerPct;
+      const float g = (float)open_pct < gov.cap ? (float)open_pct : gov.cap;  // the sticks' speed limit
+      goal = (int32_t)(g * kPerPct + 0.5f);
     } else if (pid_driving()) {
       goal = (int32_t)(pid.t.out * kPerPct + 0.5f);
     }
@@ -430,7 +476,7 @@ struct Drive
     const bool pivoting = mode == kPivot && gear == kGearN && dir == 0 && out == 0;
     const int32_t pgoal = pivoting ? pivot_pct * kPerPct : 0;
     {
-      const int32_t up = RISE_PCT_PER_S * kPerPct * (int32_t)dt / 1000;
+      const int32_t up = PIVOT_RISE_PCT_PER_S * kPerPct * (int32_t)dt / 1000;
       const int32_t down = FALL_PCT_PER_S * kPerPct * (int32_t)dt / 1000;
       piv = pgoal > piv ? (piv + up < pgoal ? piv + up : pgoal) : (piv - down > pgoal ? piv - down : pgoal);
     }
@@ -780,6 +826,8 @@ struct Front
   Source src = kRf;           // who drives this frame
   uint8_t sent[autot::kFrameLen] = {};  // the last frame to the UGV
   uint32_t handovers = 0;
+  autot::Governor rgov;       // the sticks' speed limit on the remote's throttle (the DGX's speed reading)
+  uint32_t last_ms = 0;
 
   Source who(bool usb) const { return usb && !remote_asked ? kDgx : kRf; }
 
@@ -802,6 +850,9 @@ struct Front
   // One frame, every 22 ms: what goes to the UGV. usb: the DGX's port is open.
   void step(bool usb, uint32_t now, uint8_t f[autot::kFrameLen])
   {
+    uint32_t dt = now - last_ms;
+    last_ms = now;
+    if (dt > 100) dt = 100;
     const Source s = who(usb);
     if (s != src) {
       handovers++;
@@ -814,10 +865,33 @@ struct Front
       drive.step(false, now);  // the DGX's side at its power-up state: it starts from stop when it takes over
       const bool valid = rf.fresh(now) && !drive.estopped(now);  // X: stopped until ESTOP_HOLD_MS after the last
       const bool rest = rf.radio(now) && at_rest(rf.raw) && frame_still(rf.frame);
-      if (gate.update(valid, rest, now)) memcpy(f, rf.frame, autot::kFrameLen);
-      else autot::build((uint16_t)autot::kCentre, (uint16_t)autot::kCentre, 0x00, autot::kLinkLost, f);  // radio lost
+      if (gate.update(valid, rest, now)) {
+        memcpy(f, rf.frame, autot::kFrameLen);
+        limit_remote(f, now, dt);
+      } else {
+        autot::build((uint16_t)autot::kCentre, (uint16_t)autot::kCentre, 0x00, autot::kLinkLost, f);  // radio lost
+        rgov.reset();
+      }
     }
+    if (s == kDgx) rgov.reset();
     memcpy(sent, f, autot::kFrameLen);
+  }
+
+  // The sticks' speed limit on the remote's frame (D or R): its throttle no higher than the ceiling, the frame's CRCs
+  // made again. The speed is the DGX's M (it keeps sending it while the remote drives); none: no km/h limit.
+  void limit_remote(uint8_t f[autot::kFrameLen], uint32_t now, uint32_t dt)
+  {
+    const bool driving = f[12] == autot::kLinkOk && (f[10] == autot::kGearD || f[10] == autot::kGearR);
+    const int32_t thr = driving ? (int32_t)ch16(f, 8) - autot::kCentre : 0;
+    rgov.update(thr > 0 ? (float)thr / autot::kPerPct : 0.0f, drive.speed, drive.fresh(now), dt);
+    const int32_t cap = (int32_t)(rgov.cap * autot::kPerPct + 0.5f);
+    if (thr > cap) {
+      const uint16_t v = (uint16_t)(autot::kCentre + cap);
+      f[8] = (uint8_t)(v >> 8);
+      f[9] = (uint8_t)(v & 0xFF);
+      f[1] = autot::crc8(f + 2, 11);
+      f[14] = autot::crc8(f, 14);
+    }
   }
 
   // The ST line (no line end): auto_teensy*.cpp's, with the remote in the old remote firmware's keys.
@@ -854,10 +928,13 @@ struct Front
     const int tail = drive.status_tail(buf + len, n - len);  // the SAFE build's own keys (none in the other)
     if (tail > 0) len += tail;
     if (len >= n) return len;
-    const int more = snprintf(buf + len, n - len, " src=%s eth=%d rfage=%lu rfpk=%lu rfbad=%lu rfst=%s rfhost=%d",
+    // vmax: the sticks' speed limit, km/h; gcap: its throttle ceiling now, % (the DGX's T, or the remote's)
+    const int more = snprintf(buf + len, n - len,
+                              " src=%s eth=%d rfage=%lu rfpk=%lu rfbad=%lu rfst=%s rfhost=%d vmax=%.0f gcap=%d",
                               dgx ? "DGX" : "RF", eth ? 1 : 0, (unsigned long)(rfage > 99999 ? 99999 : rfage),
                               (unsigned long)rf.packets, (unsigned long)rf.bad, known ? rf.state_name() : "-",
-                              known && (rf.flags & kFlagHost) ? 1 : 0);
+                              known && (rf.flags & kFlagHost) ? 1 : 0, autot::MANUAL_MAX_KMH,
+                              (int)((dgx ? drive.gov.cap : rgov.cap) + 0.5f));
     return more > 0 ? len + more : len;
   }
 };

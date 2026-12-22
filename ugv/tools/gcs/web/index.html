@@ -68,6 +68,8 @@
   <symbol id="i-far" viewBox="0 0 24 24"><path d="M2.5 19.5 9 9l3.6 5.8 2.2-3.3 6.7 8z"/><circle cx="17.5" cy="5.5" r="1.8"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 40 40"><path d="M20 3.5 32.5 34 20 26.8 7.5 34z" fill="#2ee6a6" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></symbol>
   <!-- DRONE mode (drone.js): the drone cockpit's symbols; drone 1 blue, drone 2 pink on the map (the UGV green) -->
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.6 8.4-2.2 5-5 2.2 2.2-5z"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M15.5 4.5 20 9l-9.5 9.5H6L3.5 16z"/><path d="M10 9.5 14.5 14"/><path d="M12 19.5h8.5"/></symbol>
   <symbol id="i-arrow2" viewBox="0 0 40 40"><path d="M20 3.5 32.5 34 20 26.8 7.5 34z" fill="#4da3ff" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></symbol>
   <symbol id="i-arrow3" viewBox="0 0 40 40"><path d="M20 3.5 32.5 34 20 26.8 7.5 34z" fill="#ff7eb6" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/></symbol>
   <symbol id="i-drone" viewBox="0 0 24 24"><path d="M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8"/><circle cx="6.2" cy="6.2" r="3.2"/><circle cx="17.8" cy="6.2" r="3.2"/><circle cx="6.2" cy="17.8" r="3.2"/><circle cx="17.8" cy="17.8" r="3.2"/><rect x="9.8" y="9.8" width="4.4" height="4.4" rx="1.2"/></symbol>
@@ -99,6 +101,11 @@
 
   <header id="toolbar">
     <div class="brand glass"><svg><use href="#i-logo"/></svg><div><b>PINDAD</b><span>UGV · GCS</span></div></div>
+    <!-- D / S (2026-12-17): this console the driver (one at a time), or a subscriber that only watches; S at every start -->
+    <div class="seg glass bigseg roleseg" id="role" title="D: this console drives (one console at a time). S: it only watches.">
+      <button data-v="D" title="Driver: this console drives, while no other console does">D</button>
+      <button data-v="S" class="on" title="Subscriber: this console only watches">S</button>
+    </div>
     <button class="pill glass" id="pill-state" title="Who drives, and why"><i class="dot" id="state-dot"></i><span id="state-text">Starting…</span><svg class="i sm chev"><use href="#i-down"/></svg></button>
     <div class="seg glass bigseg netseg" id="net">
       <button data-v="4g" title="4G: this console drives over the vehicle's 4G (the green dot: its internet link now)"><svg class="i sm"><use href="#i-cell"/></svg>4G<i class="up"></i></button>
@@ -166,6 +173,7 @@
       <div><h3 id="ms-title">-</h3><p id="ms-text">-</p></div>
       <button class="cf-x" id="ms-x" title="Close"><svg class="i sm"><use href="#i-close"/></svg></button></div>
     <div class="kvrows">
+      <div><span>Driver (D)</span><b id="ms-driver">-</b></div>
       <div><span>Drive Teensy</span><b id="ms-teensy">-</b></div>
       <div><span>Remote radio</span><b id="ms-radio">-</b></div>
       <div><span>Speed cap</span><b id="ms-cap">-</b></div>
@@ -208,6 +216,7 @@
     <button class="glass" id="mt-fit" title="Show the whole route"><svg class="i"><use href="#i-fit"/></svg></button>
     <button class="glass" id="mt-layer" title="Satellite / streets"><svg class="i"><use href="#i-layers"/></svg></button>
     <button class="glass" id="mt-search" title="Search a place"><svg class="i"><use href="#i-search"/></svg></button>
+    <button class="glass" id="mt-clear" title="Clear the path driven (the trail) from the map: it draws again from here. The vehicle keeps its own for Home."><svg class="i"><use href="#i-eraser"/></svg></button>
   </div>
 
   <!-- DRONE, right edge: the drone's camera (photo, video, gimbal), as on its remote -->
@@ -266,6 +275,10 @@
       <img id="d2img" alt=""><video id="d2rtc" muted autoplay playsinline disablepictureinpicture></video>
       <div class="nosig" id="v2-none"><svg class="i"><use href="#i-novideo"/></svg><b id="v2-why">NO SIGNAL</b></div>
       <div class="tag"><svg class="i"><use href="#i-video"/></svg><span id="v2-name">REAR</span></div><div class="swap"><svg class="i"><use href="#i-camswitch"/></svg></div></div>
+    <!-- the third small window (Settings: Camera windows 3): the next camera not already shown -->
+    <div id="pip3" class="pipx" title="A camera. Tap: show it as the camera"><img id="v3img" alt=""><video id="v3rtc" muted autoplay playsinline disablepictureinpicture></video>
+      <div class="nosig" id="v3-none"><svg class="i"><use href="#i-novideo"/></svg><b id="v3-why">NO SIGNAL</b></div>
+      <div class="tag"><svg class="i"><use href="#i-video"/></svg><span id="v3-name">ZOOM</span></div><div class="swap"><svg class="i"><use href="#i-camswitch"/></svg></div></div>
     <div class="tgroup glass">
       <div class="tele"><label id="t3-l">STEER</label><div class="v num"><span id="t3">-</span><u id="t3-u">%</u></div></div>
       <div class="tele"><label id="t4-l">CAP</label><div class="v num"><span id="t4">-</span><u id="t4-u">%</u></div></div>
@@ -282,6 +295,7 @@
       <button class="glass" id="pt-fit" title="Show the whole route"><svg class="i sm"><use href="#i-fit"/></svg></button>
       <button class="glass" id="pt-layer" title="Satellite / streets"><svg class="i sm"><use href="#i-layers"/></svg></button>
       <button class="glass" id="pt-kml" title="Load the points from a KML file (Google Earth, My Maps, a route the vehicle saved)"><svg class="i sm"><use href="#i-kml"/></svg></button>
+      <button class="glass" id="pt-trail" title="Clear the path driven (the trail) from the map: it draws again from here. The vehicle keeps its own for Home."><svg class="i sm"><use href="#i-eraser"/></svg></button>
       <input type="file" id="kml-file" accept=".kml,application/vnd.google-earth.kml+xml,application/xml,text/xml" hidden>
     </div>
     <div class="steppers">
@@ -296,9 +310,25 @@
     <div class="pnums num"><div><label id="pn1-l">TO GO</label><b id="pn1">-</b></div><div><label id="pn2-l">WAYPOINT</label><b id="pn2">-</b></div>
       <div><label id="pn3-l">ON</label><b id="pn3">-</b></div><div><label id="pn4-l">ETA</label><b id="pn4">-</b></div></div>
     <div class="mstatus" id="p-status"><span id="p-msg"></span><div class="bar" id="p-bar"><i></i></div></div>
+    <!-- the heading calibration: required before Start (2026-12-17) -->
+    <div class="hcrow" id="p-hcal"><svg class="i sm"><use href="#i-compass"/></svg><span id="p-hcal-t">Heading not calibrated</span>
+      <button class="btn" id="p-hcal-b">Calibrate</button></div>
     <div class="pbtns">
       <button class="btn" id="p-plan"><svg class="i sm"><use href="#i-route"/></svg>Plan route</button>
       <button class="btn primary" id="p-start"><svg class="i sm"><use href="#i-flag"/></svg>Start mission</button>
+    </div>
+  </section>
+
+  <!-- AUTONOMOUS: the heading calibration (2026-12-17): the amber arrow on the map, turned to where the UGV points -->
+  <section id="hcal">
+    <div class="ph"><h3><span class="long">CALIBRATE </span>HEADING</h3><span id="hc-state" class="pstate">-</span><button class="phide" id="hc-x" title="Close"><svg class="i sm"><use href="#i-close"/></svg></button></div>
+    <p class="hint" id="hc-hint">Turn the <b class="amb">amber arrow</b> to where the UGV's front really points: drag round the circle, or tap a spot straight ahead of it on the map. The camera window shows its front.</p>
+    <div class="hcnums num"><div><label>SET</label><b id="hc-set">-</b></div><div><label>COMPASS</label><b id="hc-now">-</b></div><div><label>OFF BY</label><b id="hc-off">-</b></div></div>
+    <div class="hcfine"><button data-d="-5">−5°</button><button data-d="-1">−1°</button><button id="hc-reset" title="The arrow back to the compass's heading">compass</button><button data-d="1">+1°</button><button data-d="5">+5°</button></div>
+    <div class="mstatus show" id="hc-status"><span id="hc-msg"></span></div>
+    <div class="pbtns">
+      <button class="btn" id="hc-cancel">Cancel</button>
+      <button class="btn primary" id="hc-apply"><svg class="i sm"><use href="#i-compass"/></svg><span>Calibrate</span></button>
     </div>
   </section>
 
@@ -404,13 +434,14 @@
     <div class="sect"><h4>TELEOPERATION</h4>
       <div class="item"><div>Show the sticks<small>D and R: left stick throttle (up only), right stick steering. N (pivot): left stick which way it turns, right stick how fast. Keys: W throttle, A D steer, Q E pivot, 1 2 3 = D N R.</small></div><button class="toggle" data-key="sticks"></button></div>
       <div class="item"><div>Video as H.264<small>The IP cameras straight from the vehicle (WebRTC, video_relay.sh there): smoother, less data, and not in the way of the controls. Where it cannot play (this desktop window), on a slow link, or if it fails: JPEG.</small></div><button class="toggle" data-key="rtc"></button></div>
-      <div class="item"><div>Throttle scale<small>Full throttle (or rotation speed) on the screen = this much stick. The vehicle's own speed cap comes on top.</small></div>
+      <div class="item"><div>Throttle scale<small>Full stick on the screen = this much throttle (in N: pivot power). The drive firmware's caps come on top (auto_rf_teensy: none).</small></div>
         <div class="seg" id="set-scale"><button data-v="0.2">20%</button><button data-v="0.3">30%</button><button data-v="0.6">60%</button><button data-v="1">100%</button></div></div>
     </div>
     <div class="sect"><h4>CAMERA</h4>
       <div class="item col"><div>Source<small>Front, Rear, Zoom: the vehicle's IP cameras (Front is the CCTV on the rear hoop), decoded on the DGX, each one only while it is shown. Zoom's lens: hold the buttons on the right, or + − (zoom), 0 (all the way out), [ ] (focus near / far), or the mouse wheel over the picture. IMX900: the autonomy camera. Risk: SAM 3.1's terrain risk on it (only here, not with the camera buttons).</small></div>
         <div class="seg" id="set-cam"><button data-v="front">Front</button><button data-v="rear">Rear</button><button data-v="zoom">Zoom</button><button data-v="imx900">IMX900</button><button data-v="risk">Risk</button></div></div>
-      <div class="item"><div>Rear camera window<small>The second small window at the bottom: the rear camera (the front one while the rear one is shown big). Tap it to show that camera. It slows down before the big picture does, and stops on a link slower than 1 s.</small></div><button class="toggle" data-key="rear"></button></div>
+      <div class="item"><div>Camera windows<small>How many cameras stream at once. 1: the big picture only, the map in the small window (the lightest on the link). 2: + the rear camera in a small window (the front one while the rear one is big). 3: + one more (the zoom camera). Tap a small window to show its camera big.</small></div>
+        <div class="seg" id="set-camwin"><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button></div></div>
       <div class="item col"><div>IMX900 camera topic<small>sensor_msgs/CompressedImage over rosbridge.</small></div><input id="set-topic" type="text" spellcheck="false"></div>
     </div>
     <div class="sect"><h4>MAP</h4>

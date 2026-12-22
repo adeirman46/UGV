@@ -100,11 +100,40 @@ normal / sport as its remote sets them, the link, the bridge, the video). The to
 satellites, battery, its remote's battery, flight time, and the drone link's round trip. The bottom row: ALT,
 DIST, H.SPD, V.SPD (on a phone under the heading tape).
 
-**The rear camera window.** Beside that small window, a second one always shows a camera: the **rear** one, or
-the front one while the rear one is the big picture. A tap makes it the camera shown (as the camera buttons do), so
-two taps swap front and rear. It gives way to the big picture and to the sticks: H.264 when the phone plays it and
-the link is good, else a JPEG every 0.5-2 s, and nothing on a link slower than 1 s ("SLOW LINK · PAUSED"). The
-settings (Camera, Rear camera window) turn it off.
+**Camera windows** (Settings › Camera, since 2026-12-16): how many cameras stream at once. **1**, the default: the
+big picture only, the map in the small window (the lightest on the link: with the rear window on all the time the
+console lagged). **2**: + a small window with the **rear** camera (the front one while the rear one is big). **3**: +
+one more (the zoom camera, or the next one not already shown; beside an open mission panel on a phone or tablet
+there is room for two). A tap on a small window shows its camera big. Each gives way to the big picture and to the
+sticks: H.264 when the phone plays it and the link is good, else a JPEG every 0.5-2 s, and nothing on a link slower
+than 1 s ("SLOW LINK · PAUSED"); a window that is not shown streams nothing.
+
+**Heading calibration** (AUTONOMOUS, required before the vehicle drives itself; since 2026-12-17). Until it is done,
+an amber **CALIBRATE** sits under the UGV on the map, a warning under the heading tape says so (tap it), Start has an
+amber `!`, and the mission panel's Heading row has a **Calibrate** button; Start, Resume and Home open the calibration
+instead of starting. It shows a ring round the UGV (the map moves to put the UGV in the space left of the card; the
+camera window stays, to see where the front points): the **amber arrow** is what the operator sets, the green mark
+what the compass reads now. Turn the arrow to where the UGV's front really points: drag round the ring, or tap a spot
+straight ahead of the UGV on the map (a road it faces, say), then −5° −1° +1° +5°, or **compass** (back to the
+compass's own). **Calibrate** sends that true heading on `/ugv/fcu/mag_cal_yaw`: `ugv_fcu` calibrates the V6X's
+compass to it (PX4's fixed-heading calibration: needs a GPS fix and the V6X disarmed), and the mission node checks
+that the heading then reads it (within 10° for 1.5 s, within 30 s). DONE closes the card; FAILED says why (the V6X's
+own words, such as "GPS required for mag quick cal", or "the compass still reads 157°, not 108°") and Try again.
+Refused while a mission runs, during an override, or with the UGV moving. It lasts until the vehicle's stack
+restarts (`heading_cal_valid_s` in `mission.yaml` to make it shorter); the small compass under the UGV does it again.
+The vehicle itself refuses start, resume and rth without it (`require_heading_cal`), so a console with an older APK
+cannot skip it. With an older mission node (no `heading_cal` in its status) this console checks the heading itself
+and keeps that for 6 hours.
+
+**Clear the trail** (the eraser among the map buttons; in AUTONOMOUS on a phone, among the mission panel's tools):
+the path driven goes from the map and draws again from there, from the vehicle's position (kept across a reload).
+On this console only: the vehicle keeps its whole trail, and Home still drives back along it. In DRONE mode the
+drone's trail goes as well.
+
+**The remote over Ethernet** (`auto_rf_teensy*.cpp` on the drive Teensy): "Remote radio lost" says why, from what the
+front Teensy reports (ugv_drive passes it on as `teensy.rf`): no Ethernet link at the front, no packets from the rear
+Teensy at the front, or the rear Teensy hears no TX16S; the status sheet's Remote radio row shows the link, the
+packets and the rear Teensy's state.
 
 **The horn.** Two see-through red circles, one by each stick (beside each on its inner side on a phone or
 tablet, above each on a desktop): it sounds only while **both** are held, two thumbs, so a stray touch does not
@@ -125,8 +154,29 @@ the heading tape: the camera node on the vehicle predates this, restart `ipcams.
 
 **Safety.** The remote is always the safety pilot. The vehicle hands the drive to this console (or to autonomy) only
 while the remote is on, its gear switch at N and its sticks at rest, and takes it back the moment one moves.
-`Space` is E-STOP anywhere in the window; releasing it is slide-to-confirm and leaves the remote in control.
+`Space` is E-STOP anywhere in the window; releasing it is slide-to-confirm, and the vehicle then holds.
 Teleoperation commands (`/ugv/drive/sticks`) go out at 10 Hz, zeros included: if they stop, the vehicle stops.
+
+**Several consoles at once: D (driver) and S (subscriber)** (a phone and a tablet, say; since 2026-12-17). The
+switch at the top left. **Every console starts as S**: it shows the cameras, the map, the readouts and, in
+TELEOPERATION, the driver's sticks live (dimmed), and sends nothing that moves the vehicle: no sticks, modes,
+missions or route points, horn, zoom lens, 4G / Starlink switch, heading calibration or drone commands (a tap says
+why). Its TELEOPERATION / AUTONOMOUS / DRONE buttons change only its own view, without asking. **D** asks the vehicle
+to make this console the driver: granted only while no other console is (the amber dot on D: one is; the status
+sheet's "Driver (D)" row and the "S · watching" chip name it). The driver says it is there every second; it stops
+being the driver when its operator taps **S** (in TELEOPERATION, after a slide: the vehicle holds; a mission in AUTO
+goes on), or after 5 s without a word from it (its link dropped, the app closed: in MANUAL the vehicle holds). Then
+any S can be D. If the vehicle gave the drive to another console meanwhile, this one says so and is S again. The
+vehicle enforces it (`ugv_drive/driver_lock.py`, `require_driver` in `drive.yaml`): it takes sticks only from the
+driver (their `src`), MANUAL only while there is one, and the mission node takes commands only from it, so an older
+app on another device cannot drive or change the mission either. With a drive node from before, the consoles keep it
+among themselves (each other's beats on `/ugv/drive/driver`).
+- **The E-STOP**: any console presses it, S as well; only the driver releases it (slide). It goes out until the
+  vehicle's state shows it, then no more (the drive node holds it until a release). Every console follows the
+  vehicle's E-STOP: pressed on one, all show E-STOP ON; released by the driver, it is off on all. Before this, a console sent E-STOP every 0.5 s for as long as it was on:
+  a phone left with its E-STOP on kept the vehicle locked for every other console, every mode refused. An older app
+  that still does it is named in a message.
+- Update the app on every device: an older app still sends zeros, and its E-STOP, the old way.
 The topics: [docs/missions.md](../../../docs/missions.md#topics).
 
 **Multitouch (phone, tablet).** Every control works while a thumb holds a stick: both sticks at once, and the gear

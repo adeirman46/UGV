@@ -55,6 +55,12 @@ mission_node:
     heading_source: compass              # compass: the V6X's (the user's, trusted); track: GPS fixes laid against
                                          # the LiDAR odometry, no compass. The track always runs as a cross-check:
     heading_disagree_deg: 30.0           # compass vs track further apart than this: a warning, no turning on the spot
+    require_heading_cal: true            # start / resume / rth refused until the operator's heading calibration held
+                                         # (the console: AUTONOMOUS, Calibrate; mag_cal.sh): compass heading only
+    heading_cal_tol_deg: 10.0            # the compass must then read the heading set, this close,
+    heading_cal_hold_s: 1.5              # for this long,
+    heading_cal_timeout_s: 30.0          # within this long, or the calibration failed
+    heading_cal_valid_s: 0.0             # 0: good until the stack restarts (a power-up); else this many seconds
     track_min_m: 8.0                     # driven this far (straight-ish) before the track gives the heading
     track_keep_m: 60.0                   # the heading from the last this-many metres
     learn_max_m: 25.0                    # no heading yet: drives straight ahead at most this far to learn it

@@ -45,6 +45,11 @@ drive_node:
 
     cmd_vel_timeout_s: 0.5
     manual_timeout_s: 0.5
+    # One console drives (2026-12-17): D (driver) or S (subscriber). The sticks only from the driver, MANUAL only
+    # while there is one; silent this long (its link dropped, the app closed) and it is no longer the driver (in
+    # MANUAL the vehicle holds). false: any console's sticks, as before.
+    require_driver: true
+    driver_timeout_s: 5.0
     engage_timeout_s: 3.0         # how long "H 1" is retried after a mode request
     status_timeout_s: 1.0
     odom_timeout_s: 0.5

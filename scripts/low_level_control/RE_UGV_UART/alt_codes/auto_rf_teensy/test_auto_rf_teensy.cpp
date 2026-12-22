@@ -7,4 +7,5 @@
 #define FIRMWARE "../auto_rf_teensy/auto_rf_teensy.cpp"
 #define REAR "../sbus_to_ethernet/sbus_to_ethernet.cpp"
 #define NAME "auto_rf_teensy"
+#define STICKS_FULL  // the console's sticks: full throttle and pivot power (MANUAL_MAX_PCT, ROT_SPEED_MAX_PCT 100)
 #include "../auto_rf_teensy_safe/test_auto_rf_teensy_safe.cpp"

@@ -945,6 +945,21 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
 #pip2 .swap { position: absolute; right: 5px; top: 5px; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
   background: rgba(0, 0, 0, .5); pointer-events: none; }
 #pip2 .swap svg { width: 13px; height: 13px; }
+#pip3 { position: relative; flex: none; width: var(--pip-w); height: var(--pip-h); border-radius: 14px; overflow: hidden; cursor: pointer;
+  border: 1.5px solid rgba(255, 255, 255, .6); box-shadow: var(--shadow); background: #070b11; }
+#pip3 img, #pip3 video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+#pip3 video { display: none; } #pip3 video.on { display: block; }
+#pip3 img:not([src]) { display: none; }
+#pip3 .nosig { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  color: var(--faint); pointer-events: none; }
+#pip3 .nosig svg { width: 20px; height: 20px; stroke-width: 1.5; }
+#pip3 .nosig b { font-size: 8px; letter-spacing: .14em; font-weight: 850; }
+#pip3 .tag { position: absolute; left: 7px; bottom: 5px; display: flex; align-items: center; gap: 4px; font-size: 8.5px; font-weight: 850;
+  letter-spacing: .14em; text-shadow: 0 1px 3px #000; pointer-events: none; }
+#pip3 .tag svg { width: 12px; height: 12px; }
+#pip3 .swap { position: absolute; right: 5px; top: 5px; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center;
+  background: rgba(0, 0, 0, .5); pointer-events: none; }
+#pip3 .swap svg { width: 13px; height: 13px; }
 .no-rear #pip2 { display: none; }
 
 /* the bottom row fits a 1280-1500 px desktop with both windows and both sticks */
@@ -1116,7 +1131,7 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
 .mode-drone #camtools button[data-v=drone] { display: flex; }
 .mode-drone #mt-search { display: grid; }
 .mode-drone #dset { display: block; }
-#app.mode-drone.no-rear #pip2 { display: block; }                    /* the drone's or the UGV's camera, always */
+/* (DRONE follows Settings › Camera windows too: with 1, no second window; the drone's or the UGV's camera is big) */
 
 /* the big picture: the drone's camera (with its horizon), or the UGV's; the other one in the second small window */
 #app.mode-drone.drone-big #videowrap #video, #app.mode-drone.drone-big #videowrap #vrtc { display: none; }
@@ -1298,3 +1313,163 @@ html, body { font-family: "Inter", "Ubuntu Sans", "Roboto", system-ui, -apple-sy
   #dhud { gap: 8px; }
 }
 #novideo .nv small { max-width: min(560px, 72vw); text-align: center; line-height: 1.45; }
+
+/* ======================================================================================================
+   Dec 16 2026: Settings › Camera windows: 1 (default: the big camera, the map small), 2 (+ the rear one), 3 (+ one
+   more). Only those shown stream ("after the rear window it got very laggy").
+   ====================================================================================================== */
+#pip3 { display: none; }
+#app.camwin-3:not(.mode-drone) #pip3 { display: block; }
+.mode-drone #pip3 { display: none !important; }
+/* three small windows: a little smaller, so the bottom row still fits between the sticks */
+@media (max-width: 1500px) { #app.camwin-3:not(.mode-drone) { --pip-w: 168px; --pip-h: 95px; } }
+@media (max-width: 1500px) and (min-height: 521px) { #app.camwin-3:not(.mode-drone) .tele { min-width: 66px; } }
+@media (max-width: 1366px) and (min-height: 521px) { #app.camwin-3:not(.mode-drone) .tgroup { display: none; } }
+@media (max-height: 520px) { #app.camwin-3:not(.mode-drone) { --pip-w: 124px; --pip-h: 70px; } #pip3 { border-radius: 11px; } }
+@media (max-height: 520px) and (max-width: 879px) { #app.camwin-3:not(.mode-drone) { --pip-w: 112px; --pip-h: 63px; } }
+@media (max-height: 520px) { .mode-auto.sticks-on:not(.plan-hidden).camwin-3 { --pip-w: 96px; --pip-h: 54px; } }
+@media (max-height: 520px) and (max-width: 879px) { .mode-auto.sticks-on:not(.plan-hidden).camwin-3 #pip3 { display: none; } }
+/* no room for a third window beside an open mission panel on a phone or a tablet: two there */
+@media (max-height: 520px), (pointer: coarse) { .mode-auto.sticks-on:not(.plan-hidden).camwin-3 #pip3 { display: none !important; } }
+/* ... and there the two windows keep the sizes they have without the third (higher specificity than the above) */
+@media (max-height: 520px) { #app.mode-auto.sticks-on:not(.plan-hidden).camwin-3 { --pip-w: 120px; --pip-h: 68px; } }
+@media (max-height: 520px) and (max-width: 879px) { #app.mode-auto.sticks-on:not(.plan-hidden).camwin-3 { --pip-w: 104px; --pip-h: 58px; } }
+@media (max-height: 520px) and (max-width: 790px) { #app.mode-auto.sticks-on:not(.plan-hidden).camwin-3 { --pip-w: 96px; --pip-h: 54px; } }
+
+/* the map's Clear (the trail): in the map buttons; in AUTONOMOUS on a phone in the mission panel's tools (the map
+   buttons' column meets the MISSION tab there), and in DRONE on a phone the map's search goes (PLAN has its own) */
+@media (max-height: 520px) {
+  .mode-auto #mt-clear { display: none; }
+  #app.mode-drone #mt-search { display: none; }
+  .ptools { gap: 4px; } .ptools button { width: 30px; }
+}
+/* short phones (360-380 px high): the map buttons a little smaller, so four of them clear the right stick */
+@media (max-height: 380px) { .tools button { width: 34px; height: 34px; border-radius: 10px; } #maptools { gap: 4px; } }
+
+/* ---------- the heading calibration (2026-12-17): required before AUTONOMOUS drives ----------
+   The card where the mission panel is; the ring round the UGV on the map (an amber arrow: what the operator sets; a
+   green mark: what the compass reads); a CALIBRATE chip under the UGV until it is done. While the ring is open the
+   sticks, the actions and the bottom readouts make room: the UGV stands still meanwhile (no mission running). */
+#hcal { position: absolute; right: var(--r); top: calc(var(--t) + 56px); width: var(--panel, 300px); max-height: calc(100% - var(--t) - 56px - var(--b));
+  overflow-y: auto; z-index: 26; display: none; flex-direction: column; gap: 8px; padding: 12px 13px; border-radius: 18px;
+  background: var(--glass-strong); border: 1px solid rgba(255, 181, 71, .45); box-shadow: var(--shadow); }
+.hcal-on #hcal { display: flex; animation: slide-in .3s cubic-bezier(.2, .8, .2, 1) both; }
+#hcal .hint { margin: 0; }
+#hcal .amb { color: #ffb547; }
+#hcal .ph h3 { letter-spacing: .09em; white-space: nowrap; }
+#hcal .ph h3 span { font: inherit; color: inherit; letter-spacing: inherit; }
+.hcnums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.hcnums div { display: flex; flex-direction: column; padding: 5px 7px; border-radius: 9px; background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); }
+.hcnums label { font-size: 7.5px; letter-spacing: .12em; color: var(--faint); font-weight: 850; }
+.hcnums b { font-size: 15px; font-weight: 800; white-space: nowrap; }
+.hcnums div:first-child b { color: #ffb547; }
+.hcnums div:nth-child(2) b { color: var(--accent); }
+.hcfine { display: flex; gap: 4px; }
+.hcfine button { flex: 1; height: 30px; border-radius: 9px; font-size: 11px; font-weight: 800; background: rgba(255, 255, 255, .06);
+  border: 1px solid var(--stroke); color: var(--text); }
+.hcfine button:active { transform: scale(.95); }
+.hcfine button.off, #hc-apply.off { opacity: .4; pointer-events: none; }
+#hcal .mstatus.busy { background: rgba(255, 181, 71, .1); border-color: rgba(255, 181, 71, .45); }
+.hcal-on #plan, .hcal-on #plan-tab, .hcal-on #flytools, .hcal-on #bottom .tgroup, .hcal-on .stick, .hcal-on .gearsw, .hcal-on .horn,
+.hcal-on #pip2, .hcal-on #pip3, .hcal-on #warnings, .hcal-on #zoompad, .hcal-on #dhud, .hcal-on #maptools { display: none !important; }
+
+.hcal-ring svg { width: 100%; height: 100%; display: block; pointer-events: auto; touch-action: none; cursor: grab; clip-path: circle(50%); }
+.hcal-ring svg.drag { cursor: grabbing; }
+.hcal-ring .band { fill: rgba(6, 10, 16, .12); stroke: rgba(6, 10, 16, .58); stroke-width: 29; }
+.hcal-ring .edge { fill: none; stroke: rgba(255, 255, 255, .45); stroke-width: 1.1; }
+.hcal-ring .ticks line { stroke: rgba(255, 255, 255, .7); stroke-width: 1.4; }
+.hcal-ring text { fill: #fff; font-size: 11px; font-weight: 850; text-anchor: middle; }
+.hcal-ring text.n { fill: #ff7b7b; }
+.hcal-ring .now path { fill: #2ee6a6; stroke: #03140d; stroke-width: 1; }
+.hcal-ring .set line { stroke: #ffb547; stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 1 6.5; }
+.hcal-ring .set circle { fill: #ffb547; stroke: #fff; stroke-width: 2.4; }
+.hcal-ring .set .hd { fill: #2b1a00; }
+.hcal-ring .gone { display: none; }
+.hcal-ring.sent .set { opacity: .55; }
+.hcal-ring.sent svg { cursor: default; }
+
+.hcal-chip { height: 30px; min-width: 30px; padding: 0 11px 0 8px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
+  gap: 5px; background: rgba(8, 12, 18, .82); border: 1px solid rgba(46, 230, 166, .55); color: var(--accent);
+  font-size: 11px; font-weight: 850; letter-spacing: .06em; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); cursor: pointer; white-space: nowrap; }
+.hcal-chip svg.i { width: 17px; height: 17px; }
+.hcal-chip:not(.need) { width: 30px; padding: 0; }
+.hcal-chip.need { background: linear-gradient(155deg, #ffd27a, #f59f00); color: #2b1a00; border-color: transparent; animation: hc-pulse 1.6s ease-in-out infinite; }
+@keyframes hc-pulse { 50% { box-shadow: 0 0 0 7px rgba(255, 181, 71, .25), 0 2px 10px rgba(0, 0, 0, .5); } }
+
+/* the mission panel's row, and Start while it would be refused */
+.hcrow { display: flex; align-items: center; gap: 7px; padding: 5px 6px 5px 9px; border-radius: 10px; font-size: 10.5px; font-weight: 750;
+  background: rgba(255, 255, 255, .05); border: 1px solid var(--stroke); color: var(--muted); }
+.hcrow > span { flex: 1; min-width: 0; line-height: 1.3; }
+.hcrow .btn { height: 28px; padding: 0 10px; font-size: 11px; border-radius: 9px; flex: none; }
+.hcrow.warn { background: rgba(255, 181, 71, .1); border-color: rgba(255, 181, 71, .45); color: #ffd9a0; }
+.hcrow.warn svg { color: #ffb547; }
+.hcrow.ok svg { color: var(--accent); }
+.act .c { position: relative; }
+.act.need-cal .c::after { content: '!'; position: absolute; top: -3px; right: -3px; width: 16px; height: 16px; border-radius: 50%;
+  background: #ffb547; color: #2b1a00; font-size: 11px; font-weight: 900; line-height: 16px; text-align: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .6); }
+#p-start.need-cal { box-shadow: inset 0 0 0 2px #ffb547; }
+#warnings .chip.act-hcal { pointer-events: auto; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+@media (max-height: 520px) {
+  #hcal { top: calc(var(--t) + 44px); max-height: calc(100% - var(--t) - 44px - var(--b)); padding: 9px 10px; gap: 6px; border-radius: 14px; }
+  #hcal .ph h3 { font-size: 11px; letter-spacing: .1em; } #hcal .ph h3 .long { display: none; }
+  .hcal-on #tape { left: calc((100% - var(--panel) - 24px) / 2); }     /* centred left of the card, as with the panel */
+  #hcal .hint { font-size: 10px; line-height: 1.32; }
+  .hcnums b { font-size: 13.5px; }
+  .hcfine button { height: 28px; }
+  #hcal .pbtns .btn { height: 34px; font-size: 11px; }
+  .hcrow { padding: 3px 4px 3px 7px; font-size: 9.5px; }
+  .hcrow .btn { height: 26px; }
+}
+@media (max-height: 380px) { #hcal .hint { display: none; } }
+
+/* ---------- D (driver) / S (subscriber) (2026-12-17): one console drives, the others watch ----------
+   The switch at the top left; S at every start. A subscriber's controls that would move the vehicle are dimmed (a tap
+   says why), its sticks show the driver's live, the horn circles go. The amber dot on D: another console drives. */
+.roleseg { gap: 2px; }
+.roleseg button { width: 38px; padding: 0 !important; display: grid; place-items: center; font-size: 14px !important; font-weight: 900;
+  letter-spacing: 0 !important; }
+.roleseg button[data-v=D].on { background: linear-gradient(155deg, #4dfcc0, var(--accent-2)); color: var(--accent-ink); }
+.roleseg button[data-v=S].on { background: rgba(77, 163, 255, .28); color: #d6eaff; }
+.roleseg button.taken { position: relative; color: #ffcf8a; }
+.roleseg button.taken::after { content: ''; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%;
+  background: #ffb547; box-shadow: 0 0 0 2px rgba(0, 0, 0, .4); }
+.roleseg button.asking { animation: role-ask .8s ease-in-out infinite; }
+@keyframes role-ask { 50% { background: rgba(46, 230, 166, .3); } }
+#warnings .chip.role-chip { background: rgba(8, 26, 52, .82); color: #cfe6ff; border-color: rgba(77, 163, 255, .5); }
+.role-s .horn { display: none !important; }
+.role-s #flytools .act:not(.dact), .role-s #flytools .dact, .role-s .pbtns .btn, .role-s #pt-undo, .role-s #pt-clear, .role-s #pt-kml,
+.role-s #p-hcal-b, .role-s .hcal-chip, .role-s #zoompad button { opacity: .42; }
+.role-s .hcal-chip.need { animation: none; }
+@media (max-height: 520px) {
+  .roleseg button { width: 30px; font-size: 13px !important; }
+  .roleseg button.taken::after { top: 3px; right: 3px; width: 6px; height: 6px; }
+}
+
+/* ======================================================================================================
+   Dec 22 2026: the toolbar fits any width, the E-STOP always whole on the screen. On tablets (1000-1400 px, taller
+   than a phone) the D / S switch and the DRONE parts pushed it off the right edge. app.js (fitToolbar) adds these
+   one after another (fit1, then fit1 + fit2, ...) until the E-STOP is inside: what matters least goes first.
+   ====================================================================================================== */
+#btn-estop { flex: none; }
+#toolbar.fit1 { gap: 5px; }
+#toolbar.fit1 .modeseg svg, #toolbar.fit1 .modeseg .long, #toolbar.fit1 #st-time { display: none; }
+#toolbar.fit1 .modeseg .short { display: inline; }
+#toolbar.fit1 .netseg svg { display: none; }
+#toolbar.fit2 .brand > div, #toolbar.fit2 #st-link, #toolbar.fit2 #st-gps small { display: none; }
+#toolbar.fit2 .brand { padding: 0 5px; }
+#toolbar.fit3 .brand { display: none; }
+#toolbar.fit3 #pill-state { flex: 0 1 auto; width: auto; min-width: 0; max-width: 150px; }
+#toolbar.fit3 .bigseg button { padding: 0 8px; }
+#toolbar.fit4 .netseg button[data-v=starlink] .t, #toolbar.fit4 .fleetseg button[data-i=swarm] .t,
+#toolbar.fit4 .netseg button[data-v="4g"] svg, #toolbar.fit4 #st-gps { display: none !important; }
+#toolbar.fit4 .netseg button[data-v=starlink] svg, #toolbar.fit4 .fleetseg button[data-i=swarm] svg { display: block !important; }
+#toolbar.fit4 .stat { padding: 0 6px; }
+#toolbar.fit5 #pill-state { max-width: 44px; }
+#toolbar.fit5 #pill-state span, #toolbar.fit5 #pill-state .chev, #toolbar.fit5 #st-drc, #toolbar.fit5 #st-dsat { display: none; }
+#toolbar.fit5 .estop { min-width: 84px; padding: 0 8px; }
+#toolbar.fit6 { gap: 4px; }
+#toolbar.fit6 #st-batt, #toolbar.fit6 #st-dtime, #toolbar.fit6 #btn-dplan span { display: none; }
+#toolbar.fit6 .bigseg button { padding: 0 6px; letter-spacing: .02em; }
+#toolbar.fit6 .estop { min-width: 72px; }
+#toolbar.fit7 .stats { display: none; }

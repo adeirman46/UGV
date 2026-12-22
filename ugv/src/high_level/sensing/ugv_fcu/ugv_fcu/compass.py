@@ -10,6 +10,9 @@ external one 100, and the V6X reboots once so the estimator starts on it (never 
 quick_cal(yaw): PX4's fixed-heading calibration (MAV_CMD_FIXED_MAG_CAL_YAW): the vehicle points at a KNOWN true
 heading, PX4 takes its GPS position, the world magnetic model there, and sets each magnetometer's offsets so it
 reads that heading. For a vehicle too big to turn through every orientation (QGC's usual calibration).
+on_cal(state, text) says how it went (fcu_node: /ugv/fcu/mag_cal, for the console and the mission's check,
+2026-12-17): "refused" (no V6X, armed, the V6X said no), "sent", "accepted", then the V6X's own word: "done" or
+"failed" (e.g. "GPS required for mag quick cal").
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ from ugv_fcu.px4_setup import decode, encode
 N_MAGS = 4
 MAV_CMD_FIXED_MAG_CAL_YAW = 42006
 MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN = 246
+MAV_RESULT = {1: "temporarily rejected (armed or busy)", 2: "denied", 3: "not supported", 4: "failed",
+              5: "in progress", 6: "cancelled"}
+CAL_ANSWER_S = 30.0          # the V6X's words count as the calibration's answer this long after it was sent
 BUS = {1: "I2C", 2: "SPI", 3: "CAN", 4: "SIM", 5: "serial", 6: "MAVLink"}
 NAMES = [f"CAL_MAG{i}_{k}" for i in range(N_MAGS) for k in ("ID", "PRIO", "ROT")] + ["EKF2_MAG_TYPE"]
 
@@ -72,8 +78,11 @@ def plan(values: Dict[str, Optional[float]]) -> Dict[str, int]:
 
 class Compasses:
     def __init__(self, link, log: Callable[[str], None] = print, prefer_external: bool = True,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 on_cal: Optional[Callable[[str, str], None]] = None) -> None:
         self.link, self._log, self.prefer_external, self.clock = link, log, prefer_external, clock
+        self._on_cal = on_cal or (lambda state, text: None)
+        self._cal_t = -1e9           # when the last fixed-heading calibration went out
         self.values: Dict[str, Optional[float]] = {}
         self.state = "waiting"           # waiting -> reading -> (setting) -> done
         self.summary = "not read yet"
@@ -122,10 +131,20 @@ class Compasses:
         elif t == "COMMAND_ACK" and msg.command == MAV_CMD_FIXED_MAG_CAL_YAW:
             ok = msg.result == 0
             self._log(f"compass calibration (fixed heading): {'ACCEPTED' if ok else f'refused, result {msg.result}'}")
+            if ok:
+                self._on_cal("accepted", "the V6X calibrates the compass")
+            else:
+                self._on_cal("refused", f"the V6X refused it: {MAV_RESULT.get(msg.result, f'result {msg.result}')}")
         elif t == "STATUSTEXT":
             text = msg.text.rstrip("\x00") if isinstance(msg.text, str) else str(msg.text)
-            if any(k in text.lower() for k in ("mag", "compass", "calibrat", "heading", "yaw", "interference")):
+            low = text.lower()
+            if any(k in low for k in ("mag", "compass", "calibrat", "heading", "yaw", "interference")):
                 self._log(f"V6X says: {text}")
+                if self.clock() - self._cal_t < CAL_ANSWER_S and ("mag" in low or "calibrat" in low):
+                    if any(k in low for k in ("fail", "required", "not valid", "reject", "denied")):
+                        self._on_cal("failed", text)
+                    elif any(k in low for k in ("done", "finished", "complete")):
+                        self._on_cal("done", text)
 
     def _read_done(self) -> None:
         self.summary = describe(self.values)
@@ -163,12 +182,20 @@ class Compasses:
         """PX4's fixed-heading magnetometer calibration at the vehicle's TRUE heading (deg from north)."""
         if self.link.conn is None or not self.link.target_system:
             self._log("compass calibration: no V6X")
+            self._on_cal("refused", "no V6X: ugv_fcu has no link to it")
             return False
         if self.link.armed:
             self._log("compass calibration: the V6X is ARMED: not now")
+            self._on_cal("refused", "the V6X is ARMED: disarm it first")
             return False
         self._log(f"compass calibration: offsets set so the heading reads {true_heading_deg:.1f} deg here "
                   f"(was: {self.summary})")
-        return self.link.send(lambda mav: mav.command_long_send(
+        sent = self.link.send(lambda mav: mav.command_long_send(
             self.link.target_system, self.link.target_component, MAV_CMD_FIXED_MAG_CAL_YAW, 0,
             float(true_heading_deg), 0, 0, 0, 0, 0, 0))
+        if sent is False:
+            self._on_cal("refused", "could not send it to the V6X")
+            return False
+        self._cal_t = self.clock()
+        self._on_cal("sent", f"sent to the V6X: {true_heading_deg % 360.0:.1f} deg")
+        return True

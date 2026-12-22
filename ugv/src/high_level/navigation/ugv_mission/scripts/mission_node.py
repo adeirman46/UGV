@@ -29,6 +29,8 @@ Commands (/ugv/mission/command, std_msgs/String, JSON):
     {"cmd": "rth"}                               back along the breadcrumb trail
     {"cmd": "set_home"} {"cmd": "clear"}
     {"cmd": "fetch_osm", "center": [lat, lon], "radius_m": 3000}   cache roads for offline use
+Each command carries the console's "src" (its id): while the drive node keeps a driver (/ugv/drive/state
+"driver_lock", ugv_drive/driver_lock.py, 2026-12-17) only the driver's (D) are taken, fetch_osm aside.
 
 Out:
     /ugv/mission/status    String JSON, 2 Hz: state, vehicle, progress, sub-goal
@@ -55,12 +57,13 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from sensor_msgs.msg import Imu, NavSatFix, PointCloud2
-from std_msgs.msg import Float32, String
+from std_msgs.msg import Float32, Float64, String
 from tf2_ros import Buffer, TransformListener
 
 from ugv_mission import osm
 from ugv_mission.geo import GeoFrame, LatLon, densify, haversine, offset, simplify_ll
 from ugv_mission.grid_planner import TerrainMemory, astar
+from ugv_mission.heading_cal import HeadingCal
 from ugv_mission.subgoal import (Costmap, RouteTracker, SmoothAnchor, StuckDetector, TrackAligner,
                                  blend_onto, pivot_clear, route_window, select)
 
@@ -158,6 +161,13 @@ class MissionNode(Node):
         self.heading_source = p("heading_source", "compass").value
         self.heading_disagree = math.radians(p("heading_disagree_deg", 30.0).value)   # compass vs track: warn, no pivot
         self.heading_warned = False
+        # The operator's heading calibration (2026-12-17, ugv_mission/heading_cal.py): the true heading on
+        # /ugv/fcu/mag_cal_yaw (the console's Calibrate, mag_cal.sh), the compass calibrated to it by ugv_fcu, and
+        # the heading read here must then hold it. Until then start / resume / rth are refused (with the compass
+        # heading only: heading_source track needs no compass).
+        self.require_hcal = bool(p("require_heading_cal", True).value)
+        self.hcal = HeadingCal(p("heading_cal_tol_deg", 10.0).value, p("heading_cal_hold_s", 1.5).value,
+                               p("heading_cal_timeout_s", 30.0).value, p("heading_cal_valid_s", 0.0).value)
         self.aligner = TrackAligner(p("track_min_m", 8.0).value, p("track_keep_m", 60.0).value)
         self.track_anchor = SmoothAnchor(p("track_tau_s", 10.0).value, snap)
         self.learn_from: Optional[Tuple[float, float, float]] = None   # odom pose where the straight run began
@@ -238,10 +248,12 @@ class MissionNode(Node):
 
         self.fix: Optional[Tuple[float, float, float, float]] = None   # lat, lon, hacc, t
         self.heading: Optional[float] = None
+        self.t_heading = -1e9
         self.speed = 0.0
         self.home: Optional[LatLon] = None
         self.trail: List[LatLon] = []
         self.drive_state: dict = {}
+        self.t_drive_state = -1e9
         self.costmap_msg: Optional[OccupancyGrid] = None
         self.costmap_used_stamp = None
         self.geometry_version = 0
@@ -274,6 +286,8 @@ class MissionNode(Node):
         self.create_subscription(OccupancyGrid, p("costmap_topic", "/ugv/terrain/costmap").value,
                                  self._on_costmap, 2)
         self.create_subscription(String, "/ugv/drive/state", self._on_drive_state, 10)
+        self.create_subscription(Float64, "/ugv/fcu/mag_cal_yaw", self._on_mag_cal_yaw, 1)
+        self.create_subscription(String, "/ugv/fcu/mag_cal", self._on_mag_cal, 5)
         self.pub_status = self.create_publisher(String, "/ugv/mission/status", 10)
         self.pub_geometry = self.create_publisher(String, "/ugv/mission/geometry", 10)
         self.pub_mode = self.create_publisher(String, "/ugv/drive/mode", 10)
@@ -298,7 +312,11 @@ class MissionNode(Node):
 
     def _say(self, text: str, warn: bool = False) -> None:
         self.message = text
-        (self.get_logger().warn if warn else self.get_logger().info)(text)
+        # two call sites: rclpy raises (and the node dies) when one call site changes its severity
+        if warn:
+            self.get_logger().warn(text)
+        else:
+            self.get_logger().info(text)
 
     def _fix_ll(self, max_age: float = 3.0) -> Optional[LatLon]:
         if self.fix and time.monotonic() - self.fix[3] < max_age:
@@ -394,6 +412,7 @@ class MissionNode(Node):
         if q.w == 0 and q.x == 0 and q.y == 0 and q.z == 0:
             return
         self.heading = (90.0 - math.degrees(yaw_of(q))) % 360.0     # ENU yaw -> compass
+        self.t_heading = time.monotonic()
 
     def _on_gps_odom(self, m: Odometry) -> None:
         """Each GPS fix (map: east-north) with the odometry pose of its moment: the track the heading comes from.
@@ -429,8 +448,47 @@ class MissionNode(Node):
     def _on_drive_state(self, m: String) -> None:
         try:
             self.drive_state = json.loads(m.data)
+            self.t_drive_state = time.monotonic()
         except ValueError:
             pass
+
+    def _not_the_driver(self, cmd: str, c: dict) -> str:
+        """Why a command is refused: it is not from the console that is the driver (D); "" if it may go."""
+        ds = self.drive_state
+        if cmd == "fetch_osm" or not ds.get("driver_lock") or time.monotonic() - self.t_drive_state > 2.0:
+            return ""                                  # no driver lock (or no drive node): as before
+        drv = ds.get("driver") or {}
+        if drv.get("id") and c.get("src") == drv.get("id"):
+            return ""
+        return (f"refused '{cmd}': only the driver (D) commands the mission"
+                + (f" ({drv.get('name') or 'another console'} is the driver)" if drv.get("id") else ": no console is the driver"))
+
+    def _on_mag_cal_yaw(self, m: Float64) -> None:
+        if not math.isfinite(m.data):
+            return
+        with self._lock:
+            self.hcal.request(m.data, time.monotonic())
+        self.get_logger().info(f"heading calibration: the vehicle points {m.data % 360.0:.1f} deg (the operator); "
+                               f"the compass read {self.heading if self.heading is None else round(self.heading, 1)}")
+
+    def _on_mag_cal(self, m: String) -> None:
+        """ugv_fcu's answer to the calibration: the V6X refused it, or it failed there (no GPS, armed ...)."""
+        try:
+            a = json.loads(m.data)
+        except ValueError:
+            return
+        with self._lock:
+            self.hcal.fcu_said(str(a.get("state", "")), str(a.get("text", "")))
+
+    def _hcal_required(self) -> bool:
+        return self.require_hcal and self.heading_source == "compass"
+
+    def _hcal_refused(self) -> bool:
+        """Say why and True when the vehicle may not drive itself yet: no heading calibration that held."""
+        why = self.hcal.refusal(time.monotonic()) if self._hcal_required() else ""
+        if why:
+            self._say(f"refused: {why}", warn=True)
+        return bool(why)
 
     def _on_command(self, m: String) -> None:
         try:
@@ -443,6 +501,10 @@ class MissionNode(Node):
             handler = getattr(self, f"_cmd_{cmd}", None)
             if handler is None:
                 self._say(f"unknown command '{cmd}'", warn=True)
+                return
+            why = self._not_the_driver(cmd, c)
+            if why:
+                self._say(why, warn=True)
                 return
             handler(c)
 
@@ -528,6 +590,8 @@ class MissionNode(Node):
     def _cmd_start(self, _c: dict) -> None:
         if self.state not in ("READY", "PAUSED", "DONE", "FAILED") or self.plan is None:
             self._say("nothing to start: plan a route first", warn=True)
+            return
+        if self._hcal_refused():
             return
         if self.state == "PAUSED" and self.route_xy:
             self._cmd_resume(_c)
@@ -621,6 +685,8 @@ class MissionNode(Node):
         if self.state != "PAUSED" or not self.route_xy and not self.path_xy:
             self._say("nothing to resume", warn=True)
             return
+        if self._hcal_refused():
+            return
         self.state, self.t_start = "RUNNING", time.monotonic()
         self.stuck.reset(time.monotonic(), math.inf)
         self._request_mode("AUTO")
@@ -655,6 +721,8 @@ class MissionNode(Node):
         here = self._fix_ll()
         if not here or not self.home:
             self._say("return home needs a GPS fix and a home", warn=True)
+            return
+        if self._hcal_refused():                       # before the plan is replaced by the way home
             return
         self._cancel_nav()
         # Back along the way it came: ground already driven over is the safest there is. The trail is cut at
@@ -1368,6 +1436,20 @@ class MissionNode(Node):
 
     def _publish_status(self) -> None:
         with self._lock:
+            now = time.monotonic()
+            was = self.hcal.state
+            self.hcal.update(self.heading if now - self.t_heading < 1.0 else None, now)   # a silent V6X: none
+            if self.hcal.state != was and was == "checking":
+                text = (f"heading calibration: {self.hcal.state}: the compass reads "
+                        f"{self.hcal.heading if self.hcal.heading is None else round(self.hcal.heading, 1)} deg, "
+                        f"set {self.hcal.yaw:.1f}" + (f" ({self.hcal.why})" if self.hcal.why else ""))
+                # Two call sites: rclpy raises when one changes its severity. This was one line for both: a calibration
+                # that failed after one that held killed this node, and with it the console's GPS, position and
+                # AUTONOMOUS (2026-12-22 17:50).
+                if self.hcal.state == "ok":
+                    self.get_logger().info(text)
+                else:
+                    self.get_logger().warn(text)
             here = self._fix_ll()
             ll = (lambda xy: list(self.frame.to_ll(xy))) if self.frame else (lambda xy: None)
             total = self.plan.length_m if self.plan else 0.0
@@ -1404,6 +1486,7 @@ class MissionNode(Node):
                 "drive_mode": self._drive_mode(), "frame": self.frame.source if self.frame else None,
                 "follow_source": self.follow_src or None,
                 "geometry_version": self.geometry_version,
+                "heading_cal": self.hcal.status(now, self._hcal_required()),
             }
         self.pub_status.publish(String(data=json.dumps(st, separators=(",", ":"))))
         now = time.monotonic()

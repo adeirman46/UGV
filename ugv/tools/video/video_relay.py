@@ -48,6 +48,8 @@ CONFIG = os.path.join(REPO, "ugv/src/high_level/sensing/ugv_camera/config")
 sys.path.insert(0, os.path.join(REPO, "ugv/tools/zoom_camera"))
 
 WEBRTC_PORT = 8889      # HTTP: the WHEP sign-in (the console's fetch)
+RTSP_LOCAL = "127.0.0.1:8654"
+API_URL = "http://127.0.0.1:9997"
 DRONES = {f"drone{n}": f"rtsp://127.0.0.1:8660/drone{n}" for n in (1, 2)}   # drone_link.sh (pindad_gcs --serve)
 DRONE_TIMEOUT = "6s"
 MEDIA_PORT = 8189       # the video itself: UDP, and TCP when UDP does not get through
@@ -190,7 +192,10 @@ def config(paths: dict) -> dict:
         ],
         "api": True, "apiAddress": API,
         "metrics": False, "pprof": False, "playback": False,
-        "rtsp": True, "rtspTransports": ["tcp"], "rtspAddress": "127.0.0.1:8554",   # for a local look: ffplay
+        # for a local look (ffplay rtsp://127.0.0.1:8654/cctv). Not 8554: the drone windows' and the drone link's own
+        # RTSP take that one, and on 2026-12-17 the drone link started first after a reboot: MediaMTX could not bind
+        # it and did not run at all (the phone fell back to JPEG: "very laggy").
+        "rtsp": True, "rtspTransports": ["tcp"], "rtspAddress": RTSP_LOCAL,
         "rtmp": False, "hls": False, "srt": False, "moq": False,
         "webrtc": True, "webrtcAddress": f":{WEBRTC_PORT}", "webrtcEncryption": False,
         "webrtcAllowOrigins": ["*"],
@@ -203,11 +208,49 @@ def config(paths: dict) -> dict:
     }
 
 
+def add_missing() -> int:
+    """A camera left out when MediaMTX started (off, not on the network yet) is added once it answers: through
+    MediaMTX's API, so the cameras already watched are not interrupted. video_relay.sh runs this every minute."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(API_URL + "/v3/config/paths/list", timeout=3) as r:
+            have = {p["name"] for p in json.load(r).get("items", [])}
+    except Exception as e:  # MediaMTX not up (yet): nothing to add to
+        print(f"MediaMTX API: {e}", flush=True)
+        return 1
+    added = []
+    for name, conf in load_cameras().items():
+        if name in have:
+            continue
+        try:
+            url = stream_for(name, conf, lambda m: None)
+        except Exception:
+            continue
+        if not url:
+            continue
+        body = json.dumps({"source": url, "rtspTransport": "tcp", "sourceOnDemand": True,
+                           "sourceOnDemandStartTimeout": "10s", "sourceOnDemandCloseAfter": "15s"}).encode()
+        req = urllib.request.Request(f"{API_URL}/v3/config/paths/add/{name}", data=body, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=3).close()
+            added.append(name)
+        except Exception as e:
+            print(f"{name}: could not add it: {e}", flush=True)
+    if added:
+        print(f"relayed now too: {', '.join(added)} (they answer again)", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--write", metavar="FILE", help="write MediaMTX's config here (mode 600: it holds the logins)")
     ap.add_argument("--check", action="store_true", help="only say which stream each camera would relay")
+    ap.add_argument("--add-missing", action="store_true",
+                    help="to the MediaMTX running now (its API): the cameras it does not have yet that answer now")
     a = ap.parse_args()
+    if a.add_missing:
+        return add_missing()
     if not (a.write or a.check):
         ap.error("--write FILE or --check")
     log = lambda m: print(m, flush=True)  # noqa: E731
