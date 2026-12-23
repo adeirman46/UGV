@@ -1,63 +1,34 @@
 /*
-  Arduino Nano -> gimbal antena: terima posisi dalam persen
-    kirim "20 30" + Enter  ->  aktuator 1 ke 20 %, aktuator 2 ke 30 %
+  Arduino Nano -> gimbal antena: hanya terima posisi dalam persen (Serial 115200)
 
-  Pin dan relay sama dengan src/main.cpp (kalau diubah di sana, ubah juga di sini).
-    Aktuator 1: extend D6, retract D7, hall A D2, hall B D4
-    Aktuator 2: extend D8, retract D9, hall A D3, hall B D5
-    Solenoid  : D10, selalu OFF di firmware ini
-
-  KALIBRASI (sekali saja, tersimpan di EEPROM)
-    1. 1w / 1s   gerakkan aktuator 1 ke batas pertama
-    2. 1z        posisi ini = 0 %
-    3. 1w / 1s   gerakkan ke batas kedua
-    4. 1f        posisi ini = 100 %
-    5. ulangi untuk aktuator 2: 2w 2s 2z 2f
-    Batas boleh dipilih dengan dua cara:
-      - stop dengan spasi: titik itu dipakai apa adanya
-      - dibiarkan sampai berhenti sendiri di ujung: 0 % / 100 % digeser masuk END_MARGIN_PCT,
-        supaya perintah persen tidak pernah mentok
-
-  PERINTAH (Serial 115200)
-    20 30 + Enter   aktuator 1 ke 20 %, aktuator 2 ke 30 % (PCT_MIN-PCT_MAX, desimal pakai titik)
+    20 30 + Enter   linear 1 ke 20 %, linear 2 ke 30 %  (PCT_MIN-PCT_MAX, desimal pakai titik)
                     Boleh dikirim lagi selagi bergerak: target langsung diganti.
-    1w 1s 2w 2s     gerak manual, terus sampai spasi. Setelah dikalibrasi berhenti di 0 % / 100 %.
-    1z 1f 2z 2f     tandai 0 % / 100 %
-    1r 2r           hapus kalibrasi
-    spasi atau x    STOP SEMUA. (Di tengah mengetik angka, spasi = pemisah: tekan 2x atau pakai x.)
-    p               status
+    x               STOP darurat, tanpa Enter
 
-  BALASAN untuk program pengirim
+  BALASAN
     SIAP                 Nano selesai menyala (membuka port serial me-reset Nano, tunggu baris ini)
     TARGET 20.0 30.0     perintah diterima
     SELESAI 20.1 29.9    selesai, dengan posisi sebenarnya
     DITOLAK ...          perintah tidak dijalankan
     BATAL                gerakan dihentikan sebelum selesai
+    (baris yang diawali dua spasi hanya info)
 
-  POSISI KALAU ADA GANGGUAN
-    Hall hanya menghitung pulsa, jadi posisi disimpan ke EEPROM setiap aktuator berhenti,
-    dan selama bergerak dicatat tiap CK_MS.
-    - Nano mati / reset di tengah gerakan: posisi dipulihkan dari catatan itu.
-    - Aktuator berhenti sendiri padahal relay ON (relay lepas sesaat, DC-DC, beban, kabel hall):
-      posisi dari hall tetap dipakai.
-    Dua kejadian ini membuat status "posisi perkiraan". Melesetnya kecil tapi bisa menumpuk, jadi
-    setelah MAX_APPROX kali berturut-turut posisi dianggap HILANG.
-    Selama "posisi perkiraan" gerak manual tidak dibatasi 0-100 %, supaya bisa ke ujung untuk
-    menepatkan lagi: jalankan sampai berhenti sendiri di ujung lalu z (ujung 0 %) atau f (ujung 100 %).
+  JALAN BARENGAN
+    Tiap motor butuh waktu berbeda dari relay ON sampai benar-benar jalan. Waktu itu diukur dari hall di
+    setiap gerakan dan disimpan, lalu motor yang lebih lama bereaksi dinyalakan lebih dulu, supaya keduanya
+    mulai jalan di saat yang sama. Relay tidak bisa mengatur kecepatan: kalau jaraknya beda, yang lebih
+    dekat selesai lebih dulu.
 
-    Posisi HILANG (perintah persen ditolak) kalau:
-      - sudah MAX_APPROX kali perkiraan berturut-turut
-      - dua kali berturut-turut relay ON tapi aktuator sama sekali tidak bergerak
-      - Nano mati di tengah gerakan dan catatannya tidak ada / tidak masuk akal
-    Alasannya ditampilkan di status (p). Memulihkannya (TIDAK perlu dilepas / kalibrasi ulang):
-      gerakkan manual ke titik yang dulu ditandai 0 % lalu 1z, ATAU 100 % lalu 1f
-      (kalau dulu ditandai di ujung: jalankan sampai berhenti sendiri di ujung itu).
+  Kalibrasi 0 % / 100 % dibaca dari EEPROM, hasil calibration.cpp. Firmware ini tidak bisa mengubah
+  atau menghapusnya. Format EEPROM harus sama di kedua file: kalau struct Saved, MAGIC, atau
+  CK_* diubah di satu file, ubah juga di file lainnya.
 
-    PENTING: wasd.cpp tidak menyimpan posisi. Kalau aktuator digerakkan dengan firmware itu,
-    posisi yang tersimpan di sini jadi salah tanpa terdeteksi. Hapus (1r 2r) dan kalibrasi ulang.
+  Posisi disimpan setiap berhenti dan dicatat tiap CK_MS selama bergerak, jadi tetap ada walaupun
+  Nano dicabut di tengah gerakan (lalu berstatus "perkiraan": bisa meleset sedikit).
+  Jangan gerakkan aktuator dengan firmware wasd.cpp: gerakannya tidak tersimpan.
 
-  EEPROM tahan sekitar 50.000 gerakan per aktuator (2 tulis per gerakan). Catatan selama bergerak
-  memakai CK_SLOTS tempat bergantian, jadi tahan lebih dari 100 jam gerakan.
+  Pin: aktuator 1 extend D6, retract D7, hall D2 D4 | aktuator 2 extend D8, retract D9, hall D3 D5
+       solenoid D10, selalu OFF di firmware ini
 */
 
 #include <Arduino.h>
@@ -80,22 +51,24 @@ const bool RELAY_ACTIVE_HIGH = true;
 // Bersamaan hanya aman karena tiap aktuator punya DC-DC sendiri (~29 A per aktuator di beban penuh).
 // Kalau nanti keduanya memakai satu DC-DC 30 A, ubah ke false.
 const bool BOTH_TOGETHER = true;
-const unsigned long STAGGER_MS = 300; // jeda start kedua motor, supaya gangguan listriknya tidak bertumpuk
+const int MAX_LAG = 1000;             // batas waktu reaksi motor yang dipelajari, ms
+const int LAG_SAVE_MS = 20;           // perubahan lebih kecil dari ini tidak disimpan ulang ke EEPROM
 
-// Perintah persen hanya diterima di rentang ini (aktuator 1 dan 2). Gerak manual tidak dibatasi ini.
+// Perintah persen hanya diterima di rentang ini (aktuator 1 dan 2).
 const float PCT_MIN = 5.0;
 const float PCT_MAX = 35.0;
 
 const float TOL_PCT = 0.5;            // dianggap sampai kalau selisih <= ini
 const long TOL_MIN_COUNT = 4;         // batas bawah toleransi, dalam count
 const uint8_t MAX_TRIES = 5;          // koreksi maksimum per target
-const long MIN_SPAN = 200;            // jarak minimum 0 % - 100 %, dalam count
 const float END_MARGIN_PCT = 4.0;     // jarak aman dari ujung, % dari jarak kedua titik
 const unsigned long SETTLE_MS = 300;  // tunggu benar-benar diam (juga jeda sebelum ganti arah)
 const unsigned long MIN_ON_MS = 40;   // relay minimal ON selama ini
-const unsigned long STALL_MS = 250;   // relay ON tapi hall diam selama ini = macet (baru mulai)
-const unsigned long RUN_STALL_MS = 150; // sama, setelah sempat bergerak RUN_COUNT (pulsa ~1 ms sekali)
-const long RUN_COUNT = 50;
+// Motor bisa jeda sesaat di awal walaupun relay ON, jadi jangan cepat-cepat dimatikan (250 ms terbukti
+// memotong start aktuator 1).
+const unsigned long STALL_MS = 2000;  // relay ON tapi hall diam selama ini = tersendat
+const uint8_t MAX_STALL = 2;          // tersendat berturut-turut sebanyak ini = menyerah
+const long RUN_COUNT = 50;            // sudah bergerak sejauh ini = benar-benar jalan (lin 1: ~20 count lalu jeda dulu)
 const long STALL_COUNT = 3;           // perubahan lebih kecil dari ini dianggap noise
 const long WRONG_WAY_COUNT = 30;      // hall menjauh dari arah seharusnya
 
@@ -108,7 +81,10 @@ const unsigned long LEARN_MS = 300;   // hanya belajar dari gerakan yang sempat 
 const unsigned long CK_MS = 30;       // jarak antar catatan
 const uint8_t CK_SLOTS = 112;         // < 128, supaya nomor urut 8 bit tetap bisa dibandingkan
 const int CK_BASE = 128;              // EEPROM 128-575 aktuator 1, 576-1023 aktuator 2
-const uint8_t MAX_APPROX = 3;         // posisi perkiraan berturut-turut yang masih dipercaya
+
+// Aktuator bergeser sendiri saat relay OFF (beban, getaran): simpan ulang kalau sudah diam lagi.
+const long IDLE_SAVE_COUNT = 10;
+const unsigned long IDLE_SAVE_MS = 1000;
 
 // duty cycle label: maks 2 menit on / 18 menit off
 const float HEAT_LIMIT_MS = 120000.0;
@@ -119,7 +95,6 @@ const float HEAT_RESERVE_MS = 10000.0;
 enum State : uint8_t
 {
   IDLE,
-  JOG,   // gerak manual
   MOVE,  // menuju targetPct
   SETTLE // relay sudah OFF, tunggu diam
 };
@@ -154,10 +129,15 @@ struct Act
   int8_t sign;     // +1 count naik saat extend, -1 turun, 0 belum tahu
   bool posKnown;   // count masih cocok dengan c0 / c100
   int lead[2];     // [0] retract, [1] extend
+  int lag[2];      // ms dari relay ON sampai benar-benar jalan, per arah seperti lead, -1 = belum tahu
   bool cleanSaved; // EEPROM.clean == 1
   bool saveDue;    // sudah berhenti, tinggal disimpan (lihat savePending)
-  uint8_t approx;  // berapa kali berturut-turut posisi jadi perkiraan
-  bool stallPrev;  // gerakan sebelumnya berhenti sendiri padahal relay ON
+  long savedPos;   // count yang terakhir tersimpan
+  uint8_t approx;  // berapa kali posisi jadi perkiraan sejak ditepatkan
+  bool hallDead;   // 2x relay ON tanpa satu pun pulsa hall
+  uint8_t stallTry; // berapa kali berturut-turut tersendat pada perintah ini
+  bool stallStop;  // gerakan terakhir berhenti karena tersendat, bukan karena relay OFF
+  bool retry;      // sedang menunggu untuk dicoba lagi setelah tersendat
   uint8_t lostWhy; // alasan posisi hilang, lihat printLostWhy
 
   // catatan posisi selama bergerak
@@ -170,8 +150,11 @@ struct Act
   State state;
   int8_t dir, lastDir; // arah relay: +1 extend, -1 retract, 0 off
   int8_t atEnd;        // gerakan terakhir berhenti sendiri ke arah ini (0 = tidak)
-  int8_t nextJog;      // arah manual berikutnya setelah berhenti
   bool hasTarget;
+  bool started;        // relay sudah pernah ON pada perintah ini
+  bool running;        // gerakan ini sudah lewat RUN_COUNT
+  unsigned long runMs; // kapan mulai jalan pada perintah ini, 0 = belum
+  int lagNow;          // waktu reaksi pada perintah ini
   float targetPct;
   uint8_t tries;
   unsigned long onMs, offMs, lastMoveMs;
@@ -180,16 +163,13 @@ struct Act
 };
 
 Act acts[2];
+void addApprox(Act &a) { if (a.approx < 250) a.approx++; }
 Act &otherOf(const Act &a) { return acts[a.name == '1' ? 1 : 0]; }
 bool moveCmd = false; // perintah persen sedang dikerjakan
-uint8_t sel = 0;      // aktuator terpilih untuk tombol, 0 = belum
 
 // ========================= pembantu ===========================
 bool calibrated(const Act &a) { return a.has0 && a.has100 && a.sign != 0; }
 bool ready(const Act &a) { return calibrated(a) && a.posKnown; }
-// Batas 0 % / 100 % untuk gerak manual. Tidak dipakai saat posisi perkiraan, supaya bisa ke ujung.
-bool jogLimited(const Act &a) { return ready(a) && a.approx == 0; }
-
 float pctOf(const Act &a, long c) { return (c - a.c0) * 100.0 / (a.c100 - a.c0); }
 long countAt(const Act &a, float pct) { return a.c0 + lround((a.c100 - a.c0) * (pct / 100.0)); }
 
@@ -234,7 +214,7 @@ void printPos(const Act &a, long c)
 void setClean(Act &a, uint8_t v) { EEPROM.update(a.eeAddr + offsetof(Saved, clean), v); }
 
 // --- catatan posisi selama bergerak ---
-// Satu catatan 4 byte: posisi (2), crc, nomor urut. Nomor urut ditulis terakhir, jadi catatan yang
+// Satu catatan 4 byte: 16 bit bawah posisi (2), crc, nomor urut. Nomor urut ditulis terakhir, jadi catatan yang
 // terputus di tengah penulisan masih bernomor lama dan tidak pernah dipilih.
 int ckAddr(const Act &a, uint8_t idx) { return CK_BASE + (a.name == '2' ? CK_SLOTS * 4 : 0) + idx * 4; }
 
@@ -252,7 +232,7 @@ uint8_t ckCrc(const uint8_t *b)
 }
 
 // Cari catatan terbaru. Selalu dipanggil saat menyala, supaya nomor urut diteruskan.
-bool ckFind(Act &a, long &pos)
+bool ckFind(Act &a, uint16_t &low)
 {
   bool found = false;
   a.ckIdx = CK_SLOTS - 1;
@@ -267,13 +247,13 @@ bool ckFind(Act &a, long &pos)
     found = true;
     a.ckIdx = i;
     a.ckSeq = b[3];
-    pos = (int16_t)(b[0] | (uint16_t)b[1] << 8);
+    low = b[0] | (uint16_t)b[1] << 8;
   }
   return found;
 }
 
-// Posisi harus diketahui dan muat di 16 bit.
-bool ckUsable(const Act &a) { return ready(a) && labs(a.m0) < 30000 && labs(a.m100) < 30000; }
+// Juga dicatat sebelum kalibrasi lengkap, supaya titik yang sudah ditandai tidak hilang.
+bool ckUsable(const Act &a) { return a.posKnown; }
 
 void ckStart(Act &a, long c, long val)
 {
@@ -312,7 +292,7 @@ void ckUpdate(Act &a, long c)
     long coast = (long)a.lead[a.dir > 0] * (long)min(now - a.onMs, LEARN_MS) / (long)LEARN_MS;
     val += a.dir * a.sign * coast + (c - a.ckCount) / 2;
   }
-  if (labs(val - a.ckVal) >= TOL_MIN_COUNT)
+  if (labs(val - a.ckVal) >= (a.dir != 0 ? TOL_MIN_COUNT : 1)) // sudah diam: catat setepatnya
     ckStart(a, c, val);
 }
 
@@ -325,6 +305,32 @@ void saveAct(Act &a)
   EEPROM.put(a.eeAddr, s);
   setClean(a, CLEAN_OK); // terakhir, setelah semua data tertulis
   a.cleanSaved = true;
+  a.savedPos = s.pos;
+}
+
+// --- waktu reaksi motor ---
+// Disimpan di 4 byte setelah Saved (nilai / 4 dan kebalikannya, per arah). Tidak dipakai calibration.cpp.
+const int LAG_OFFSET = 28;
+static_assert(sizeof(Saved) <= LAG_OFFSET, "Saved menimpa waktu reaksi motor");
+
+int readLag(const Act &a, uint8_t d)
+{
+  uint8_t v = EEPROM.read(a.eeAddr + LAG_OFFSET + d * 2);
+  uint8_t inv = EEPROM.read(a.eeAddr + LAG_OFFSET + d * 2 + 1);
+  return v == (uint8_t)~inv ? v * 4 : -1;
+}
+
+void saveLag(const Act &a)
+{
+  for (uint8_t d = 0; d < 2; d++)
+  {
+    int old = readLag(a, d);
+    if (a.lag[d] < 0 || (old >= 0 && abs(a.lag[d] - old) < LAG_SAVE_MS))
+      continue;
+    uint8_t v = a.lag[d] / 4;
+    EEPROM.update(a.eeAddr + LAG_OFFSET + d * 2, v);
+    EEPROM.update(a.eeAddr + LAG_OFFSET + d * 2 + 1, ~v);
+  }
 }
 
 // Menulis EEPROM menahan program sampai ~0,1 detik, jadi tunggu sampai tidak ada relay yang ON.
@@ -337,6 +343,7 @@ void savePending()
     {
       acts[i].saveDue = false;
       saveAct(acts[i]);
+      saveLag(acts[i]);
     }
 }
 
@@ -346,11 +353,13 @@ void loadAct(Act &a)
   a.sign = 0;
   a.atEnd = 0;
   a.lead[0] = a.lead[1] = START_LEAD;
+  a.lag[0] = readLag(a, 0);
+  a.lag[1] = readLag(a, 1);
   a.posKnown = true; // tanpa kalibrasi, titik hitung bebas: mulai dari 0
   a.cleanSaved = false;
   a.approx = 0;
-  long ckPos = 0;
-  bool ckFound = ckFind(a, ckPos);
+  uint16_t ckLow = 0;
+  bool ckFound = ckFind(a, ckLow);
 
   Saved s;
   EEPROM.get(a.eeAddr, s);
@@ -360,7 +369,8 @@ void loadAct(Act &a)
   a.sign = s.sign;
   a.lead[0] = constrain(s.lead[0], 0, MAX_LEAD);
   a.lead[1] = constrain(s.lead[1], 0, MAX_LEAD);
-  if (!clean && !(s.has0 && s.has100))
+  bool recover = s.clean == CLEAN_MOVING && ckFound;
+  if (!clean && !recover && !(s.has0 && s.has100))
     return; // kalibrasi baru setengah dan posisinya hilang: mulai lagi
   a.has0 = s.has0;
   a.has100 = s.has100;
@@ -371,32 +381,28 @@ void loadAct(Act &a)
   updateLimits(a);
   a.posKnown = clean;
   a.cleanSaved = clean;
-  a.approx = s.approx <= MAX_APPROX ? s.approx : 0;
+  a.approx = s.approx == 255 ? 0 : s.approx;
   a.lostWhy = 0;
   if (clean)
   {
     a.atEnd = s.atEnd;
     a.enc->write(s.pos);
+    a.savedPos = s.pos;
     return;
   }
 
-  // Terputus saat bergerak: pakai catatan terakhir kalau masih bisa dipercaya.
-  long slack = labs(a.m100 - a.m0) / 20;
-  if (s.clean == CLEAN_MOVING && calibrated(a) && ckFound && a.approx < MAX_APPROX &&
-      ckPos >= min(a.m0, a.m100) - slack && ckPos <= max(a.m0, a.m100) + slack)
+  // Terputus saat bergerak: pakai catatan terakhir. 16 bit atasnya dari posisi sebelum bergerak.
+  if (recover)
   {
     delay(SETTLE_MS); // mungkin masih meluncur
-    a.enc->write(ckPos);
+    a.enc->write(s.pos + (int16_t)(ckLow - (uint16_t)s.pos));
     a.posKnown = true;
-    a.approx++;
+    addApprox(a);
     saveAct(a);
+    return;
   }
-  else if (s.clean == CLEAN_LOST)
-    a.lostWhy = 1;
-  else if (a.approx >= MAX_APPROX)
-    a.lostWhy = 2;
-  else
-    a.lostWhy = 3;
+  a.lostWhy = s.clean == CLEAN_LOST ? 1 : 2;
+  setClean(a, CLEAN_LOST); // gerakan berikutnya tidak dicatat, jadi catatan lama jangan pernah dipakai
 }
 
 void printLostWhy(const Act &a)
@@ -404,17 +410,7 @@ void printLostWhy(const Act &a)
   if (a.lostWhy == 1)
     Serial.print(F("(sudah hilang sebelum mati) "));
   else if (a.lostWhy == 2)
-    Serial.print(F("(sudah terlalu sering perkiraan) "));
-  else if (a.lostWhy == 3)
     Serial.print(F("(Nano mati saat bergerak, catatan tidak ada) "));
-}
-
-void clearCal(Act &a)
-{
-  a.has0 = a.has100 = false;
-  a.sign = 0;
-  a.posKnown = true;
-  a.approx = 0;
 }
 
 // ============================ relay ===========================
@@ -431,10 +427,32 @@ void relayOff(Act &a)
     return;
   a.lastDir = a.dir;
   a.dir = 0;
-  a.stallPrev = false; // stalled() memasangnya lagi kalau berhentinya karena macet
   a.offMs = millis();
   a.offCount = a.enc->read();
+  if (labs(a.offCount - a.onCount) >= STALL_COUNT)
+    a.hallDead = false;
   a.state = SETTLE;
+}
+
+// Tandai "bergerak" di EEPROM sebelum relay ON (~17 ms). Dipisah dari relayOn supaya kedua aktuator bisa
+// disiapkan dulu, lalu relaynya menyala di saat yang sama.
+void prepareRun(Act &a)
+{
+  if (!a.cleanSaved)
+    return;
+  // catatan pertama dulu, baru tanda "bergerak"
+  bool ck = ckUsable(a);
+  if (ck)
+  {
+    while (a.ckPut < sizeof(a.ckBuf))
+      ckPump(a);
+    long c = a.enc->read();
+    ckStart(a, c, c);
+    while (a.ckPut < sizeof(a.ckBuf))
+      ckPump(a);
+  }
+  setClean(a, ck ? CLEAN_MOVING : CLEAN_LOST);
+  a.cleanSaved = false;
 }
 
 // Hanya dipanggil saat relay OFF dan sudah diam (SETTLE selesai), jadi tidak pernah langsung balik arah.
@@ -442,26 +460,14 @@ void relayOn(Act &a, int8_t d)
 {
   if (a.dir != 0)
     return;
-  if (a.cleanSaved)
-  {
-    // sebelum bergerak: catatan pertama dulu, baru tanda "bergerak"
-    bool ck = ckUsable(a);
-    if (ck)
-    {
-      while (a.ckPut < sizeof(a.ckBuf))
-        ckPump(a);
-      long c = a.enc->read();
-      ckStart(a, c, c);
-      while (a.ckPut < sizeof(a.ckBuf))
-        ckPump(a);
-    }
-    setClean(a, ck ? CLEAN_MOVING : CLEAN_LOST);
-    a.cleanSaved = false;
-  }
+  prepareRun(a);
   a.onMs = a.lastMoveMs = millis();
   a.onCount = a.lastCount = a.enc->read();
   a.dir = d;
   a.atEnd = 0;
+  a.stallStop = a.retry = false;
+  a.started = true;
+  a.running = false;
   a.saveDue = false;
   relayWrite(d > 0 ? a.pinExt : a.pinRet, true);
 }
@@ -472,7 +478,7 @@ void cancelAll()
   {
     Act &a = acts[i];
     a.hasTarget = false;
-    a.nextJog = 0;
+    a.retry = false;
     if (a.dir != 0)
       relayOff(a);
     else if (a.state == MOVE)
@@ -481,54 +487,6 @@ void cancelAll()
   if (moveCmd)
     Serial.println(F("BATAL"));
   moveCmd = false;
-}
-
-bool anyActive()
-{
-  return moveCmd || acts[0].state != IDLE || acts[1].state != IDLE;
-}
-
-// ========================= gerak manual =======================
-// Sisa count sampai batas 0 % / 100 % di arah relay d.
-long roomToLimit(const Act &a, long c, int8_t d)
-{
-  bool up = d * a.sign > 0;
-  return up ? max(a.c0, a.c100) - c : c - min(a.c0, a.c100);
-}
-
-void startJog(Act &a, int8_t d)
-{
-  if (a.heat > HEAT_LIMIT_MS - HEAT_RESERVE_MS)
-  {
-    say(a, F("DITOLAK harus istirahat (duty cycle), coba lagi nanti"));
-    return;
-  }
-  if (jogLimited(a) && roomToLimit(a, a.enc->read(), d) <= a.lead[d > 0])
-  {
-    say(a, F("DITOLAK sudah di batas 0 % / 100 % (kirim r untuk hapus kalibrasi)"));
-    return;
-  }
-  a.state = JOG;
-  relayOn(a, d);
-  say(a, d > 0 ? F("DORONG (spasi = stop)") : F("TARIK (spasi = stop)"));
-}
-
-void jog(Act &a, int8_t d)
-{
-  if (moveCmd || otherOf(a).state != IDLE)
-  {
-    say(a, F("DITOLAK masih ada yang bergerak (spasi dulu)"));
-    return;
-  }
-  if (a.state == IDLE)
-    startJog(a, d);
-  else if (a.state == SETTLE)
-    a.nextJog = d;
-  else if (a.dir != d)
-  {
-    a.nextJog = d;
-    relayOff(a);
-  }
 }
 
 // ========================= gerak persen =======================
@@ -540,17 +498,17 @@ void gotoPct(float p1, float p2)
     const Act &a = acts[i];
     if (!calibrated(a))
     {
-      say(a, F("belum kalibrasi (tandai z = 0 % dan f = 100 %)"));
+      say(a, F("belum kalibrasi (jalankan calibration.cpp dulu)"));
       ok = false;
     }
     else if (!a.posKnown)
     {
-      say(a, F("posisi hilang (kalibrasi masih ada): gerakkan manual ke titik 0 % lalu z, atau ke titik 100 % lalu f"));
+      say(a, F("posisi hilang, tepatkan lagi dengan calibration.cpp"));
       ok = false;
     }
-    if (a.state == JOG)
+    else if (a.hallDead)
     {
-      say(a, F("sedang digerakkan manual (spasi dulu)"));
+      say(a, F("hall tidak terbaca saat relay ON: cek supply motor / relay / kabel hall, lalu reset Nano"));
       ok = false;
     }
   }
@@ -564,8 +522,10 @@ void gotoPct(float p1, float p2)
   for (uint8_t i = 0; i < 2; i++)
   {
     acts[i].hasTarget = true;
-    acts[i].nextJog = 0;
     acts[i].tries = 0;
+    acts[i].stallTry = 0;
+    acts[i].started = false;
+    acts[i].runMs = 0;
   }
   moveCmd = true;
   Serial.print(F("TARGET "));
@@ -594,6 +554,16 @@ void startTargets()
   if (acts[0].state != IDLE || acts[1].state != IDLE)
     return;
   moveCmd = false;
+  if (acts[0].runMs != 0 && acts[1].runMs != 0)
+  {
+    Serial.print(F("  selisih mulai jalan "));
+    Serial.print(labs((long)(acts[0].runMs - acts[1].runMs)));
+    Serial.print(F(" ms (reaksi motor "));
+    Serial.print(acts[0].lagNow);
+    Serial.print(F(" dan "));
+    Serial.print(acts[1].lagNow);
+    Serial.println(F(" ms)"));
+  }
   Serial.print(F("SELESAI "));
   Serial.print(pctOf(acts[0], acts[0].enc->read()), 1);
   Serial.print(' ');
@@ -614,13 +584,62 @@ void finishTarget(Act &a, long c, bool onTarget)
   Serial.println(F(" %)"));
 }
 
+// ======================== mulai barengan ======================
+// Waktu reaksi motor untuk arah d. Belum pernah diukur di arah itu: pakai arah satunya. -1 = belum tahu.
+int lagOf(const Act &a, int8_t d)
+{
+  int v = a.lag[d > 0];
+  return v >= 0 ? v : a.lag[d <= 0];
+}
+
+// Motor satunya bereaksi lebih lama dan baru saja dinyalakan: a menunggu selisihnya.
+bool holdStart(const Act &a, int8_t d)
+{
+  const Act &o = otherOf(a);
+  int mine = lagOf(a, d), theirs = lagOf(o, o.dir);
+  return o.dir != 0 && !o.running && mine >= 0 && theirs > mine &&
+         millis() - o.onMs < (unsigned long)(theirs - mine);
+}
+
+// Satu-satunya tempat relay dinyalakan.
+void startMotors()
+{
+  int8_t need[2] = {0, 0};
+  for (uint8_t i = 0; i < 2; i++)
+  {
+    Act &a = acts[i];
+    if (a.state != MOVE || a.dir != 0)
+      continue;
+    long c = a.enc->read();
+    long err = countAt(a, a.targetPct) - c;
+    if (labs(err) <= tolCount(a))
+      finishTarget(a, c, true);
+    else
+      need[i] = err > 0 ? a.sign : -a.sign;
+  }
+  if (need[0] == 0 && need[1] == 0)
+    return;
+  // Perintah baru datang saat yang satunya masih meluncur: tunggu sampai diam (maks SETTLE_MS), lalu bareng.
+  for (uint8_t i = 0; i < 2; i++)
+    if (acts[i].state == SETTLE && acts[i].hasTarget && !acts[i].started)
+      return;
+
+  for (uint8_t i = 0; i < 2; i++)
+    if (need[i] != 0)
+      prepareRun(acts[i]);
+  uint8_t slow = lagOf(acts[1], need[1]) > lagOf(acts[0], need[0]) ? 1 : 0;
+  for (uint8_t k = 0; k < 2; k++)
+  {
+    uint8_t i = k == 0 ? slow : 1 - slow;
+    if (need[i] != 0 && !holdStart(acts[i], need[i]))
+      relayOn(acts[i], need[i]);
+  }
+}
+
 // ========================= state machine ======================
 void learnFromRun(Act &a, long c)
 {
-  long moved = c - a.onCount;
-  if (!calibrated(a) && labs(moved) >= 5)
-    a.sign = (moved > 0) == (a.lastDir > 0) ? 1 : -1;
-  if (a.offMs - a.onMs >= LEARN_MS && a.atEnd == 0) // di ujung tidak ada luncuran
+  if (a.offMs - a.onMs >= LEARN_MS && !a.stallStop) // tersendat / di ujung: tidak ada luncuran
   {
     int &lead = a.lead[a.lastDir > 0];
     lead = constrain((lead + labs(c - a.offCount) + 1) / 2, 0L, (long)MAX_LEAD);
@@ -634,40 +653,37 @@ void loseAct(Act &a)
   setClean(a, CLEAN_LOST);
 }
 
-// Relay ON tapi hall tidak berubah lagi.
-void stalled(Act &a, bool movedAtAll)
+// Relay ON tapi hall tidak berubah lagi: matikan, tunggu SETTLE_MS, lalu coba lagi ke arah yang sama.
+// Hitungan hall tetap benar selama hall masih terbaca, jadi posisi tidak pernah dihapus di sini.
+void stalled(Act &a)
 {
-  // Gerak manual tanpa batas (kalibrasi, posisi hilang / perkiraan): berarti sampai di ujung.
-  bool atEndJog = a.state == JOG && !jogLimited(a);
-  bool prevStalled = a.stallPrev; // dibaca dulu: cancelAll -> relayOff menghapusnya
-  cancelAll();
-  if (!ready(a) || atEndJog)
+  long moved = labs(a.lastCount - a.onCount);
+  // Dua kali tanpa satu pun pulsa: supply motor mati, atau kabel hall putus (motor jalan tanpa
+  // terhitung). Jangan diteruskan.
+  bool dead = a.stallTry > 0 && moved == 0;
+  a.stallTry++;
+  tag(a);
+  Serial.print(F("!! tersendat "));
+  Serial.print(a.stallTry);
+  Serial.print('/');
+  Serial.print(MAX_STALL);
+  Serial.print(F(": bergerak "));
+  Serial.print(moved);
+  Serial.print(F(" count dalam "));
+  Serial.print(a.lastMoveMs - a.onMs);
+  Serial.println(F(" ms, lalu diam padahal relay ON"));
+  if (!dead && a.stallTry < MAX_STALL)
   {
-    a.atEnd = a.lastDir; // hanya di sini: z / f boleh menepatkan posisi ke ujung
-    say(a, F("berhenti sendiri = di ujung. z = 0 %, f = 100 %. (Kalau belum di ujung: cek kabel hall)"));
+    relayOff(a);
+    a.stallStop = a.retry = true;
     return;
   }
-  // Seharusnya tidak pernah: 0-100 % jauh dari ujung. Paling sering motornya yang berhenti
-  // (relay lepas sesaat, DC-DC, beban), dan hitungan hall tetap benar.
-  // Sesudah berhenti sendiri, gerakan berikutnya sama sekali tidak terbaca: kabel hall putus
-  // (motornya jalan tanpa terhitung) atau motor / relay mati. Jangan diteruskan.
-  bool deadAfterStall = !movedAtAll && prevStalled;
-  a.stallPrev = true;
-  if (deadAfterStall)
-  {
-    loseAct(a);
-    say(a, F("!! relay ON tapi hall tidak berubah sama sekali, 2x berturut-turut (kabel hall / relay / DC-DC). Posisi HILANG"));
-  }
-  else if (a.approx >= MAX_APPROX)
-  {
-    loseAct(a);
-    say(a, F("!! berhenti sendiri lagi, sudah terlalu sering perkiraan. Posisi HILANG"));
-  }
-  else
-  {
-    a.approx++;
-    say(a, F("!! berhenti sendiri padahal relay ON (relay / DC-DC / macet / kabel hall). Posisi tetap dipakai (perkiraan)"));
-  }
+  cancelAll();
+  a.stallStop = true;
+  a.hallDead = dead;
+  addApprox(a);
+  say(a, dead ? F("!! BERHENTI: hall tidak berubah sama sekali. Cek supply motor / relay / kabel hall. Posisi tetap disimpan")
+              : F("!! BERHENTI: motor tersendat terus. Cek DC-DC / kabel motor / relay / mekanik. Posisi tetap disimpan"));
 }
 
 void update(Act &a, float dt)
@@ -691,18 +707,29 @@ void update(Act &a, float dt)
       say(a, F("!! batas 2 menit tercapai, berhenti untuk lindungi motor"));
       return;
     }
-    bool moved = labs(a.lastCount - a.onCount) >= RUN_COUNT;
-    if (now - a.lastMoveMs > (moved ? RUN_STALL_MS : STALL_MS))
+    if (!a.running && labs(a.lastCount - a.onCount) >= RUN_COUNT)
     {
-      stalled(a, a.lastCount != a.onCount);
+      a.running = true;
+      a.stallTry = 0;
+      int lag = min(now - a.onMs, (unsigned long)MAX_LAG);
+      int &avg = a.lag[a.dir > 0];
+      avg = avg < 0 ? lag : (avg + lag) / 2;
+      if (a.runMs == 0)
+      {
+        a.runMs = now;
+        a.lagNow = lag;
+      }
+    }
+    if (now - a.lastMoveMs > STALL_MS)
+    {
+      stalled(a);
       return;
     }
     if (ready(a) && (c - a.onCount) * a.dir * a.sign < -WRONG_WAY_COUNT)
     {
       cancelAll();
       loseAct(a);
-      clearCal(a);
-      say(a, F("!! arah hall terbalik dari saat kalibrasi (kabel berubah?), kalibrasi dihapus"));
+      say(a, F("!! arah hall terbalik dari saat kalibrasi (kabel berubah?). Posisi HILANG, cek kabel lalu jalankan calibration.cpp"));
       return;
     }
   }
@@ -710,28 +737,17 @@ void update(Act &a, float dt)
   switch (a.state)
   {
   case IDLE:
-    break;
-
-  case JOG:
-    if (jogLimited(a) && roomToLimit(a, c, a.dir) <= a.lead[a.dir > 0])
-    {
-      relayOff(a);
-      say(a, F("berhenti di batas 0 % / 100 %"));
-    }
+    if (a.cleanSaved && labs(c - a.savedPos) >= IDLE_SAVE_COUNT && now - a.lastMoveMs >= IDLE_SAVE_MS)
+      a.saveDue = true;
     break;
 
   case MOVE:
   {
+    if (a.dir == 0)
+      break; // dinyalakan oleh startMotors
     long err = countAt(a, a.targetPct) - c;
     int8_t need = err > 0 ? a.sign : -a.sign;
-    if (a.dir == 0)
-    {
-      if (labs(err) <= tolCount(a))
-        finishTarget(a, c, true);
-      else if (otherOf(a).dir == 0 || now - otherOf(a).onMs >= STAGGER_MS)
-        relayOn(a, need);
-    }
-    else if ((need != a.dir || labs(err) <= a.lead[a.dir > 0]) && now - a.onMs >= MIN_ON_MS)
+    if ((need != a.dir || labs(err) <= a.lead[a.dir > 0]) && now - a.onMs >= MIN_ON_MS)
       relayOff(a);
     break;
   }
@@ -743,138 +759,29 @@ void update(Act &a, float dt)
     if (a.hasTarget)
     {
       bool onTarget = labs(countAt(a, a.targetPct) - c) <= tolCount(a);
-      if (onTarget || a.tries >= MAX_TRIES)
+      if (onTarget || (a.tries >= MAX_TRIES && !a.retry))
         finishTarget(a, c, onTarget);
       else
       {
-        a.tries++;
+        if (!a.retry) // tersendat dihitung sendiri di stallTry
+          a.tries++;
         a.state = MOVE;
       }
       break;
     }
     a.state = IDLE;
-    if (a.nextJog != 0)
-    {
-      int8_t d = a.nextJog;
-      a.nextJog = 0;
-      startJog(a, d);
-    }
-    if (a.state == IDLE)
-    {
-      a.saveDue = true;
-      tag(a);
-      Serial.print(F("berhenti di "));
-      printPos(a, c);
-    }
+    a.saveDue = true;
+    tag(a);
+    Serial.print(F("berhenti di "));
+    printPos(a, c);
     break;
   }
-}
-
-// ========================== kalibrasi =========================
-// Kalibrasi masih ada tapi posisi hilang: samakan lagi hitungan hall dengan satu titik.
-void recoverPoint(Act &a, bool is100)
-{
-  bool wantEnd = is100 ? a.end100 : a.end0;
-  if (wantEnd != (a.atEnd != 0))
-  {
-    say(a, wantEnd ? F("DITOLAK titik ini dulu ditandai di ujung: jalankan sampai berhenti sendiri, lalu ulangi")
-                   : F("DITOLAK titik ini dulu ditandai sebelum ujung: gerakkan ke titik itu, atau r untuk ulang"));
-    return;
-  }
-  bool towards100 = (a.atEnd * a.sign > 0) == (a.m100 > a.m0);
-  if (wantEnd && towards100 != is100)
-  {
-    say(a, is100 ? F("DITOLAK ini ujung 0 %, pakai z") : F("DITOLAK ini ujung 100 %, pakai f"));
-    return;
-  }
-  a.enc->write(is100 ? a.m100 : a.m0);
-  a.posKnown = true;
-  a.approx = 0;
-  a.stallPrev = false;
-  saveAct(a);
-  say(a, F("posisi pulih, kalibrasi lama dipakai lagi"));
-}
-
-void markPoint(Act &a, bool is100)
-{
-  if (anyActive())
-  {
-    say(a, F("DITOLAK masih bergerak, tunggu berhenti"));
-    return;
-  }
-  if (calibrated(a) && (!a.posKnown || a.approx > 0))
-  {
-    recoverPoint(a, is100);
-    return;
-  }
-  long c = a.enc->read();
-  bool hasOther = is100 ? a.has0 : a.has100;
-  long gap = labs(c - (is100 ? a.m0 : a.m100));
-  tag(a);
-  if (hasOther && gap < MIN_SPAN)
-  {
-    Serial.print(F("DITOLAK 0 % dan 100 % hanya berjarak "));
-    Serial.print(gap);
-    Serial.println(F(" count. Kalau aktuator sudah bergerak jauh, cek kabel hall"));
-    return;
-  }
-  if (is100)
-  {
-    a.m100 = c;
-    a.has100 = true;
-    a.end100 = a.atEnd != 0;
-  }
-  else
-  {
-    a.m0 = c;
-    a.has0 = true;
-    a.end0 = a.atEnd != 0;
-  }
-  updateLimits(a);
-  saveAct(a);
-  Serial.print(is100 ? F("100 % ditandai di count ") : F("0 % ditandai di count "));
-  Serial.print(c);
-  if (!calibrated(a))
-  {
-    Serial.println(is100 ? F(", lanjut gerakkan ke titik 0 % lalu z") : F(", lanjut gerakkan ke titik 100 % lalu f"));
-    return;
-  }
-  Serial.println();
-  tag(a);
-  Serial.print(F("KALIBRASI LENGKAP (tersimpan). 0 % = "));
-  Serial.print(a.c0);
-  Serial.print(F(", 100 % = "));
-  Serial.print(a.c100);
-  Serial.println(a.end0 || a.end100 ? F(" (digeser dari ujung supaya tidak mentok)") : F(""));
-}
-
-void resetCal(Act &a)
-{
-  if (anyActive())
-  {
-    say(a, F("DITOLAK masih bergerak, tunggu berhenti"));
-    return;
-  }
-  clearCal(a);
-  saveAct(a);
-  say(a, F("kalibrasi dihapus, tidak ada batas 0 % / 100 % lagi"));
 }
 
 // =========================== serial ===========================
 char line[24];
 uint8_t lineLen = 0;
-bool lineBad = false; // abaikan sisa baris sampai Enter, atau sampai 1 detik tidak ada ketikan
-unsigned long lastCharMs = 0;
-
-void printHelp()
-{
-  Serial.print(F("20 30 + Enter = akt1 20 %, akt2 30 % (boleh "));
-  Serial.print(PCT_MIN, 0);
-  Serial.print(F("-"));
-  Serial.print(PCT_MAX, 0);
-  Serial.println(F(" %) | spasi / x = STOP | p = status"));
-  Serial.println(F("kalibrasi: 1w 1s gerak manual | 1z = 0 % | 1f = 100 % | 1r = hapus (2w 2s 2z 2f 2r)"));
-}
+bool lineBad = false; // abaikan sisa baris sampai Enter
 
 void printStatus()
 {
@@ -883,71 +790,22 @@ void printStatus()
     const Act &a = acts[i];
     tag(a);
     if (!calibrated(a))
-      Serial.print(F("belum kalibrasi, "));
+      Serial.print(F("belum kalibrasi (jalankan calibration.cpp dulu), "));
     else if (!a.posKnown)
     {
       Serial.print(F("POSISI HILANG "));
       printLostWhy(a);
-      Serial.print(F("(ke titik 0 % lalu z, atau 100 % lalu f), "));
+      Serial.print(F("(tepatkan dengan calibration.cpp), "));
     }
     else if (a.approx > 0)
     {
       Serial.print(F("terkalibrasi, posisi perkiraan "));
       Serial.print(a.approx);
-      Serial.print('/');
-      Serial.print(MAX_APPROX);
-      Serial.print(F(" (tepatkan: ke ujung sampai berhenti sendiri lalu z / f), "));
+      Serial.print(F("x, "));
     }
     else
       Serial.print(F("terkalibrasi, "));
     printPos(a, a.enc->read());
-  }
-}
-
-void badLine(const __FlashStringHelper *msg)
-{
-  Serial.print(F("DITOLAK "));
-  Serial.println(msg);
-  lineBad = true;
-}
-
-void handleKey(char k)
-{
-  if (lineLen == 1 && (line[0] == '1' || line[0] == '2'))
-    sel = line[0] - '0';
-  else if (lineLen != 0)
-  {
-    badLine(F("pilih 1 atau 2, misal 1w. Tunggu 1 detik lalu ulangi"));
-    return;
-  }
-  if (k == 'p')
-  {
-    printStatus();
-    return;
-  }
-  if (sel == 0)
-  {
-    Serial.println(F("DITOLAK pilih aktuator dulu, misal 1w"));
-    return;
-  }
-  Act &a = acts[sel - 1];
-  switch (k)
-  {
-  case 'w':
-    jog(a, +1);
-    break;
-  case 's':
-    jog(a, -1);
-    break;
-  case 'z':
-    markPoint(a, false);
-    break;
-  case 'f':
-    markPoint(a, true);
-    break;
-  case 'r':
-    resetCal(a);
-    break;
   }
 }
 
@@ -975,65 +833,31 @@ void handleLine()
 
 void onChar(char ch)
 {
-  ch = tolower(ch);
-  bool afterSpace = lineLen > 0 && line[lineLen - 1] == ' ';
-
-  // STOP selalu diproses lebih dulu, juga saat baris salah.
-  if (ch == 'x' || (ch == ' ' && (lineLen == 0 || (afterSpace && anyActive()))))
+  if (ch == 'x' || ch == 'X') // STOP selalu diproses, juga di tengah baris
   {
-    if (lineLen)
-      Serial.println();
     lineLen = 0;
+    lineBad = false;
     cancelAll();
-    Serial.println(F("STOP SEMUA"));
-    return;
+    Serial.println(F("STOP"));
   }
-
-  if (ch == '\r' || ch == '\n')
+  else if (ch == '\r' || ch == '\n')
   {
-    if (lineLen)
-    {
-      Serial.println();
+    if (lineBad)
+      Serial.println(F("DITOLAK format: 20 30 (dua angka, dipisah spasi)"));
+    else if (lineLen)
       handleLine();
-    }
     lineLen = 0;
     lineBad = false;
-    return;
   }
-  if (lineBad && millis() - lastCharMs > 1000)
-    lineBad = false;
-  lastCharMs = millis();
-  if (lineBad)
-    return;
-
-  if (ch == '\b' || ch == 127)
+  else if (ch == '\b' || ch == 127)
   {
     if (lineLen)
-    {
       lineLen--;
-      Serial.print(F("\b \b"));
-    }
-    return;
   }
-
-  bool isKey = ch == 'w' || ch == 's' || ch == 'z' || ch == 'f' || ch == 'r' || ch == 'p';
-  bool isNum = isdigit(ch) || ch == '.' || ch == ' ';
-  if (isNum && lineLen < sizeof(line) - 1)
-  {
-    if (ch == ' ' && afterSpace)
-      return;
+  else if ((isdigit(ch) || ch == '.' || ch == ' ') && lineLen < sizeof(line) - 1)
     line[lineLen++] = ch;
-    Serial.print(ch); // monitor tidak menampilkan ketikan sendiri
-    return;
-  }
-
-  if (lineLen)
-    Serial.println();
-  if (isKey)
-    handleKey(ch);
   else
-    badLine(F("format: 20 30 (desimal pakai titik). Tunggu 1 detik lalu ulangi"));
-  lineLen = 0;
+    lineBad = true;
 }
 
 // --------------------------------------------------------------
@@ -1067,8 +891,7 @@ void setup()
   }
 
   Serial.begin(115200);
-  Serial.println(F("Nano gimbal: posisi persen"));
-  printHelp();
+  Serial.println(F("Nano gimbal: kirim \"linear1 linear2\" dalam persen, misal 20 30 + Enter (x = stop)"));
   printStatus();
   Serial.println(F("SIAP"));
   lastTick = millis();
@@ -1090,6 +913,7 @@ void loop()
     update(acts[1], dt);
     ckUpdate(acts[0], acts[0].enc->read());
     ckUpdate(acts[1], acts[1].enc->read());
+    startMotors();
     savePending(); // sebelum SELESAI dikirim
     startTargets();
   }
